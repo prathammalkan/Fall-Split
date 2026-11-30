@@ -1,30 +1,25 @@
 /**
- * pageCache.ts — account-scoped in-memory read cache.
+ * pageCache.ts — account-scoped two-tier (memory L1 + bounded localStorage L2) read cache.
  *
  * Provides stale-while-revalidate semantics for frequently-viewed data (home
  * balances, friends list, groups list, activity feed, detail pages, search)
- * without caching auth secrets, treating cached balances as authoritative, or
- * persisting across logout/account-switch.
+ * so mobile PWA launches render immediately from device storage while refreshing
+ * silently in the background.
  *
  * Design constraints:
- *  - Memory-only (no IndexedDB / localStorage). Data expires on page reload
- *    and on account switch — safe for financial summary display.
- *  - Each cache slot is per-user-ID so switching accounts cannot see stale
- *    data from the previous session.
- *  - TTL-based expiry: fresh for 30 s (0 extra server calls when navigating
- *    between tabs), stale after 30 s (data is returned immediately while a
- *    fresh fetch runs in the background).
- *  - A page showing stale cached data renders a subtle refreshing indicator
- *    until the background refresh completes.
- *  - Bounded per-user entry count (LRU eviction) to prevent unbounded memory growth.
- *  - Cached values are read-only snapshots. Mutations must always go through
- *    the server and invalidate affected cache slots.
- *  - Cache is cleared on sign-out and account switch via clearCacheForUser().
+ *  - Only non-secret ledger summary snapshots for primary views are hydrated
+ *    to L2 localStorage (capped in size and scoped per userId).
+ *  - Each cache slot is strictly keyed by userId and cleared synchronously from
+ *    both L1 and L2 on sign-out or account switch via clearCacheForUser().
+ *  - TTL-based expiry: fresh for 30 s, stale after 30 s (immediate UI render
+ *    while a background refresh runs).
  */
 
 export const STALE_TTL_MS = 30_000; // 30 seconds
 export const SEARCH_CACHE_TTL_MS = 60_000; // 60 seconds for username prefix lookups
 const MAX_ENTRIES_PER_USER = 60;
+const STORAGE_PREFIX = 'fs_pc_';
+const MAX_STORAGE_BYTES = 256 * 1024;
 
 interface CacheEntry<T> {
   value: T;
@@ -33,19 +28,89 @@ interface CacheEntry<T> {
 
 interface CacheReadResult<T> {
   data: T | null;
-  isStale: boolean; // true → show stale/refreshing indicator, trigger background refresh
+  isStale: boolean;
 }
 
-// Outer key is userId, inner key is cache slot name.
+export const CacheKey = {
+  homeBalances: 'home:balances',
+  friendsList: 'friends:list',
+  groupsList: 'groups:list',
+  activityFeed: 'activity:feed',
+  notifications: 'notifications:list',
+  settlementsList: 'settlements:list',
+  friendDetail: (friendId: string) => `friend:${friendId}`,
+  groupDetail: (groupId: string) => `group:${groupId}`,
+  groupBalances: (groupId: string) => `groupBalances:${groupId}`,
+  expenseDetail: (expenseId: string) => `expense:${expenseId}`,
+  userSearch: (term: string) => `search:${term.trim().toLowerCase()}`,
+} as const;
+
+const PERSISTENT_KEYS = new Set<string>([
+  CacheKey.homeBalances,
+  CacheKey.friendsList,
+  CacheKey.groupsList,
+  CacheKey.activityFeed,
+  CacheKey.notifications,
+  CacheKey.settlementsList,
+]);
+
 const store = new Map<string, Map<string, CacheEntry<unknown>>>();
+
+function readPersistedMap(userId: string): Record<string, CacheEntry<unknown>> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, CacheEntry<unknown>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedMap(userId: string, map: Record<string, CacheEntry<unknown>>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keys = Object.keys(map);
+    if (keys.length === 0) {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}${userId}`);
+      return;
+    }
+    const encoded = JSON.stringify(map);
+    if (encoded.length <= MAX_STORAGE_BYTES) {
+      window.localStorage.setItem(`${STORAGE_PREFIX}${userId}`, encoded);
+    }
+  } catch {
+    // Ignore QuotaExceeded / private-mode storage restrictions
+  }
+}
 
 function getUserStore(userId: string): Map<string, CacheEntry<unknown>> {
   let userStore = store.get(userId);
   if (!userStore) {
     userStore = new Map();
+    const persisted = readPersistedMap(userId);
+    for (const [key, entry] of Object.entries(persisted)) {
+      if (entry && typeof entry.cachedAt === 'number' && 'value' in entry) {
+        userStore.set(key, entry);
+      }
+    }
     store.set(userId, userStore);
   }
   return userStore;
+}
+
+function syncPersistentSubset(userId: string, userStore: Map<string, CacheEntry<unknown>>): void {
+  const subset: Record<string, CacheEntry<unknown>> = {};
+  for (const key of PERSISTENT_KEYS) {
+    const entry = userStore.get(key);
+    if (entry !== undefined) {
+      subset[key] = entry;
+    }
+  }
+  writePersistedMap(userId, subset);
 }
 
 export function readCache<T>(
@@ -57,7 +122,6 @@ export function readCache<T>(
   const userStore = getUserStore(userId);
   const entry = userStore.get(key) as CacheEntry<T> | undefined;
   if (!entry) return { data: null, isStale: true };
-  // Refresh LRU insertion order
   userStore.delete(key);
   userStore.set(key, entry);
   const age = Date.now() - entry.cachedAt;
@@ -76,62 +140,82 @@ export function writeCache<T>(userId: string, key: string, value: T): void {
     }
   }
   userStore.set(key, { value, cachedAt: Date.now() });
+  if (PERSISTENT_KEYS.has(key)) {
+    syncPersistentSubset(userId, userStore);
+  }
 }
 
 export function invalidateCache(userId: string, key: string): void {
   if (!userId) return;
-  getUserStore(userId).delete(key);
+  const userStore = getUserStore(userId);
+  userStore.delete(key);
+  if (PERSISTENT_KEYS.has(key)) {
+    syncPersistentSubset(userId, userStore);
+  }
 }
 
 export function invalidateCachePrefix(userId: string, prefix: string): void {
   if (!userId) return;
   const userStore = getUserStore(userId);
+  let touchedPersistent = false;
   for (const k of userStore.keys()) {
-    if (k.startsWith(prefix)) userStore.delete(k);
+    if (k.startsWith(prefix)) {
+      userStore.delete(k);
+      if (PERSISTENT_KEYS.has(k)) touchedPersistent = true;
+    }
+  }
+  if (touchedPersistent) {
+    syncPersistentSubset(userId, userStore);
   }
 }
 
-/**
- * Invalidate all ledger-derived caches for a user after any expense,
- * settlement, friend, or group mutation so subsequent views fetch fresh state.
- */
 export function invalidateLedgerCaches(userId: string): void {
   if (!userId) return;
-  invalidateCache(userId, CacheKey.homeBalances);
-  invalidateCache(userId, CacheKey.friendsList);
-  invalidateCache(userId, CacheKey.groupsList);
-  invalidateCache(userId, CacheKey.activityFeed);
-  invalidateCache(userId, CacheKey.notifications);
-  invalidateCache(userId, CacheKey.settlementsList);
-  invalidateCachePrefix(userId, 'friend:');
-  invalidateCachePrefix(userId, 'group:');
-  invalidateCachePrefix(userId, 'groupBalances:');
-  invalidateCachePrefix(userId, 'expense:');
+  const userStore = getUserStore(userId);
+  userStore.delete(CacheKey.homeBalances);
+  userStore.delete(CacheKey.friendsList);
+  userStore.delete(CacheKey.groupsList);
+  userStore.delete(CacheKey.activityFeed);
+  userStore.delete(CacheKey.notifications);
+  userStore.delete(CacheKey.settlementsList);
+  for (const k of userStore.keys()) {
+    if (
+      k.startsWith('friend:') ||
+      k.startsWith('group:') ||
+      k.startsWith('groupBalances:') ||
+      k.startsWith('expense:')
+    ) {
+      userStore.delete(k);
+    }
+  }
+  syncPersistentSubset(userId, userStore);
 }
 
 /** Call on sign-out or account switch to prevent another account from seeing prior data. */
 export function clearCacheForUser(userId: string): void {
   store.delete(userId);
+  if (typeof window !== 'undefined' && window.localStorage && userId) {
+    try {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}${userId}`);
+    } catch {
+      // Ignore storage unavailability
+    }
+  }
 }
 
 /** Clear all cached entries across all users (primarily for test isolation). */
 export function clearAllCaches(): void {
   store.clear();
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(STORAGE_PREFIX)) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage unavailability
+    }
+  }
 }
-
-// ---------------------------------------------------------------------------
-// Named cache keys (centralised to prevent key typos across callers)
-// ---------------------------------------------------------------------------
-export const CacheKey = {
-  homeBalances: 'home:balances',
-  friendsList: 'friends:list',
-  groupsList: 'groups:list',
-  activityFeed: 'activity:feed',
-  notifications: 'notifications:list',
-  settlementsList: 'settlements:list',
-  friendDetail: (friendId: string) => `friend:${friendId}`,
-  groupDetail: (groupId: string) => `group:${groupId}`,
-  groupBalances: (groupId: string) => `groupBalances:${groupId}`,
-  expenseDetail: (expenseId: string) => `expense:${expenseId}`,
-  userSearch: (term: string) => `search:${term.trim().toLowerCase()}`,
-} as const;

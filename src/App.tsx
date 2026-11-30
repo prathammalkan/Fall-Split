@@ -32,6 +32,7 @@ const loadFriendsPage = () => import('./pages/app/FriendsPage');
 const loadGroupsPage = () => import('./pages/app/GroupsPage');
 const loadActivityPage = () => import('./pages/app/ActivityPage');
 const loadProfilePage = () => import('./pages/app/ProfilePage');
+const loadAddExpensePage = () => import('./pages/app/AddExpensePage');
 
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
 const FriendsPage = lazy(() => loadFriendsPage().then((m) => ({ default: m.FriendsPage })));
@@ -46,7 +47,7 @@ const ExpenseDetailPage = lazy(() =>
   import('./pages/app/ExpenseDetailPage').then((m) => ({ default: m.ExpenseDetailPage }))
 );
 const AddExpensePage = lazy(() =>
-  import('./pages/app/AddExpensePage').then((m) => ({ default: m.AddExpensePage }))
+  loadAddExpensePage().then((m) => ({ default: m.AddExpensePage }))
 );
 const EditExpensePage = lazy(() =>
   import('./pages/app/EditExpensePage').then((m) => ({ default: m.EditExpensePage }))
@@ -86,7 +87,15 @@ export default function App() {
       return true;
     }
     try {
-      return sessionStorage.getItem('fs_intro_shown') === '1';
+      if (sessionStorage.getItem('fs_intro_shown') === '1') return true;
+      // Returning users with an active local session skip the splash completely.
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+          return true;
+        }
+      }
+      return false;
     } catch {
       return false;
     }
@@ -106,7 +115,7 @@ export default function App() {
         }
         setIntroDone(true);
       },
-      prefersReducedMotion ? 0 : 800
+      prefersReducedMotion ? 0 : 350
     );
     return () => clearTimeout(timer);
   }, [introDone]);
@@ -120,6 +129,7 @@ export default function App() {
       void loadGroupsPage();
       void loadActivityPage();
       void loadProfilePage();
+      void loadAddExpensePage();
     };
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
       const id = (

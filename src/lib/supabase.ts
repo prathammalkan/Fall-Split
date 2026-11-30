@@ -10,6 +10,18 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+const REQUEST_TIMEOUT_MS = 12_000;
+
+/** Bound network waits on slow/stalled mobile connections instead of hanging on spinners. */
+const fetchWithTimeout: typeof fetch = (input, init) => {
+  if (typeof AbortController === 'undefined' || init?.signal) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+};
+
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     autoRefreshToken: true,
@@ -19,6 +31,7 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
     storage: typeof window !== 'undefined' ? window.localStorage : undefined,
   },
   global: {
+    fetch: fetchWithTimeout,
     headers: {
       'X-Client-Info': 'fall-split/1.0.0',
     },

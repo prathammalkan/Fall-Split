@@ -157,8 +157,20 @@ describe('pageCache — account-scoped in-memory read cache', () => {
     writeCache(USER_A, 'complex', original);
     const result = readCache<typeof original>(USER_A, 'complex');
     expect(result.data).toEqual(original);
-    // Mutating the original should not affect the cached value (reference check)
-    // Note: in-memory cache stores a reference — this documents the current behavior
     expect(result.data).toBe(original);
+  });
+
+  it('persists primary ledger views per user in localStorage and purges on clearCacheForUser', () => {
+    writeCache(USER_A, CacheKey.homeBalances, { netPaise: 4200 });
+    writeCache(USER_B, CacheKey.homeBalances, { netPaise: -900 });
+
+    const storedA = window.localStorage.getItem(`fs_pc_${USER_A}`);
+    const storedB = window.localStorage.getItem(`fs_pc_${USER_B}`);
+    expect(storedA).toContain('4200');
+    expect(storedB).toContain('-900');
+
+    clearCacheForUser(USER_A);
+    expect(window.localStorage.getItem(`fs_pc_${USER_A}`)).toBeNull();
+    expect(window.localStorage.getItem(`fs_pc_${USER_B}`)).toContain('-900');
   });
 });
