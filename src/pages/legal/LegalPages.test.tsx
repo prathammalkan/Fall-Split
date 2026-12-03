@@ -20,6 +20,21 @@ describe('legal and support routes', () => {
 
     expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
     expect(screen.getByText(/private-use expense-sharing application/i)).toBeTruthy();
+    expect(screen.getByText(/Effective date: December 2, 2026/i)).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Legal and support' })).toBeTruthy();
+  });
+
+  it('publishes Grievance Officer, support email, and DPDP/jurisdiction disclosures', async () => {
+    render(
+      <MemoryRouter initialEntries={['/privacy']}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('heading', { name: /DPDP Act/i })).toBeTruthy();
+    expect(screen.getByText('Pratham Malkan')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'support@fallsplit.in' })).toBeTruthy();
   });
 });

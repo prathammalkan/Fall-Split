@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Camera, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Camera, Link2, X } from 'lucide-react';
 import { parseInviteUrl } from '../../lib/inviteUrl';
 import { ErrorMessage } from './ErrorMessage';
 
@@ -29,7 +29,10 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
   const scannedRef = useRef(false);
   const lastInvalidValueRef = useRef<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [unsupportedBrowser, setUnsupportedBrowser] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [manualUrl, setManualUrl] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
 
   useEffect(() => {
@@ -58,16 +61,18 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
 
     const start = async () => {
       setCameraError(null);
+      setUnsupportedBrowser(false);
       setScanError(null);
       const Detector = getBarcodeDetector();
       if (!Detector) {
+        setUnsupportedBrowser(true);
         setCameraError(
-          'QR scanning is not supported in this browser. Open the invitation link instead.'
+          'Live camera QR scanning is not supported in this browser (such as iOS Safari or Firefox). Use your phone Camera app or paste the invite link below.'
         );
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Camera access is unavailable. Open the invitation link instead.');
+        setCameraError('Camera access is unavailable. Paste the invitation link below instead.');
         return;
       }
 
@@ -148,6 +153,30 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
     };
   }, [onScan, retryAttempt]);
 
+  const handleManualSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = manualUrl.trim();
+    if (!trimmed) {
+      setManualError('Paste a Fall Split invitation link.');
+      return;
+    }
+    try {
+      const token = parseInviteUrl(
+        trimmed,
+        import.meta.env['VITE_APP_URL'] as string | undefined,
+        window.location.origin,
+        import.meta.env.PROD
+      );
+      setManualError(null);
+      scannedRef.current = true;
+      onScan(token);
+    } catch (err) {
+      setManualError(
+        err instanceof Error ? err.message : 'Enter a valid Fall Split invitation link.'
+      );
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-4 sm:items-center"
@@ -168,10 +197,16 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
           </button>
         </div>
         {cameraError ? (
-          <ErrorMessage
-            message={cameraError}
-            retry={() => setRetryAttempt((attempt) => attempt + 1)}
-          />
+          unsupportedBrowser ? (
+            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3.5 text-sm">
+              <p className="text-secondary leading-relaxed">{cameraError}</p>
+            </div>
+          ) : (
+            <ErrorMessage
+              message={cameraError}
+              retry={() => setRetryAttempt((attempt) => attempt + 1)}
+            />
+          )
         ) : (
           <>
             <div className="overflow-hidden rounded-xl bg-black">
@@ -195,6 +230,40 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
             {scanError}
           </p>
         )}
+
+        <form
+          onSubmit={handleManualSubmit}
+          className="mt-4 space-y-2 border-t border-[rgb(var(--color-border))] pt-4"
+        >
+          <label
+            htmlFor="manual-invite-url"
+            className="text-secondary flex items-center gap-1.5 text-xs font-medium"
+          >
+            <Link2 size={14} aria-hidden="true" />
+            Or paste invitation link
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="manual-invite-url"
+              type="url"
+              value={manualUrl}
+              onChange={(event) => {
+                setManualUrl(event.target.value);
+                if (manualError) setManualError(null);
+              }}
+              placeholder="https://fall-split.vercel.app/invite/..."
+              className="input flex-1 text-sm"
+            />
+            <button type="submit" className="btn-primary px-4 text-sm">
+              Open
+            </button>
+          </div>
+          {manualError && (
+            <p className="text-xs text-[rgb(var(--color-negative))]" role="alert">
+              {manualError}
+            </p>
+          )}
+        </form>
       </div>
     </div>
   );

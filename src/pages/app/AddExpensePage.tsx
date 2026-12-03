@@ -60,6 +60,7 @@ interface Participant {
   userId: string;
   profile: Profile;
   amountPaise?: number;
+  amountStr?: string;
   percentage?: number;
   shares?: number;
 }
@@ -68,8 +69,9 @@ interface LineItem {
   id: string;
   name: string;
   quantity: number;
+  quantityStr?: string;
   unitPriceStr: string;
-  participants: { userId: string; amountPaise: number }[];
+  participants: { userId: string; amountPaise: number; amountStr?: string }[];
 }
 
 interface FriendRequestRow {
@@ -250,7 +252,7 @@ export function AddExpensePage() {
 
   const updateLineItem = (
     itemId: string,
-    changes: Partial<Pick<LineItem, 'name' | 'quantity' | 'unitPriceStr'>>
+    changes: Partial<Pick<LineItem, 'name' | 'quantity' | 'quantityStr' | 'unitPriceStr'>>
   ) => {
     setLineItems((previous) =>
       previous.map((item) => {
@@ -281,14 +283,21 @@ export function AddExpensePage() {
     );
   };
 
-  const updateLineItemAllocation = (itemId: string, userId: string, amountPaise: number) => {
+  const updateLineItemAllocation = (
+    itemId: string,
+    userId: string,
+    amountPaise: number,
+    amountStr?: string
+  ) => {
     setLineItems((previous) =>
       previous.map((item) =>
         item.id === itemId
           ? {
               ...item,
               participants: item.participants.map((participant) =>
-                participant.userId === userId ? { ...participant, amountPaise } : participant
+                participant.userId === userId
+                  ? { ...participant, amountPaise, amountStr }
+                  : participant
               ),
             }
           : item
@@ -368,38 +377,38 @@ export function AddExpensePage() {
 
   const MAX_EXPENSE_PAISE = 100_000_000_000;
 
-  const handleSave = async () => {
-    if (!user || contactsLoading || contactsError) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!user || contactsLoading || contactsError) return false;
     setError(null);
     if (!title.trim()) {
       setError('Please enter a title.');
-      return;
+      return false;
     }
     if (totalPaise <= 0 || totalPaise > MAX_EXPENSE_PAISE) {
       setError('Please enter a valid amount.');
-      return;
+      return false;
     }
     if (participants.length === 0) {
       setError('Select at least one participant.');
-      return;
+      return false;
     }
 
     const limitResult = consumeRateLimit('expenseCreate', RATE_LIMITS.expenseCreate, user.id);
     if (!limitResult.allowed) {
       setError(formatRateLimitMessage('expense submissions', limitResult.retryAfterSeconds));
-      return;
+      return false;
     }
 
     const allocations = computeAllocations();
     if (!allocations) {
       setError('Could not compute split. Check your inputs.');
-      return;
+      return false;
     }
 
     const payerAmounts = validatePayers();
     if (!payerAmounts) {
       setError('Payer contributions do not add up to the expense total.');
-      return;
+      return false;
     }
 
     const expenseShares = allocations.map((allocation) => ({
@@ -436,7 +445,10 @@ export function AddExpensePage() {
               unit_price_paise: unitPricePaise,
               total_paise: Math.round(unitPricePaise * item.quantity),
               sort_order,
-              allocations: item.participants,
+              allocations: item.participants.map((p) => ({
+                userId: p.userId,
+                amountPaise: p.amountPaise,
+              })),
             };
           })
         : [];
@@ -480,7 +492,7 @@ export function AddExpensePage() {
           isPendingApproval: otherParticipants.length > 0,
           isOfflineQueued: true,
         });
-        return;
+        return true;
       }
 
       const rpcName =
@@ -502,7 +514,7 @@ export function AddExpensePage() {
             'Expense was not confirmed as fully persisted. Please retry.'
           )
         );
-        return;
+        return false;
       }
 
       invalidateLedgerCaches(user.id);
@@ -513,8 +525,10 @@ export function AddExpensePage() {
         userSharePaise: userShare,
         isPendingApproval: otherParticipants.length > 0,
       });
+      return true;
     } catch (saveError) {
       setError(toSafeErrorMessage(saveError, 'Expense could not be saved. Please retry.'));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -559,7 +573,7 @@ export function AddExpensePage() {
     return (
       <SheetDialog title="Expense submitted" onClose={() => navigate('/', { replace: true })}>
         <div className="p-6 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-primary)/0.12)] text-[rgb(var(--color-primary))]">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]">
             <CheckCircle2 size={32} />
           </div>
           <h2 className="text-primary text-xl font-bold">
@@ -858,12 +872,18 @@ export function AddExpensePage() {
                     <input
                       type="number"
                       inputMode="decimal"
-                      value={p.amountPaise !== undefined ? (p.amountPaise / 100).toFixed(2) : ''}
+                      value={
+                        p.amountStr ??
+                        (p.amountPaise !== undefined && p.amountPaise > 0
+                          ? (p.amountPaise / 100).toString()
+                          : '')
+                      }
                       onChange={(e) => {
-                        const paise = parseINR(e.target.value) ?? 0;
+                        const raw = e.target.value;
+                        const paise = parseINR(raw) ?? 0;
                         setParticipants((prev) =>
                           prev.map((x) =>
-                            x.userId === p.userId ? { ...x, amountPaise: paise } : x
+                            x.userId === p.userId ? { ...x, amountStr: raw, amountPaise: paise } : x
                           )
                         );
                       }}
@@ -1022,10 +1042,15 @@ export function AddExpensePage() {
                       <input
                         type="number"
                         inputMode="numeric"
-                        value={item.quantity}
-                        onChange={(e) =>
-                          updateLineItem(item.id, { quantity: parseFloat(e.target.value) || 1 })
-                        }
+                        value={item.quantityStr ?? String(item.quantity)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const parsed = parseFloat(raw);
+                          updateLineItem(item.id, {
+                            quantityStr: raw,
+                            quantity: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+                          });
+                        }}
                         className="input text-sm"
                         min="1"
                       />
@@ -1057,15 +1082,23 @@ export function AddExpensePage() {
                                 min="0"
                                 step="0.01"
                                 aria-label={`${participant.profile.display_name} share for ${item.name || `item ${idx + 1}`}`}
-                                value={(allocation.amountPaise / 100).toFixed(2)}
-                                onChange={(event) =>
+                                value={
+                                  allocation.amountStr ??
+                                  (allocation.amountPaise > 0
+                                    ? (allocation.amountPaise / 100).toString()
+                                    : '')
+                                }
+                                onChange={(event) => {
+                                  const raw = event.target.value;
                                   updateLineItemAllocation(
                                     item.id,
                                     participant.userId,
-                                    parseINR(event.target.value) ?? 0
-                                  )
-                                }
+                                    parseINR(raw) ?? 0,
+                                    raw
+                                  );
+                                }}
                                 className="input w-28 text-sm"
+                                placeholder="0.00"
                               />
                             )}
                           </div>
@@ -1197,8 +1230,8 @@ export function AddExpensePage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await handleSave();
-                      setShowConfirmModal(false);
+                      const saved = await handleSave();
+                      if (saved) setShowConfirmModal(false);
                     }}
                     className="btn-primary inline-flex flex-1 items-center justify-center gap-2"
                     disabled={saving}

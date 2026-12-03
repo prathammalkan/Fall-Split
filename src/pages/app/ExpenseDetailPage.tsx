@@ -607,7 +607,7 @@ export function ExpenseDetailPage() {
                       value={cat}
                       checked={disputeCategory === cat}
                       onChange={() => setDisputeCategory(cat)}
-                      className="accent-[rgb(var(--color-primary))]"
+                      className="accent-[rgb(var(--color-accent))]"
                     />
                     <span>{cat}</span>
                   </label>

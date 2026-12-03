@@ -6,6 +6,7 @@ import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { simplifyDebts } from '../../lib/balances';
 import { formatINR } from '../../lib/money';
+import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
@@ -29,6 +30,7 @@ export function GroupDetailPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
 
   // Bulk delete state
@@ -36,6 +38,7 @@ export function GroupDetailPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [deleteResult, setDeleteResult] = useState<{ deleted: number; skipped: number } | null>(
     null
   );
@@ -67,13 +70,16 @@ export function GroupDetailPage() {
         setLoading(true);
       }
       setError(null);
+      setBalanceError(null);
       try {
         const balancesPromise: Promise<{ data: unknown; error: unknown }> =
           typeof db?.rpc === 'function'
-            ? Promise.resolve(db.rpc('get_group_balances', { p_group_id: groupId })).catch(() => ({
-                data: null,
-                error: null,
-              }))
+            ? Promise.resolve(db.rpc('get_group_balances', { p_group_id: groupId })).catch(
+                (err: unknown) => ({
+                  data: null,
+                  error: err,
+                })
+              )
             : Promise.resolve({ data: null, error: null });
 
         const [groupResult, membersResult, expensesResult, balancesResult] = await Promise.all([
@@ -110,12 +116,17 @@ export function GroupDetailPage() {
         }
         const typedMembers = (m ?? []) as unknown as Array<GroupMember & { profile: Profile }>;
         const typedExpenses = e ?? [];
-        const typedBalances = (
-          (balancesResult?.data ?? []) as Array<{ user_id: string; net_paise: number }>
-        ).map((b) => ({
-          user_id: b.user_id,
-          net_paise: Number(b.net_paise),
-        }));
+        if (balancesResult?.error) {
+          setBalanceError('Group balances could not be loaded.');
+        }
+        const typedBalances = balancesResult?.error
+          ? []
+          : ((balancesResult?.data ?? []) as Array<{ user_id: string; net_paise: number }>).map(
+              (b) => ({
+                user_id: b.user_id,
+                net_paise: Number(b.net_paise),
+              })
+            );
 
         setGroup(g);
         setMembers(typedMembers);
@@ -184,11 +195,13 @@ export function GroupDetailPage() {
     setSelectMode(false);
     setSelected(new Set());
     setDeleteResult(null);
+    setBulkDeleteError(null);
   };
 
   const handleBulkDelete = async () => {
     if (selected.size === 0) return;
     setBulkDeleting(true);
+    setBulkDeleteError(null);
     try {
       const ids = Array.from(selected);
       const { data, error: rpcError } = await db.rpc('bulk_delete_my_expenses', {
@@ -201,9 +214,10 @@ export function GroupDetailPage() {
       setShowDeleteConfirm(false);
       if (user?.id) invalidateLedgerCaches(user.id);
       await load(true);
-    } catch {
-      setDeleteResult({ deleted: 0, skipped: selected.size });
-      setShowDeleteConfirm(false);
+    } catch (err) {
+      setBulkDeleteError(
+        toSafeErrorMessage(err, 'Could not delete selected expenses. Please try again.')
+      );
     } finally {
       setBulkDeleting(false);
     }
@@ -389,6 +403,14 @@ export function GroupDetailPage() {
         )}
 
         {/* On-device simplified debt suggestions */}
+        {balanceError && (
+          <div
+            className="rounded-lg border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.1)] p-3 text-xs text-[rgb(var(--color-pending))]"
+            role="status"
+          >
+            {balanceError}
+          </div>
+        )}
         {simplifiedDebts.length > 0 && (
           <div className="card space-y-2.5">
             <div className="flex items-center justify-between">
@@ -553,10 +575,12 @@ export function GroupDetailPage() {
                 {selected.size} expense{selected.size !== 1 ? 's' : ''} will be deleted
               </p>
               <p className="text-muted mt-1 text-xs">
-                Only expenses you created and that are not part of a completed settlement will be
-                deleted.
+                Only expenses you created and that are not covered by a pending or subsequent
+                confirmed settlement will be deleted.
               </p>
             </div>
+
+            {bulkDeleteError && <ErrorMessage message={bulkDeleteError} />}
 
             <div className="flex gap-3">
               <button

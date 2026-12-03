@@ -1,0 +1,21 @@
+User-agent: *
+Allow: /login
+Allow: /register
+Allow: /privacy
+Allow: /terms
+Allow: /support
+Disallow: /auth/
+Disallow: /reset-password
+Disallow: /forgot-password
+Disallow: /verify-email
+Disallow: /invite/
+Disallow: /friends
+Disallow: /groups
+Disallow: /activity
+Disallow: /expenses
+Disallow: /settlements
+Disallow: /notifications
+Disallow: /profile
+Disallow: /search
+
+Sitemap: https://fall-split.vercel.app/sitemap.xml

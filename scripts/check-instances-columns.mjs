@@ -15,16 +15,19 @@ if (!dbUrl && !(dbHost && dbName && dbUser && dbPassword)) {
   process.exit(1);
 }
 
+const resolvedHost = (dbUrl ? new URL(dbUrl).hostname : dbHost ?? '').toLowerCase();
+const isLoopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(resolvedHost);
+
 const c = new Client(
   dbUrl
-    ? { connectionString: dbUrl, ssl: { rejectUnauthorized: false } }
+    ? { connectionString: dbUrl, ssl: isLoopback ? false : { rejectUnauthorized: true } }
     : {
         host: dbHost,
         port: dbPort,
         database: dbName,
         user: dbUser,
         password: dbPassword,
-        ssl: { rejectUnauthorized: false },
+        ssl: isLoopback ? false : { rejectUnauthorized: true },
       }
 );
 
@@ -55,9 +58,10 @@ try {
       config.site_url = 'http://localhost:5173';
       config.uri_allow_list = [
         'http://localhost:5173/auth/callback',
-        'https://fallsplit.vercel.app/auth/callback',
-        'https://fallsplit.vercel.app',
-        'https://*.vercel.app/auth/callback',
+        'http://localhost:5173/reset-password',
+        'https://fall-split.vercel.app/auth/callback',
+        'https://fall-split.vercel.app/reset-password',
+        'https://fall-split.vercel.app',
       ].join(',');
 
       const { rowCount } = await c.query(

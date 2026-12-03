@@ -8,14 +8,48 @@
     <meta name="theme-color" content="#0a0a0a" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="description" content="Fall Split — Simple, fast bill splitting for friends" />
+    <meta name="description" content="Fall Split — Simple, fast INR bill splitting and shared expense tracking for friends with two-party approval and UPI settlement support." />
+    <link rel="canonical" href="https://fall-split.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Fall Split" />
+    <meta property="og:title" content="Fall Split — Simple, fast bill splitting for friends" />
+    <meta
+      property="og:description"
+      content="Split shared expenses in INR with deterministic paise accuracy, participant approvals, and UPI settlement tracking."
+    />
+    <meta property="og:url" content="https://fall-split.vercel.app/" />
+    <meta property="og:image" content="https://fall-split.vercel.app/icons/icon-512x512.png" />
+    <meta property="og:locale" content="en_IN" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Fall Split — Simple, fast bill splitting for friends" />
+    <meta
+      name="twitter:description"
+      content="Split shared expenses in INR with deterministic paise accuracy, participant approvals, and UPI settlement tracking."
+    />
+    <meta name="twitter:image" content="https://fall-split.vercel.app/icons/icon-512x512.png" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Fall Split" />
     <!-- Security headers via meta (supplemented by server headers) -->
     <meta http-equiv="X-Content-Type-Options" content="nosniff" />
-    <title>Fall Split</title>
+    <title>Fall Split — Bill Splitting for Friends</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Fall Split",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Web, iOS, Android",
+        "url": "https://fall-split.vercel.app/",
+        "description": "Private-use INR bill-splitting Progressive Web App with integer-paise reconciliation, two-party expense approvals, offline outbox sync, and UPI settlement tracking.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

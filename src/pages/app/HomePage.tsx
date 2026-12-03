@@ -21,6 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { supabase, db } from '../../lib/supabase';
 import { formatINR } from '../../lib/money';
+import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { LogoFull } from '../../components/brand/Logo';
@@ -91,7 +92,7 @@ interface HomeSnapshot {
 }
 
 export function HomePage() {
-  const { user, emailVerified } = useAuth();
+  const { user, emailVerified, resendVerificationEmail } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<HomeData | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
@@ -105,6 +106,10 @@ export function HomePage() {
   const [disputedExpenses, setDisputedExpenses] = useState<DisputedExpenseItem[]>([]);
   const [pendingSettlements, setPendingSettlements] = useState<PendingSettlementNotice[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [partialLoadError, setPartialLoadError] = useState<string | null>(null);
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   const applySnapshot = useCallback((snap: HomeSnapshot) => {
     setData(snap.data);
@@ -132,6 +137,7 @@ export function HomePage() {
         setLoadState('loading');
       }
 
+      setPartialLoadError(null);
       try {
         // Run balances RPC, pending action queries, and unread count in parallel
         const [balancesRes, settlementsRes, approvalsRes, submittedRes, disputedRes, unreadRes] =
@@ -150,7 +156,7 @@ export function HomePage() {
                 .or(`payer_id.eq.${user.id},recipient_id.eq.${user.id}`)
                 .in('status', ['proposed', 'pending'])
                 .order('created_at', { ascending: false })
-            ).catch(() => ({ data: null, error: null })),
+            ).catch((err: unknown) => ({ data: null, error: err })),
             Promise.resolve(
               supabase
                 .from('expense_approvals')
@@ -165,7 +171,7 @@ export function HomePage() {
                 )
                 .eq('user_id', user.id)
                 .eq('status', 'pending')
-            ).catch(() => ({ data: null, error: null })),
+            ).catch((err: unknown) => ({ data: null, error: err })),
             Promise.resolve(
               supabase
                 .from('expenses')
@@ -177,7 +183,7 @@ export function HomePage() {
                 )
                 .eq('creator_id', user.id)
                 .eq('status', 'pending_approval')
-            ).catch(() => ({ data: null, error: null })),
+            ).catch((err: unknown) => ({ data: null, error: err })),
             Promise.resolve(
               supabase
                 .from('expenses')
@@ -189,17 +195,26 @@ export function HomePage() {
                 )
                 .eq('creator_id', user.id)
                 .eq('status', 'disputed')
-            ).catch(() => ({ data: null, error: null })),
+            ).catch((err: unknown) => ({ data: null, error: err })),
             Promise.resolve(
               supabase
                 .from('notifications')
                 .select('id', { count: 'exact', head: true })
                 .eq('user_id', user.id)
                 .is('read_at', null)
-            ).catch(() => ({ count: 0 })),
+            ).catch((err: unknown) => ({ count: 0, error: err })),
           ]);
 
         if (balancesRes.error) throw balancesRes.error;
+        if (
+          settlementsRes.error ||
+          approvalsRes.error ||
+          submittedRes.error ||
+          disputedRes.error ||
+          (unreadRes as { error?: unknown }).error
+        ) {
+          setPartialLoadError('Some pending actions could not be refreshed.');
+        }
 
         let rawBalances = (balancesRes.data ?? []) as {
           other_user_id: string;
@@ -387,18 +402,36 @@ export function HomePage() {
   ) => {
     if (!user) return;
     setActionLoading(settlementId);
+    setActionError(null);
     try {
-      await db.rpc('respond_to_settlement', {
+      const { error } = await db.rpc('respond_to_settlement', {
         p_settlement_id: settlementId,
         p_action: action,
       });
+      if (error) throw error;
       invalidateLedgerCaches(user.id);
       await loadHomeData(true);
-    } catch {
-      // Ignored
+    } catch (err) {
+      setActionError(toSafeErrorMessage(err, 'Could not update settlement. Please try again.'));
     } finally {
       setActionLoading(null);
     }
+  };
+
+  const handleResendVerification = async () => {
+    if (!user?.email || resendState === 'sending') return;
+    setResendState('sending');
+    setResendMessage(null);
+    const { error } = await resendVerificationEmail(user.email);
+    if (error) {
+      setResendState('error');
+      setResendMessage(
+        toSafeErrorMessage(error, 'Could not resend verification email. Please try again.')
+      );
+      return;
+    }
+    setResendState('sent');
+    setResendMessage('Verification email sent. Check your inbox and spam folder.');
   };
 
   const isLoading = loadState === 'loading';
@@ -467,12 +500,61 @@ export function HomePage() {
       {/* Email verification warning */}
       {!emailVerified && (
         <div
-          className="mb-4 rounded-lg border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.1)] p-3"
+          className="mb-4 space-y-2 rounded-lg border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.1)] p-3"
           role="alert"
         >
-          <p className="text-sm text-[rgb(var(--color-pending))]">
-            📧 Verify your email to send invites, join groups, and create expenses.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-[rgb(var(--color-pending))]">
+              📧 Verify your email to send invites, join groups, and create expenses.
+            </p>
+            {user?.email && (
+              <button
+                type="button"
+                onClick={() => void handleResendVerification()}
+                disabled={resendState === 'sending' || resendState === 'sent'}
+                className="btn-secondary px-3 py-1.5 text-xs"
+              >
+                {resendState === 'sending'
+                  ? 'Sending…'
+                  : resendState === 'sent'
+                    ? 'Email sent'
+                    : 'Resend verification'}
+              </button>
+            )}
+          </div>
+          {resendMessage && (
+            <p
+              className={`text-xs ${resendState === 'error' ? 'text-[rgb(var(--color-negative))]' : 'text-[rgb(var(--color-positive))]'}`}
+              role="status"
+            >
+              {resendMessage}
+            </p>
+          )}
+        </div>
+      )}
+
+      {partialLoadError && (
+        <div
+          className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.1)] p-3 text-xs text-[rgb(var(--color-pending))]"
+          role="status"
+        >
+          <span>{partialLoadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadHomeData(true)}
+            className="font-semibold underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          className="mb-4 rounded-lg border border-[rgb(var(--color-negative)/0.25)] bg-[rgb(var(--color-negative)/0.08)] p-3 text-xs text-[rgb(var(--color-negative))]"
+          role="alert"
+        >
+          {actionError}
         </div>
       )}
 

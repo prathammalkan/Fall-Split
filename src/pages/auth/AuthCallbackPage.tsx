@@ -309,7 +309,7 @@ export function AuthCallbackPage() {
           <ErrorMessage message={error} />
 
           {isExpired && (
-            <div className="surface border-border mt-4 rounded-lg border p-4">
+            <div className="bg-secondary border-app mt-4 rounded-lg border p-4">
               <h2 className="text-secondary mb-1 text-sm font-medium">
                 Request a new verification link
               </h2>

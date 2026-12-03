@@ -224,10 +224,11 @@ export function FriendsPage() {
 
       setSearching(true);
       try {
+        const escapedPrefix = trimmed.replace(/[\\%_]/g, '\\$&');
         const { data, error } = await supabase
           .from('discoverable_profiles')
           .select('id, username, display_name, avatar_url')
-          .ilike('username', `${trimmed}%`)
+          .ilike('username', `${escapedPrefix}%`)
           .neq('id', user?.id ?? '')
           .limit(10);
         if (version !== searchVersion.current) return;

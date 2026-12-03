@@ -152,7 +152,7 @@ export function RegisterPage() {
             Open the link in your email to activate your account and start splitting expenses.
           </p>
 
-          <div className="surface border-border mb-6 rounded-lg border p-4 text-left">
+          <div className="bg-secondary border-app mb-6 rounded-lg border p-4 text-left">
             <p className="text-secondary mb-1 text-xs font-medium">Didn't receive the email?</p>
             <p className="text-muted mb-3 text-xs">
               Check your spam or junk folder. If it hasn't arrived, you can request a new
@@ -317,6 +317,18 @@ export function RegisterPage() {
               </p>
             )}
           </div>
+
+          <p className="text-muted text-xs leading-relaxed">
+            By creating an account, you agree to our{' '}
+            <Link to="/terms" className="text-primary underline underline-offset-2">
+              Terms &amp; Conditions
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy" className="text-primary underline underline-offset-2">
+              Privacy Policy
+            </Link>
+            .
+          </p>
 
           <button type="submit" className="btn-primary w-full" disabled={isSubmitting}>
             {isSubmitting ? <Spinner size={18} /> : null}

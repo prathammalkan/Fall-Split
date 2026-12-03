@@ -1,24 +1,26 @@
 // scripts/flush-test-data.mjs
-// Authorized data flush: removes all test data from the Fall Split production DB.
-// Run: node scripts/flush-test-data.mjs
+// Local-only data flush: removes test data from a verified local test database.
+// Run: node scripts/flush-test-data.mjs --confirm-flush-local
 
 import pg from 'pg';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import path from 'path';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { assertVerifiedLocalPostgres, resolveGuardedLocalDbUrl } from './lib/local-db-guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-// Load DB URL from .env.local
 const envPath = path.join(__dirname, '..', '.env.local');
-const envContent = readFileSync(envPath, 'utf8');
-const dbUrlMatch = envContent.match(/SUPABASE_DB_URL=(.+)/);
-if (!dbUrlMatch) {
-  console.error('SUPABASE_DB_URL not found in .env.local');
+
+let dbUrl;
+try {
+  dbUrl = resolveGuardedLocalDbUrl({
+    envPath,
+    requiredFlag: '--confirm-flush-local',
+    actionLabel: 'test data flush',
+  });
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
-
-const dbUrl = dbUrlMatch[1].trim();
 
 const sql = `
 BEGIN;
@@ -47,33 +49,33 @@ SET session_replication_role = DEFAULT;
 COMMIT;
 `;
 
-const client = new pg.Client({ connectionString: dbUrl });
+const client = new pg.Client({ connectionString: dbUrl, ssl: false });
 
 try {
   await client.connect();
-  console.log('Connected to database');
-  
-  // Verify we're on the right project
-  const { rows } = await client.query("SELECT current_database()");
-  console.log('Database:', rows[0].current_database);
-  
+  const target = await assertVerifiedLocalPostgres(client, 'test data flush');
+  console.log(`Connected to local test database: ${target.database} (${target.address}:${target.port})`);
+
   await client.query(sql);
-  console.log('✅ All test data flushed successfully');
-  
-  // Verify counts
+  console.log('All local test data flushed successfully');
+
   const tables = [
-    'expenses', 'settlements', 'groups', 'friend_requests',
-    'expense_approvals', 'notifications', 'invitation_tokens'
+    'expenses',
+    'settlements',
+    'groups',
+    'friend_requests',
+    'expense_approvals',
+    'notifications',
+    'invitation_tokens',
   ];
-  
+
   for (const table of tables) {
     const result = await client.query(`SELECT COUNT(*) FROM public.${table}`);
     console.log(`  ${table}: ${result.rows[0].count} rows`);
   }
-  
 } catch (err) {
-  console.error('Error:', err.message);
+  console.error('Error:', err instanceof Error ? err.message : String(err));
   process.exit(1);
 } finally {
-  await client.end();
+  await client.end().catch(() => {});
 }

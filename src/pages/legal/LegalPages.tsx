@@ -36,11 +36,12 @@ function LegalDocument({ title, children }: { title: string; children: ReactNode
           <p className="text-muted mt-2 text-sm">
             Private-use expense-sharing application for personal use among friends.
           </p>
+          <p className="text-muted mt-1 text-xs">Effective date: December 2, 2026</p>
         </header>
         <article className="text-secondary [&_h2]:text-primary space-y-7 text-sm leading-7 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-semibold [&_li]:ml-5 [&_li]:list-disc">
           {children}
         </article>
-        <footer className="border-subtle mt-10 border-t pt-5">
+        <footer className="border-app mt-10 border-t pt-5">
           <LegalLinks />
           <p className="text-muted mt-4 text-center text-xs">
             <Link className="underline-offset-4 hover:underline" to={homePath}>
@@ -107,16 +108,36 @@ export function PrivacyPage() {
       <section>
         <h2>Retention and account deletion</h2>
         <p>
-          Account deletion is available directly in Profile settings. Deleting an account removes
-          the personal profile and authentication identity while retaining anonymized ledger records
-          so historical balances for other participants remain mathematically sound.
+          Personal profile data is retained only while your account remains active. Account deletion
+          is available directly in <strong>Profile → Delete account</strong>. Deleting an account
+          purges your personal profile fields (display name, username, avatar URL, bio, UPI ID),
+          notifications, notification preferences, push subscriptions, and local offline queues, and
+          removes your authentication identity. Pseudonymized ledger entries (without personal
+          identifiers) are retained solely so historical balances for other participants remain
+          mathematically sound.
         </p>
       </section>
       <section>
-        <h2>Contact and choices</h2>
+        <h2>Your rights under India DPDP Act, 2023</h2>
         <p>
-          As a private application, support and inquiries are handled directly by the developer. You
-          can update your profile or delete your account at any time in Profile settings.
+          Under the Digital Personal Data Protection Act, 2023 (DPDP Act), you have the right to
+          access a summary of your personal data, correct or update your profile details, withdraw
+          consent and request erasure via <strong>Profile → Delete account</strong>, and seek
+          grievance redressal.
+        </p>
+      </section>
+      <section>
+        <h2>Contact and Grievance Officer</h2>
+        <p>
+          For privacy questions, data correction/erasure requests, or grievance redressal under the
+          DPDP Act, contact the designated Grievance Officer, <strong>Pratham Malkan</strong>, at{' '}
+          <a
+            href="mailto:support@fallsplit.in"
+            className="text-[rgb(var(--color-accent))] underline underline-offset-4"
+          >
+            support@fallsplit.in
+          </a>
+          . You can also update your profile or delete your account at any time in Profile settings.
         </p>
       </section>
     </LegalDocument>
@@ -130,8 +151,9 @@ export function TermsPage() {
         <h2>Private application notice</h2>
         <p>
           Fall Split is a private, personal project intended for shared bill tracking among friends.
-          By using the application, participants agree to record shared expenses honestly and
-          resolve any personal settlement disagreements directly among themselves.
+          By creating an account or using the application, participants agree to record shared
+          expenses honestly and resolve any personal settlement disagreements directly among
+          themselves.
         </p>
       </section>
       <section>
@@ -164,6 +186,21 @@ export function TermsPage() {
           their own external records where needed.
         </p>
       </section>
+      <section>
+        <h2>Governing law and jurisdiction</h2>
+        <p>
+          These Terms are governed by the laws of India. Any disputes arising from or relating to
+          use of the application are subject to the exclusive jurisdiction of the competent courts
+          in India. For support inquiries, contact{' '}
+          <a
+            href="mailto:support@fallsplit.in"
+            className="text-[rgb(var(--color-accent))] underline underline-offset-4"
+          >
+            support@fallsplit.in
+          </a>
+          .
+        </p>
+      </section>
     </LegalDocument>
   );
 }
@@ -175,7 +212,15 @@ export function SupportPage() {
         <h2>Private application support</h2>
         <p>
           Fall Split is operated privately for personal use among friends. For questions, bug
-          reports, or feedback, reach out directly to the application developer (Pratham Malkan).
+          reports, feedback, or privacy/DPDP grievances, contact the developer and Grievance Officer
+          (<strong>Pratham Malkan</strong>) at{' '}
+          <a
+            href="mailto:support@fallsplit.in"
+            className="text-[rgb(var(--color-accent))] underline underline-offset-4"
+          >
+            support@fallsplit.in
+          </a>
+          .
         </p>
       </section>
       <section>
@@ -183,8 +228,8 @@ export function SupportPage() {
         <p>
           To delete your account and profile data, navigate to{' '}
           <strong>Profile → Delete account</strong>. This will permanently remove your login
-          credentials, personal profile details, and clear local offline queues, while preserving
-          anonymized balance history for other participants.
+          credentials, personal profile details, notification records, and local offline queues,
+          while preserving pseudonymized balance history for other participants.
         </p>
       </section>
     </LegalDocument>

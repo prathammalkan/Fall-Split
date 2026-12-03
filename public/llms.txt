@@ -1,0 +1,25 @@
+# Fall Split
+
+> Private-use INR bill-splitting and shared expense ledger Progressive Web App (PWA) for friends, roommates, and group trips.
+
+## Core Capabilities
+
+- **Integer-Paise Ledger**: All INR amounts are stored and reconciled in integer paise (`BIGINT`) with deterministic augmenting-path multi-payer allocation to prevent floating-point rounding drift.
+- **Two-Party Consent Model**: Shared expenses require participant approval (`pending_approval` -> `confirmed` or `disputed`) before affecting balances, and settlements require recipient confirmation before clearing balances.
+- **Split Methods**: Equal, custom (unequal), percentage, weighted shares, and itemized line-item splits.
+- **Peer-to-Peer UPI Deep Links**: Generates `upi://pay` links for manual peer-to-peer transfers outside the app.
+- **Offline-First Outbox**: Queues expense submissions in IndexedDB when offline and replays them idempotently upon reconnection.
+
+## Public Pages
+
+- [Sign In](https://fall-split.vercel.app/login)
+- [Create Account](https://fall-split.vercel.app/register)
+- [Privacy Policy & DPDP Disclosures](https://fall-split.vercel.app/privacy)
+- [Terms & Conditions](https://fall-split.vercel.app/terms)
+- [Contact & Support](https://fall-split.vercel.app/support)
+
+## Contact & Privacy
+
+- **Developer & Grievance Officer**: Pratham Malkan
+- **Support Email**: support@fallsplit.in
+- **Authenticated App Routes**: Private user ledger screens (`/friends`, `/groups`, `/activity`, `/settlements`, `/expenses/*`, `/profile`) require authentication and are disallowed from indexing.

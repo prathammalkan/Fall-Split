@@ -322,13 +322,17 @@ export function ActivityPage() {
     }
   };
 
+  const sanitizeCsvCell = (value: string) => {
+    const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+
   const exportCSV = () => {
     const headers = ['Date', 'Type', 'Title', 'Amount (INR)'];
     const rows = filtered.map((i) => [
-      i.date.substring(0, 10),
-      i.type,
-      // Escape for CSV injection
-      `"${i.title.replace(/[-"|=+@]/g, (c) => `'${c}`).replace(/"/g, '""')}"`,
+      sanitizeCsvCell(i.date.substring(0, 10)),
+      sanitizeCsvCell(i.type),
+      sanitizeCsvCell(i.title),
       (i.amountPaise / 100).toFixed(2),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');

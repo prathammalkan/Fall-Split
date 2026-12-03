@@ -26,30 +26,29 @@ const BASE_SECURITY_HEADERS = {
 
 function resolveCorsHeaders(req: Request): Record<string, string> | null {
   const configured = Deno.env.get('ALLOWED_ORIGINS');
-  const origin = req.headers.get('Origin');
+  if (!configured || configured.trim().length === 0) {
+    return null;
+  }
 
-  if (configured && configured.trim().length > 0) {
-    const allowed = configured
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (origin && !allowed.includes(origin)) {
-      return null;
-    }
-    return {
-      ...BASE_SECURITY_HEADERS,
-      'Access-Control-Allow-Origin': origin && allowed.includes(origin) ? origin : allowed[0]!,
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-      Vary: 'Origin',
-    };
+  const allowed = configured
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (allowed.length === 0) {
+    return null;
+  }
+
+  const origin = req.headers.get('Origin');
+  if (!origin || !allowed.includes(origin)) {
+    return null;
   }
 
   return {
     ...BASE_SECURITY_HEADERS,
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    Vary: 'Origin',
   };
 }
 

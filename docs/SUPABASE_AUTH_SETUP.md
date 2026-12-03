@@ -10,8 +10,6 @@
    - https://fall-split.vercel.app/auth/callback
    - https://fall-split.vercel.app/reset-password
    - https://fall-split.vercel.app
-   - https://*.vercel.app/auth/callback
-   - https://*.vercel.app/reset-password
 4. Save changes.
 
 ## Email Templates

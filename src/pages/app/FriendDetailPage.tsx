@@ -654,7 +654,7 @@ export function FriendDetailPage() {
                 <h3 className="text-primary mt-1 text-lg font-bold">Confirm payment details</h3>
               </div>
 
-              <div className="space-y-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-card))] p-4">
+              <div className="space-y-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-muted text-sm">Paying</span>
                   <span className="text-primary font-semibold">{friendProfile.display_name}</span>

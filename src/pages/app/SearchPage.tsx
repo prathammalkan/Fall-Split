@@ -65,11 +65,12 @@ export function SearchPage() {
       setSearching(true);
       setSearchError(null);
       try {
+        const escapedTerm = term.replace(/[\\%_]/g, '\\$&');
         // The view exposes only fields approved for profile discovery.
         const { data, error } = await supabase
           .from('discoverable_profiles')
           .select('id, username, display_name, avatar_url')
-          .ilike('username', `${term}%`)
+          .ilike('username', `${escapedTerm}%`)
           .neq('id', userId ?? '')
           .limit(15);
         if (version !== searchVersion.current) return;

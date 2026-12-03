@@ -134,4 +134,23 @@ describe('InviteQrScanner', () => {
     unmount();
     expect(retry.track.stop).toHaveBeenCalledOnce();
   });
+
+  it('shows cross-browser guidance and accepts a pasted invite link when BarcodeDetector is unavailable', () => {
+    vi.stubGlobal('BarcodeDetector', undefined);
+    const token = 'e'.repeat(64);
+    const onScan = vi.fn();
+
+    render(<InviteQrScanner onScan={onScan} onClose={vi.fn()} />);
+
+    expect(
+      screen.getByText(/Live camera QR scanning is not supported in this browser/i)
+    ).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/Or paste invitation link/i), {
+      target: { value: `https://split.example/invite/${token}` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+
+    expect(onScan).toHaveBeenCalledWith(token);
+  });
 });
