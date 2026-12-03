@@ -59,6 +59,11 @@ interface SettlementRow {
 
 const PAGE_SIZE = 50;
 
+function toTimestampMs(dateStr: string): number {
+  const ms = Date.parse(dateStr);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function ActivityPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<ActivityItem[]>([]);
@@ -83,7 +88,7 @@ export function ActivityPage() {
   } | null>(null);
 
   const load = useCallback(
-    async (currentLimit = limit, forceRefresh = false) => {
+    async (currentLimit = PAGE_SIZE, forceRefresh = false) => {
       if (!user) return;
       const userId = user.id;
       const isInitialLoad = currentLimit === PAGE_SIZE;
@@ -218,12 +223,17 @@ export function ActivityPage() {
           (settlementsRaw?.length ?? 0) >= currentLimit;
         setHasMore(isPartial);
 
-        // Sort by date desc
-        activityItems.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        // Sort by date desc (most recent first, expenses tie-break after settlements on same day)
+        activityItems.sort((a, b) => {
+          const diff = toTimestampMs(b.date) - toTimestampMs(a.date);
+          if (diff !== 0) return diff;
+          if (a.type !== b.type) return a.type === 'settlement' ? -1 : 1;
+          return b.id.localeCompare(a.id);
+        });
         setItems(activityItems);
         // Cache the first page for instant display on re-visit
         if (currentLimit === PAGE_SIZE) {
-          writeCache(user.id, CacheKey.activityFeed, activityItems);
+          writeCache(userId, CacheKey.activityFeed, activityItems);
         }
       } finally {
         setLoading(false);
@@ -231,11 +241,11 @@ export function ActivityPage() {
         setRefreshing(false);
       }
     },
-    [user, limit]
+    [user]
   );
 
   useEffect(() => {
-    void load();
+    void load(PAGE_SIZE);
   }, [load]);
 
   const filtered = useMemo(() => {
@@ -263,7 +273,10 @@ export function ActivityPage() {
   }, [filtered]);
 
   // Items eligible for selection: only creator-owned expenses
-  const selectableItems = filtered.filter((i) => i.type === 'expense' && i.isOwned);
+  const selectableItems = useMemo(
+    () => filtered.filter((i) => i.type === 'expense' && i.isOwned),
+    [filtered]
+  );
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -307,14 +320,20 @@ export function ActivityPage() {
         return;
       }
       const result = data as { deleted: number; skipped: number } | null;
-      setBulkDeleteResult({ deleted: result?.deleted ?? 0, skipped: result?.skipped ?? 0 });
+      const deletedCount = result?.deleted ?? 0;
+      const skippedCount = result?.skipped ?? 0;
+      setBulkDeleteResult({ deleted: deletedCount, skipped: skippedCount });
+      if (deletedCount > 0 && skippedCount === 0) {
+        const deletedIds = new Set(ids);
+        setItems((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+      }
       setShowDeleteConfirm(false);
       setSelectMode(false);
       setSelected(new Set());
       // Invalidate cache and reload activity after deletion
       invalidateLedgerCaches(user.id);
-      void load(PAGE_SIZE, true);
       setLimit(PAGE_SIZE);
+      void load(PAGE_SIZE, true);
     } catch (err) {
       setBulkDeleteError(toSafeErrorMessage(err, 'Failed to delete expenses. Please try again.'));
     } finally {

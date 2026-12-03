@@ -1,16 +1,20 @@
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearOperationsForUser,
   removeOperationsForExpense,
   getAllOperations,
   getPendingOperations,
+  getOutboxSummaryForUser,
+  hasOutboxOperations,
+  pruneSyncedOperations,
   queueOfflineOperation,
   syncPendingOperations,
   updateOperationState,
   checkQueueWarning,
   calculateRetryDelay,
   QUEUE_WARNING_THRESHOLD,
+  SYNCED_RETENTION_MS,
 } from './offlineQueue';
 
 const payload = {
@@ -120,6 +124,10 @@ async function queuePayload(key = 'dinner-sync-key-1', item = payload) {
 describe('offlineQueue', () => {
   beforeEach(() => {
     Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('deduplicates identical queued operations by idempotency key', async () => {
@@ -463,5 +471,103 @@ describe('offlineQueue', () => {
     const manual = await syncPendingOperations(client);
     expect(manual.synced).toBe(1);
     expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('prunes expired synced operations while retaining pending and recent synced entries', async () => {
+    let now = 5_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const oldSynced = await queuePayload('old-synced-key');
+    await updateOperationState(oldSynced.id, 'synced', { serverId: 'srv-old' });
+
+    now += SYNCED_RETENTION_MS;
+    const recentSynced = await queuePayload('recent-synced-key');
+    await updateOperationState(recentSynced.id, 'synced', { serverId: 'srv-recent' });
+    const pendingOp = await queuePayload('still-pending-key');
+
+    const pruned = await pruneSyncedOperations();
+    expect(pruned).toBe(1);
+
+    const remaining = await getAllOperations();
+    expect(remaining.map((op) => op.id)).toEqual(
+      expect.arrayContaining([recentSynced.id, pendingOp.id])
+    );
+    expect(remaining.find((op) => op.id === oldSynced.id)).toBeUndefined();
+  });
+
+  it('rejects malformed expense payloads before invoking RPC', async () => {
+    await queuePayload('invalid-amount-key', {
+      ...payload,
+      amount_paise: 0,
+    });
+    await queuePayload('float-amount-key', {
+      ...payload,
+      amount_paise: 10.5,
+    });
+    await queuePayload('empty-payers-key', {
+      ...payload,
+      payers: [],
+    });
+    await queuePayload('empty-shares-key', {
+      ...payload,
+      shares: [],
+    });
+
+    const { client, rpc } = createClient();
+    const result = await syncPendingOperations(client);
+
+    expect(result.conflicts).toBe(4);
+    expect(result.synced).toBe(0);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('uses navigator.locks.request when available and avoids auth when outbox is empty', async () => {
+    const { client } = createClient();
+    expect(await hasOutboxOperations()).toBe(false);
+
+    const requestMock = vi.fn(async (_name: string, callback: () => Promise<unknown>) =>
+      callback()
+    );
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: requestMock },
+    });
+
+    try {
+      const emptySummary = await syncPendingOperations(client);
+      expect(emptySummary).toEqual({ synced: 0, failed: 0, conflicts: 0, errors: [] });
+      expect(requestMock).toHaveBeenCalledWith('fall-split-outbox-sync', expect.any(Function));
+      expect(client.auth.getUser).not.toHaveBeenCalled();
+
+      await queuePayload('locked-sync-key');
+      expect(await hasOutboxOperations()).toBe(true);
+
+      const filledSummary = await syncPendingOperations(client);
+      expect(filledSummary.synced).toBe(1);
+      expect(client.auth.getUser).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+    }
+  });
+
+  it('summarizes pending, failed, and conflict counts per user without scanning synced rows', async () => {
+    const opSynced = await queuePayload('summary-synced-key');
+    await updateOperationState(opSynced.id, 'synced', { serverId: 'srv-1' });
+    await queuePayload('summary-pending-key');
+    const opFailed = await queuePayload('summary-failed-key');
+    await updateOperationState(opFailed.id, 'failed', {
+      retryCount: 1,
+      nextRetryAt: Date.now() + 5000,
+    });
+    const opConflict = await queuePayload('summary-conflict-key');
+    await updateOperationState(opConflict.id, 'conflict', { lastError: 'conflict' });
+    await queuePayload('summary-other-user-key', { ...payload, creator_id: 'user-2' });
+
+    const summary = await getOutboxSummaryForUser('user-1');
+    expect(summary.pending).toBe(1);
+    expect(summary.failed).toBe(1);
+    expect(summary.conflicts).toBe(1);
+    expect(summary.nextRetryDelayMs).toBeGreaterThanOrEqual(0);
+    expect(await hasOutboxOperations()).toBe(true);
   });
 });

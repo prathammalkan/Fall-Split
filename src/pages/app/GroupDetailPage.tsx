@@ -173,6 +173,18 @@ export function GroupDetailPage() {
   }, [groupBalances]);
 
   const ownedExpenseIds = expenses.filter((e) => e.creator_id === user?.id).map((e) => e.id);
+  const memberProfileMap = useMemo(() => {
+    const map = new Map<string, Profile>();
+    for (const m of members) {
+      if (m.profile) map.set(m.user_id, m.profile);
+    }
+    return map;
+  }, [members]);
+  const userId = user?.id;
+  const myNetPaise = useMemo(() => {
+    if (!userId) return 0;
+    return groupBalances.find((b) => b.user_id === userId)?.net_paise ?? 0;
+  }, [groupBalances, userId]);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -262,58 +274,25 @@ export function GroupDetailPage() {
         subtitle={refreshing ? 'Refreshing…' : undefined}
         back
         actions={
-          <div className="flex items-center gap-2">
-            {selectMode ? (
-              <>
-                <button
-                  type="button"
-                  onClick={exitSelectMode}
-                  className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-sm"
-                  aria-label="Cancel selection"
-                >
-                  <X size={16} /> Cancel
-                </button>
-                {selected.size > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowDeleteConfirm(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[rgb(var(--color-negative))] px-3 py-1.5 text-sm font-medium text-white"
-                  >
-                    <Trash2 size={16} /> Delete ({selected.size})
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {ownedExpenseIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectMode(true)}
-                    className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-sm"
-                    aria-label="Select expenses to delete"
-                  >
-                    <CheckSquare size={16} /> Select
-                  </button>
-                )}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setShowInviteModal(true)}
-                    className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-sm"
-                    aria-label="Invite to group"
-                  >
-                    <UserPlus size={16} /> Invite
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigate(`/expenses/new?groupId=${group.id}`)}
-                  className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-sm"
-                >
-                  <Plus size={16} /> Add
-                </button>
-              </>
+          <div className="flex items-center gap-1.5">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowInviteModal(true)}
+                className="btn-secondary inline-flex min-h-10 items-center gap-1.5 px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm"
+                aria-label="Invite to group"
+              >
+                <UserPlus size={16} aria-hidden="true" />
+                <span className="hidden sm:inline">Invite</span>
+              </button>
             )}
+            <button
+              type="button"
+              onClick={() => navigate(`/expenses/new?groupId=${group.id}`)}
+              className="btn-primary inline-flex min-h-10 items-center gap-1.5 px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm"
+            >
+              <Plus size={16} aria-hidden="true" /> <span>Add</span>
+            </button>
           </div>
         }
       />
@@ -379,7 +358,25 @@ export function GroupDetailPage() {
 
         {/* Confirmed Ledger Total */}
         <div className="card">
-          <p className="text-muted mb-1 text-xs">Confirmed group expenses</p>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-muted text-xs">Confirmed group expenses</p>
+            <span
+              className={
+                myNetPaise > 0
+                  ? 'badge-positive text-[11px] tabular-nums'
+                  : myNetPaise < 0
+                    ? 'badge-negative text-[11px] tabular-nums'
+                    : 'badge-neutral text-[11px]'
+              }
+            >
+              Your net in this group:{' '}
+              {myNetPaise > 0
+                ? `+${formatINR(myNetPaise)}`
+                : myNetPaise < 0
+                  ? `-${formatINR(Math.abs(myNetPaise))}`
+                  : 'Settled'}
+            </span>
+          </div>
           <p className="text-primary text-2xl font-bold tabular-nums">
             {formatINR(confirmedTotalPaise)}
           </p>
@@ -422,13 +419,11 @@ export function GroupDetailPage() {
                 const fromName =
                   debt.fromUserId === user?.id
                     ? 'You'
-                    : (members.find((m) => m.user_id === debt.fromUserId)?.profile?.display_name ??
-                      'Member');
+                    : (memberProfileMap.get(debt.fromUserId)?.display_name ?? 'Member');
                 const toName =
                   debt.toUserId === user?.id
                     ? 'You'
-                    : (members.find((m) => m.user_id === debt.toUserId)?.profile?.display_name ??
-                      'Member');
+                    : (memberProfileMap.get(debt.toUserId)?.display_name ?? 'Member');
                 const targetFriendId =
                   debt.fromUserId === user?.id
                     ? debt.toUserId
@@ -452,7 +447,7 @@ export function GroupDetailPage() {
                       </span>
                       {targetFriendId && (
                         <Link
-                          to={`/friends/${targetFriendId}`}
+                          to={`/friends/${targetFriendId}?settle=1&amount=${(debt.amountPaise / 100).toFixed(2)}`}
                           className="font-semibold text-[rgb(var(--color-accent))] hover:underline"
                         >
                           Settle
@@ -467,7 +462,43 @@ export function GroupDetailPage() {
         )}
 
         <div>
-          <p className="section-title mb-2">Expenses</p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="section-title">Expenses</p>
+            {ownedExpenseIds.length > 0 && (
+              <div className="flex items-center gap-2">
+                {selectMode ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={exitSelectMode}
+                      className="btn-secondary inline-flex min-h-8 items-center gap-1 px-2.5 py-1 text-xs"
+                      aria-label="Cancel selection"
+                    >
+                      <X size={14} aria-hidden="true" /> Cancel
+                    </button>
+                    {selected.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowDeleteConfirm(true)}
+                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[rgb(var(--color-negative))] px-2.5 py-1 text-xs font-medium text-white"
+                      >
+                        <Trash2 size={14} aria-hidden="true" /> Delete ({selected.size})
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSelectMode(true)}
+                    className="btn-secondary inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 text-xs"
+                    aria-label="Select expenses to delete"
+                  >
+                    <CheckSquare size={14} aria-hidden="true" /> Select
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           {expenses.length === 0 ? (
             <EmptyState
               icon={Receipt}

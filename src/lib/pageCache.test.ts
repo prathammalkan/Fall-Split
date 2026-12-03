@@ -8,6 +8,7 @@ import {
   clearCacheForUser,
   CacheKey,
   STALE_TTL_MS,
+  MAX_PERSISTED_AGE_MS,
 } from '../lib/pageCache';
 
 const USER_A = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -172,5 +173,52 @@ describe('pageCache — account-scoped in-memory read cache', () => {
     clearCacheForUser(USER_A);
     expect(window.localStorage.getItem(`fs_pc_${USER_A}`)).toBeNull();
     expect(window.localStorage.getItem(`fs_pc_${USER_B}`)).toContain('-900');
+  });
+
+  it('expires L2 persisted entries older than MAX_PERSISTED_AGE_MS when hydrating', () => {
+    const now = 2_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+
+    window.localStorage.setItem(
+      `fs_pc_${USER_A}`,
+      JSON.stringify({
+        [CacheKey.homeBalances]: {
+          value: { netPaise: 9999 },
+          cachedAt: now - MAX_PERSISTED_AGE_MS,
+        },
+        [CacheKey.friendsList]: {
+          value: ['fresh-friend'],
+          cachedAt: now - (MAX_PERSISTED_AGE_MS - 1000),
+        },
+      })
+    );
+
+    const expiredResult = readCache(USER_A, CacheKey.homeBalances);
+    expect(expiredResult).toEqual({ data: null, isStale: true });
+
+    const freshResult = readCache<string[]>(USER_A, CacheKey.friendsList);
+    expect(freshResult).toEqual({ data: ['fresh-friend'], isStale: true });
+
+    const persistedAfter = window.localStorage.getItem(`fs_pc_${USER_A}`);
+    expect(persistedAfter).not.toContain('9999');
+    expect(persistedAfter).toContain('fresh-friend');
+  });
+
+  it('removes L2 localStorage key completely when all persisted entries have expired', () => {
+    const now = 2_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+
+    window.localStorage.setItem(
+      `fs_pc_${USER_A}`,
+      JSON.stringify({
+        [CacheKey.homeBalances]: {
+          value: { netPaise: 1234 },
+          cachedAt: now - MAX_PERSISTED_AGE_MS - 5000,
+        },
+      })
+    );
+
+    expect(readCache(USER_A, CacheKey.homeBalances)).toEqual({ data: null, isStale: true });
+    expect(window.localStorage.getItem(`fs_pc_${USER_A}`)).toBeNull();
   });
 });

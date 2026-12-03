@@ -326,6 +326,220 @@ export function itemizedSplit(
   return { allocations, reconciled: true };
 }
 
+export interface ItemizedLineItem {
+  name: string;
+  totalPaise: number;
+  participants: { userId: string; amountPaise: number }[];
+  quantity?: number;
+  unitPricePaise?: number;
+  itemType?: string;
+}
+
+export interface ItemizedWithExtrasInput {
+  items: ItemizedLineItem[];
+  participantIds: string[];
+  discountPaise?: number;
+  taxPercent?: number;
+  taxPaise?: number;
+  tipPercent?: number;
+  tipPaise?: number;
+  applyTaxBeforeDiscount?: boolean;
+}
+
+export interface ItemizedWithExtrasResult {
+  allocations: Map<string, number>;
+  itemSubtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  tipPaise: number;
+  grandTotalPaise: number;
+}
+
+function calculatePercentPaise(basePaise: number, percent: number, label: string): number {
+  if (!Number.isFinite(percent) || percent < 0) {
+    throw new Error(`calculateItemizedWithExtras: ${label} must be a non-negative finite number`);
+  }
+  const result = new CalculationDecimal(basePaise)
+    .times(percent.toString())
+    .div(100)
+    .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+  if (!result.isFinite() || result.gt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`calculateItemizedWithExtras: ${label} exceeds the safe integer paise range`);
+  }
+  const paise = result.toNumber();
+  if (!isSafePaise(paise)) {
+    throw new Error(`calculateItemizedWithExtras: ${label} must be a non-negative safe integer`);
+  }
+  return paise;
+}
+
+/**
+ * F. Itemized split with discount, tax, and tip/service charge.
+ * Distributes discount (0 <= discountPaise < itemSubtotalPaise), tax (flat or % on
+ * discounted or pre-discount subtotal), and tip (flat or % on discounted subtotal)
+ * proportionally using Hamilton largest-remainder so SUM(allocations) === grandTotalPaise
+ * with zero paise leak and every share >= 0.
+ */
+export function calculateItemizedWithExtras(
+  input: ItemizedWithExtrasInput
+): ItemizedWithExtrasResult {
+  const { items, participantIds } = input;
+  if (!Array.isArray(participantIds) || participantIds.length === 0) {
+    throw new Error('calculateItemizedWithExtras: at least one participant required');
+  }
+
+  const participantSet = new Set<string>();
+  for (const userId of participantIds) {
+    if (typeof userId !== 'string' || userId.trim() === '' || participantSet.has(userId)) {
+      throw new Error(
+        'calculateItemizedWithExtras: participantIds must be unique, non-empty strings'
+      );
+    }
+    participantSet.add(userId);
+  }
+
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('calculateItemizedWithExtras: at least one item required');
+  }
+
+  for (const item of items) {
+    if (!isSafePaise(item.totalPaise)) {
+      throw new Error(`calculateItemizedWithExtras: item "${item.name}" has invalid totalPaise`);
+    }
+    for (const p of item.participants) {
+      if (!participantSet.has(p.userId)) {
+        throw new Error(
+          `calculateItemizedWithExtras: item "${item.name}" references unknown participant "${p.userId}"`
+        );
+      }
+    }
+  }
+
+  const itemSubtotalPaise = sumSafePaise(
+    items,
+    (item) => item.totalPaise,
+    'calculateItemizedWithExtras'
+  );
+  if (itemSubtotalPaise <= 0) {
+    throw new Error('calculateItemizedWithExtras: itemSubtotalPaise must be a positive integer');
+  }
+
+  const itemizedResult = itemizedSplit(itemSubtotalPaise, items);
+  const itemSubtotalByUser = new Map<string, number>(
+    itemizedResult.allocations.map((allocation) => [allocation.userId, allocation.amountPaise])
+  );
+  const itemShares = participantIds.map((userId) => itemSubtotalByUser.get(userId) ?? 0);
+
+  const discountPaise = input.discountPaise ?? 0;
+  if (!isSafePaise(discountPaise) || discountPaise >= itemSubtotalPaise) {
+    throw new Error(
+      'calculateItemizedWithExtras: discountPaise must satisfy 0 <= discountPaise < itemSubtotalPaise'
+    );
+  }
+  const discountedSubtotalPaise = itemSubtotalPaise - discountPaise;
+
+  const applyTaxBeforeDiscount = input.applyTaxBeforeDiscount ?? false;
+  if (input.taxPercent !== undefined && input.taxPaise !== undefined) {
+    throw new Error('calculateItemizedWithExtras: provide either taxPercent or taxPaise, not both');
+  }
+  let taxPaise = 0;
+  if (input.taxPaise !== undefined) {
+    if (!isSafePaise(input.taxPaise)) {
+      throw new Error('calculateItemizedWithExtras: taxPaise must be a non-negative safe integer');
+    }
+    taxPaise = input.taxPaise;
+  } else if (input.taxPercent !== undefined) {
+    const taxBase = applyTaxBeforeDiscount ? itemSubtotalPaise : discountedSubtotalPaise;
+    taxPaise = calculatePercentPaise(taxBase, input.taxPercent, 'taxPercent');
+  }
+
+  if (input.tipPercent !== undefined && input.tipPaise !== undefined) {
+    throw new Error('calculateItemizedWithExtras: provide either tipPercent or tipPaise, not both');
+  }
+  let tipPaise = 0;
+  if (input.tipPaise !== undefined) {
+    if (!isSafePaise(input.tipPaise)) {
+      throw new Error('calculateItemizedWithExtras: tipPaise must be a non-negative safe integer');
+    }
+    tipPaise = input.tipPaise;
+  } else if (input.tipPercent !== undefined) {
+    tipPaise = calculatePercentPaise(discountedSubtotalPaise, input.tipPercent, 'tipPercent');
+  }
+
+  const grandTotalPaise = discountedSubtotalPaise + taxPaise + tipPaise;
+  if (!Number.isSafeInteger(grandTotalPaise) || grandTotalPaise <= 0) {
+    throw new Error(
+      'calculateItemizedWithExtras: grandTotalPaise exceeds the safe integer paise range'
+    );
+  }
+
+  const discountShares =
+    discountPaise > 0
+      ? allocateProportionally(
+          discountPaise,
+          itemShares,
+          (weight) => weight,
+          'calculateItemizedWithExtras(discount)'
+        )
+      : participantIds.map(() => 0);
+
+  const discountedShares = participantIds.map(
+    (_, index) => itemShares[index]! - discountShares[index]!
+  );
+  const taxWeights = applyTaxBeforeDiscount ? itemShares : discountedShares;
+
+  const taxShares =
+    taxPaise > 0
+      ? allocateProportionally(
+          taxPaise,
+          taxWeights,
+          (weight) => weight,
+          'calculateItemizedWithExtras(tax)'
+        )
+      : participantIds.map(() => 0);
+
+  const tipShares =
+    tipPaise > 0
+      ? allocateProportionally(
+          tipPaise,
+          discountedShares,
+          (weight) => weight,
+          'calculateItemizedWithExtras(tip)'
+        )
+      : participantIds.map(() => 0);
+
+  const allocations = new Map<string, number>();
+  let totalAllocated = 0;
+  for (let i = 0; i < participantIds.length; i++) {
+    const share = discountedShares[i]! + taxShares[i]! + tipShares[i]!;
+    if (!isSafePaise(share)) {
+      throw new Error(
+        'calculateItemizedWithExtras: participant share must be a non-negative integer'
+      );
+    }
+    allocations.set(participantIds[i]!, share);
+    totalAllocated += share;
+    if (!Number.isSafeInteger(totalAllocated)) {
+      throw new Error('calculateItemizedWithExtras: allocation sum exceeds safe integer range');
+    }
+  }
+
+  if (totalAllocated !== grandTotalPaise) {
+    throw new Error(
+      `calculateItemizedWithExtras: allocation sum ${totalAllocated} !== grandTotal ${grandTotalPaise}`
+    );
+  }
+
+  return {
+    allocations,
+    itemSubtotalPaise,
+    discountPaise,
+    taxPaise,
+    tipPaise,
+    grandTotalPaise,
+  };
+}
+
 /**
  * Validate multiple payer contributions
  */

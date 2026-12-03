@@ -46,6 +46,7 @@ export interface SyncSummary {
 }
 
 export const QUEUE_WARNING_THRESHOLD = 100;
+export const SYNCED_RETENTION_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export interface QueueWarningState {
   isApproachingLimit: boolean;
@@ -221,18 +222,31 @@ export async function getPendingOperations(userId: string): Promise<OutboxOperat
   const db = await getDB();
   const tx = db.transaction(STORE_NAME, 'readwrite');
   const store = tx.objectStore(STORE_NAME);
-  const operations = await store.getAll();
+  const stateIndex = store.index('by-state');
+  const [syncingOps, pendingOps, failedOps] = await Promise.all([
+    stateIndex.getAll('syncing'),
+    stateIndex.getAll('pending'),
+    stateIndex.getAll('failed'),
+  ]);
   const recoverable: OutboxOperation[] = [];
 
-  for (const operation of operations) {
+  for (const operation of syncingOps) {
     if (getOperationOwnerId(operation) !== userId) continue;
-    if (operation.state === 'syncing') {
-      operation.state = 'pending';
-      operation.lastError = 'Recovered an interrupted synchronization; safe retry requested.';
-      operation.updatedAt = Date.now();
-      await store.put(operation);
+    operation.state = 'pending';
+    operation.lastError = 'Recovered an interrupted synchronization; safe retry requested.';
+    operation.updatedAt = Date.now();
+    await store.put(operation);
+    recoverable.push(operation);
+  }
+
+  for (const operation of pendingOps) {
+    if (getOperationOwnerId(operation) === userId) {
+      recoverable.push(operation);
     }
-    if (operation.state === 'pending' || operation.state === 'failed') {
+  }
+
+  for (const operation of failedOps) {
+    if (getOperationOwnerId(operation) === userId) {
       recoverable.push(operation);
     }
   }
@@ -278,29 +292,83 @@ export async function getOutboxSummaryForUser(userId: string): Promise<{
 }> {
   if (!userId) return { pending: 0, failed: 0, conflicts: 0, nextRetryDelayMs: null };
   const db = await getDB();
-  const operations = await db.getAll(STORE_NAME);
-  let pending = 0;
-  let failed = 0;
-  let conflicts = 0;
-  let earliestRetryAt: number | null = null;
+  const tx = db.transaction(STORE_NAME, 'readonly');
+  const stateIndex = tx.objectStore(STORE_NAME).index('by-state');
+  const [pendingOps, syncingOps, failedOps, conflictOps] = await Promise.all([
+    stateIndex.getAll('pending'),
+    stateIndex.getAll('syncing'),
+    stateIndex.getAll('failed'),
+    stateIndex.getAll('conflict'),
+  ]);
 
-  for (const op of operations) {
+  let pending = 0;
+  for (const op of pendingOps) {
+    if (getOperationOwnerId(op) === userId) pending++;
+  }
+  for (const op of syncingOps) {
+    if (getOperationOwnerId(op) === userId) pending++;
+  }
+
+  let failed = 0;
+  let earliestRetryAt: number | null = null;
+  for (const op of failedOps) {
     if (getOperationOwnerId(op) !== userId) continue;
-    if (op.state === 'pending' || op.state === 'syncing') pending++;
-    else if (op.state === 'failed') {
-      failed++;
-      const retryAt = op.nextRetryAt ?? Date.now() + calculateRetryDelay(op.retryCount);
-      if (earliestRetryAt === null || retryAt < earliestRetryAt) {
-        earliestRetryAt = retryAt;
-      }
-    } else if (op.state === 'conflict') {
-      conflicts++;
+    failed++;
+    const retryAt = op.nextRetryAt ?? Date.now() + calculateRetryDelay(op.retryCount);
+    if (earliestRetryAt === null || retryAt < earliestRetryAt) {
+      earliestRetryAt = retryAt;
     }
+  }
+
+  let conflicts = 0;
+  for (const op of conflictOps) {
+    if (getOperationOwnerId(op) === userId) conflicts++;
   }
 
   const nextRetryDelayMs =
     earliestRetryAt === null ? null : Math.max(0, earliestRetryAt - Date.now());
   return { pending, failed, conflicts, nextRetryDelayMs };
+}
+
+/** Returns true if any non-synced operations exist in the local outbox. */
+export async function hasOutboxOperations(): Promise<boolean> {
+  const db = await getDB();
+  const tx = db.transaction(STORE_NAME, 'readonly');
+  const stateIndex = tx.objectStore(STORE_NAME).index('by-state');
+  const counts = await Promise.all([
+    stateIndex.count('pending'),
+    stateIndex.count('syncing'),
+    stateIndex.count('failed'),
+    stateIndex.count('conflict'),
+  ]);
+  return counts.some((count) => count > 0);
+}
+
+async function pruneSyncedOperationsWithDB(
+  db: IDBPDatabase<DBSchema>,
+  maxAgeMs: number = SYNCED_RETENTION_MS
+): Promise<number> {
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const store = tx.objectStore(STORE_NAME);
+  const syncedOps = await store.index('by-state').getAll('synced');
+  const now = Date.now();
+  const deletions: Promise<void>[] = [];
+  for (const op of syncedOps) {
+    if (now - op.updatedAt >= maxAgeMs) {
+      deletions.push(store.delete(op.id));
+    }
+  }
+  await Promise.all(deletions);
+  await tx.done;
+  return deletions.length;
+}
+
+/** Deletes synced operations older than `maxAgeMs` so historical PII does not linger in IndexedDB. */
+export async function pruneSyncedOperations(
+  maxAgeMs: number = SYNCED_RETENTION_MS
+): Promise<number> {
+  const db = await getDB();
+  return pruneSyncedOperationsWithDB(db, maxAgeMs);
 }
 
 export async function markOperationSynced(id: string, serverId: string): Promise<void> {
@@ -348,57 +416,81 @@ interface OperationResult {
   error?: string;
 }
 
+function isValidCreateExpensePayload(payload: unknown): payload is CreateExpensePayload {
+  if (typeof payload !== 'object' || payload === null) return false;
+  const candidate = payload as Partial<CreateExpensePayload>;
+  if (
+    typeof candidate.amount_paise !== 'number' ||
+    !Number.isInteger(candidate.amount_paise) ||
+    candidate.amount_paise <= 0
+  ) {
+    return false;
+  }
+  if (!Array.isArray(candidate.payers) || candidate.payers.length === 0) {
+    return false;
+  }
+  if (!Array.isArray(candidate.shares) || candidate.shares.length === 0) {
+    return false;
+  }
+  const validPayers = candidate.payers.every(
+    (payer) =>
+      typeof payer === 'object' &&
+      payer !== null &&
+      typeof payer.userId === 'string' &&
+      payer.userId.length > 0 &&
+      typeof payer.amountPaise === 'number' &&
+      Number.isInteger(payer.amountPaise) &&
+      payer.amountPaise > 0
+  );
+  if (!validPayers) return false;
+
+  const validShares = candidate.shares.every(
+    (share) =>
+      typeof share === 'object' &&
+      share !== null &&
+      typeof share.userId === 'string' &&
+      share.userId.length > 0 &&
+      typeof share.amountPaise === 'number' &&
+      Number.isInteger(share.amountPaise) &&
+      share.amountPaise >= 0
+  );
+  return validShares;
+}
+
 async function syncOperation(
   op: OutboxOperation,
-  supabaseClient: import('@supabase/supabase-js').SupabaseClient
+  supabaseClient: import('@supabase/supabase-js').SupabaseClient,
+  authenticatedUserId: string
 ): Promise<OperationResult> {
   if (op.type !== 'create_expense') {
     return { success: false, error: `Unknown operation type: ${op.type}` };
   }
 
-  const payload = op.payload as CreateExpensePayload;
-  const {
-    data: { user },
-    error: authError,
-  } = await supabaseClient.auth.getUser();
-  if (authError || !user) {
-    return {
-      success: false,
-      error: authError?.message ?? 'Authentication required to sync queued expense',
-    };
-  }
-
-  if (payload.creator_id !== user.id) {
+  const rawPayload = op.payload as Partial<CreateExpensePayload> | null;
+  if (!rawPayload || rawPayload.creator_id !== authenticatedUserId) {
     return {
       success: false,
       conflict: true,
       conflictInfo: {
         reason: 'Queued operation belongs to a different authenticated user',
-        queuedUserId: payload.creator_id,
-        currentUserId: user.id,
+        queuedUserId: rawPayload?.creator_id ?? null,
+        currentUserId: authenticatedUserId,
       },
     };
   }
 
-  if (payload.group_id) {
-    const { data: member, error: membershipError } = await supabaseClient
-      .from('group_members')
-      .select('user_id')
-      .eq('group_id', payload.group_id)
-      .eq('user_id', payload.creator_id)
-      .is('removed_at', null)
-      .maybeSingle();
-    if (membershipError) {
-      return { success: false, error: membershipError.message };
-    }
-    if (!member) {
-      return {
-        success: false,
-        conflict: true,
-        conflictInfo: { reason: 'No longer a member of this group' },
-      };
-    }
+  if (!isValidCreateExpensePayload(op.payload)) {
+    return {
+      success: false,
+      conflict: true,
+      conflictInfo: {
+        reason:
+          'Queued expense payload is invalid (requires positive integer amount_paise and non-empty payers/shares)',
+      },
+    };
   }
+
+  const payload = op.payload;
 
   const expensePayload = {
     p_expense: {
@@ -470,88 +562,83 @@ export interface SyncOptions {
 
 const SYNC_INTER_ITEM_DELAY_MS = 75;
 
-export async function syncPendingOperations(
+const SYNC_LOCK_NAME = 'fall-split-outbox-sync';
+
+async function runSyncLoop(
   supabaseClient: import('@supabase/supabase-js').SupabaseClient,
-  options: SyncOptions = {}
+  options: SyncOptions
 ): Promise<SyncSummary> {
   const summary: SyncSummary = { synced: 0, failed: 0, conflicts: 0, errors: [] };
-  if (isSyncInProgress) {
+  const db = await getDB();
+  await pruneSyncedOperationsWithDB(db);
+
+  const countTx = db.transaction(STORE_NAME, 'readonly');
+  const stateIndex = countTx.objectStore(STORE_NAME).index('by-state');
+  const activeCounts = await Promise.all([
+    stateIndex.count('pending'),
+    stateIndex.count('syncing'),
+    stateIndex.count('failed'),
+  ]);
+  await countTx.done;
+  if (activeCounts.every((count) => count === 0)) {
     return summary;
   }
-  isSyncInProgress = true;
-  try {
-    const {
-      data: { user },
-      error: authError,
-    } = await supabaseClient.auth.getUser();
-    if (authError || !user) return summary;
-    const pending = await getPendingOperations(user.id);
 
-    const db = await getDB();
-    let processedCount = 0;
-    for (const op of pending) {
-      if (
-        options.respectBackoff &&
-        op.state === 'failed' &&
-        typeof op.nextRetryAt === 'number' &&
-        op.nextRetryAt > Date.now()
-      ) {
-        continue;
-      }
+  const {
+    data: { user },
+    error: authError,
+  } = await supabaseClient.auth.getUser();
+  if (authError || !user) return summary;
+  const pending = await getPendingOperations(user.id);
 
-      const currentOp = await db.get(STORE_NAME, op.id);
-      if (!currentOp || currentOp.state === 'synced' || currentOp.state === 'conflict') {
-        continue;
-      }
+  let processedCount = 0;
+  for (const op of pending) {
+    if (
+      options.respectBackoff &&
+      op.state === 'failed' &&
+      typeof op.nextRetryAt === 'number' &&
+      op.nextRetryAt > Date.now()
+    ) {
+      continue;
+    }
 
-      if (processedCount > 0 && pending.length > 1) {
-        await new Promise((resolve) => setTimeout(resolve, SYNC_INTER_ITEM_DELAY_MS));
-      }
-      processedCount++;
+    const currentOp = await db.get(STORE_NAME, op.id);
+    if (!currentOp || currentOp.state === 'synced' || currentOp.state === 'conflict') {
+      continue;
+    }
 
-      await updateOperationState(op.id, 'syncing');
-      try {
-        const result = await syncOperation(op, supabaseClient);
-        if (result.success && result.serverId) {
-          await markOperationSynced(op.id, result.serverId);
-          summary.synced++;
-        } else if (result.conflict) {
-          const message =
-            typeof result.conflictInfo === 'object' &&
-            result.conflictInfo !== null &&
-            'reason' in result.conflictInfo
-              ? String(result.conflictInfo.reason)
-              : 'Queued operation conflicts with current account or server state';
-          await updateOperationState(op.id, 'conflict', {
-            conflictInfo: result.conflictInfo,
-            lastError: message,
-          });
-          summary.conflicts++;
-          summary.errors.push({
-            id: op.id,
-            idempotencyKey: op.idempotencyKey,
-            message,
-            conflict: true,
-          });
-        } else {
-          const nextRetryCount = op.retryCount + 1;
-          const message = result.error ?? 'Expense synchronization failed without an error message';
-          await updateOperationState(op.id, 'failed', {
-            lastError: message,
-            retryCount: nextRetryCount,
-            nextRetryAt: Date.now() + calculateRetryDelay(nextRetryCount),
-          });
-          summary.failed++;
-          summary.errors.push({
-            id: op.id,
-            idempotencyKey: op.idempotencyKey,
-            message,
-            conflict: false,
-          });
-        }
-      } catch (err) {
+    if (processedCount > 0 && pending.length > 1) {
+      await new Promise((resolve) => setTimeout(resolve, SYNC_INTER_ITEM_DELAY_MS));
+    }
+    processedCount++;
+
+    await updateOperationState(op.id, 'syncing');
+    try {
+      const result = await syncOperation(op, supabaseClient, user.id);
+      if (result.success && result.serverId) {
+        await markOperationSynced(op.id, result.serverId);
+        summary.synced++;
+      } else if (result.conflict) {
+        const message =
+          typeof result.conflictInfo === 'object' &&
+          result.conflictInfo !== null &&
+          'reason' in result.conflictInfo
+            ? String(result.conflictInfo.reason)
+            : 'Queued operation conflicts with current account or server state';
+        await updateOperationState(op.id, 'conflict', {
+          conflictInfo: result.conflictInfo,
+          lastError: message,
+        });
+        summary.conflicts++;
+        summary.errors.push({
+          id: op.id,
+          idempotencyKey: op.idempotencyKey,
+          message,
+          conflict: true,
+        });
+      } else {
         const nextRetryCount = op.retryCount + 1;
-        const message = err instanceof Error ? err.message : 'Unknown synchronization error';
+        const message = result.error ?? 'Expense synchronization failed without an error message';
         await updateOperationState(op.id, 'failed', {
           lastError: message,
           retryCount: nextRetryCount,
@@ -565,14 +652,59 @@ export async function syncPendingOperations(
           conflict: false,
         });
       }
+    } catch (err) {
+      const nextRetryCount = op.retryCount + 1;
+      const message = err instanceof Error ? err.message : 'Unknown synchronization error';
+      await updateOperationState(op.id, 'failed', {
+        lastError: message,
+        retryCount: nextRetryCount,
+        nextRetryAt: Date.now() + calculateRetryDelay(nextRetryCount),
+      });
+      summary.failed++;
+      summary.errors.push({
+        id: op.id,
+        idempotencyKey: op.idempotencyKey,
+        message,
+        conflict: false,
+      });
     }
-
-    if (summary.synced > 0) {
-      invalidateLedgerCaches(user.id);
-    }
-
-    return summary;
-  } finally {
-    isSyncInProgress = false;
   }
+
+  if (summary.synced > 0) {
+    invalidateLedgerCaches(user.id);
+  }
+
+  return summary;
+}
+
+export async function syncPendingOperations(
+  supabaseClient: import('@supabase/supabase-js').SupabaseClient,
+  options: SyncOptions = {}
+): Promise<SyncSummary> {
+  const emptySummary: SyncSummary = { synced: 0, failed: 0, conflicts: 0, errors: [] };
+  if (isSyncInProgress) {
+    return emptySummary;
+  }
+
+  const execute = async (): Promise<SyncSummary> => {
+    if (isSyncInProgress) {
+      return emptySummary;
+    }
+    isSyncInProgress = true;
+    try {
+      return await runSyncLoop(supabaseClient, options);
+    } finally {
+      isSyncInProgress = false;
+    }
+  };
+
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.locks &&
+    typeof navigator.locks.request === 'function'
+  ) {
+    return navigator.locks.request(SYNC_LOCK_NAME, execute);
+  }
+
+  return execute();
 }

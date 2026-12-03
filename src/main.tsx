@@ -8,6 +8,21 @@ import './index.css';
 
 initTheme();
 
+// Reload once per browser tab session if a stale lazy chunk fails to load after a SW update.
+const PRELOAD_RELOAD_KEY = 'fall_split_preload_reloaded';
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    if (window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) === '1') {
+      return;
+    }
+    window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, '1');
+    event.preventDefault();
+    window.location.reload();
+  } catch {
+    // Avoid an infinite reload loop if sessionStorage is unavailable
+  }
+});
+
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');
 

@@ -1,16 +1,60 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('unauthenticated navigation', () => {
-  test('shows the sign-in screen and reaches registration', async ({ page }) => {
+  test('shows the sign-in screen, supports magic link toggle, and reaches registration without overflow', async ({
+    page,
+  }) => {
     await page.goto('/login');
 
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
     await expect(page.getByLabel('Email')).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Password' })).toBeVisible();
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+
+    await page.getByRole('tab', { name: 'Magic link' }).click();
+    await expect(page.getByRole('button', { name: /send magic link/i })).toBeVisible();
 
     await page.getByRole('link', { name: 'Create one' }).click();
     await expect(page).toHaveURL(/\/register$/);
     await expect(page.getByRole('heading', { name: 'Create account' })).toBeVisible();
+  });
+
+  test('serves PWA icons and mobile viewport meta tags with zero horizontal overflow', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/login');
+    await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+      'content',
+      /viewport-fit=cover/
+    );
+    await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute(
+      'content',
+      'yes'
+    );
+
+    for (const assetPath of [
+      '/favicon.svg',
+      '/icons/icon-192x192.png',
+      '/icons/icon-512x512.png',
+      '/icons/icon-512x512-maskable.png',
+    ]) {
+      const res = await request.get(assetPath);
+      expect(res.ok()).toBe(true);
+    }
+
+    for (const routePath of ['/register', '/forgot-password', '/privacy']) {
+      await page.goto(routePath);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth
+      );
+      expect(overflow).toBe(false);
+    }
   });
 
   test('keeps legal and support pages reachable', async ({ page }) => {

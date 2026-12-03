@@ -1,10 +1,19 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  type ReactNode,
+} from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { db, supabase } from '../lib/supabase';
 import { completeAccountDeletion } from '../lib/accountDeletion';
 import { clearOperationsForUser } from '../lib/offlineQueue';
-import { clearCacheForUser } from '../lib/pageCache';
+import { clearAllCaches, clearCacheForUser } from '../lib/pageCache';
+import { resetRateLimits } from '../lib/rateLimiter';
 import { isSafeRedirect } from '../lib/safeRedirect';
 import type { Profile } from '../types';
 
@@ -80,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading: true,
     emailVerified: false,
   });
+  const currentUserIdRef = useRef<string | null>(null);
 
   const fetchProfile = useCallback(async (userId: string): Promise<Profile | null> => {
     const { data, error } = await db.rpc('get_profile_for_user', {
@@ -113,35 +123,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const emailVerified = user?.email_confirmed_at != null || user?.phone_confirmed_at != null;
 
       if (!user) {
-        // Clear the in-memory page cache for the previous user on sign-out /
-        // account switch so a new user cannot see stale data from the old session.
-        setState((prev) => {
-          if (prev.user?.id) {
-            clearCacheForUser(prev.user.id);
-          }
-          return {
-            session: null,
-            user: null,
-            profile: null,
-            loading: false,
-            emailVerified: false,
-          };
+        // Clear cached pages and rate limits outside setState updaters on sign-out / empty session
+        // so a subsequent user cannot see stale data or inherit prior cooldowns.
+        currentUserIdRef.current = null;
+        clearAllCaches();
+        resetRateLimits();
+        setState({
+          session: null,
+          user: null,
+          profile: null,
+          loading: false,
+          emailVerified: false,
         });
         return;
       }
 
-      setState((previous) => {
-        if (previous.user?.id && previous.user.id !== user.id) {
-          clearCacheForUser(previous.user.id);
-        }
-        return {
-          session,
-          user,
-          profile: previous.user?.id === user.id ? previous.profile : null,
-          loading: false,
-          emailVerified,
-        };
-      });
+      const previousUserId = currentUserIdRef.current;
+      if (previousUserId && previousUserId !== user.id) {
+        clearCacheForUser(previousUserId);
+        resetRateLimits();
+      }
+      currentUserIdRef.current = user.id;
+
+      setState((previous) => ({
+        session,
+        user,
+        profile: previous.user?.id === user.id ? previous.profile : null,
+        loading: false,
+        emailVerified,
+      }));
 
       // Supabase auth callbacks run while its auth lock is held. Defer the
       // profile RPC until after the callback returns, and discard stale results
@@ -167,6 +177,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (active && eventVersion === initialVersion) {
+          currentUserIdRef.current = null;
+          clearAllCaches();
+          resetRateLimits();
           setState({
             session: null,
             user: null,
@@ -249,7 +262,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      currentUserIdRef.current = null;
+      clearAllCaches();
+      resetRateLimits();
+    }
     // State cleared by auth event listener
   }, []);
 

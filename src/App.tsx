@@ -4,7 +4,17 @@ import { useAuth } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoadingScreen } from './components/ui/LoadingScreen';
-import { PrivacyPage, SupportPage, TermsPage } from './pages/legal/LegalPages';
+
+// Lazy-loaded Legal pages
+const PrivacyPage = lazy(() =>
+  import('./pages/legal/LegalPages').then((m) => ({ default: m.PrivacyPage }))
+);
+const TermsPage = lazy(() =>
+  import('./pages/legal/LegalPages').then((m) => ({ default: m.TermsPage }))
+);
+const SupportPage = lazy(() =>
+  import('./pages/legal/LegalPages').then((m) => ({ default: m.SupportPage }))
+);
 
 // Lazy-loaded Auth pages
 const LoginPage = lazy(() =>
@@ -120,7 +130,7 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [introDone]);
 
-  // Preload primary tab chunks on idle once authenticated so tab navigation is instant
+  // Preload primary tab chunks on idle ~1500ms after mount so HomePage initial load isn't starved on mobile 4G
   useEffect(() => {
     if (!session || import.meta.env.MODE === 'test') return;
     const preload = () => {
@@ -131,18 +141,27 @@ export default function App() {
       void loadProfilePage();
       void loadAddExpensePage();
     };
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      const id = (
-        window as Window & {
-          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
-          cancelIdleCallback: (id: number) => void;
-        }
-      ).requestIdleCallback(preload, { timeout: 2000 });
-      return () =>
-        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
-    }
-    const timer = setTimeout(preload, 300);
-    return () => clearTimeout(timer);
+    let idleId: number | null = null;
+    const delayTimer = window.setTimeout(() => {
+      if ('requestIdleCallback' in window) {
+        idleId = (
+          window as Window & {
+            requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+          }
+        ).requestIdleCallback(preload, { timeout: 2000 });
+      } else {
+        preload();
+      }
+    }, 1500);
+
+    return () => {
+      window.clearTimeout(delayTimer);
+      if (idleId !== null && 'cancelIdleCallback' in window) {
+        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(
+          idleId
+        );
+      }
+    };
   }, [session]);
 
   if (loading || !introDone) return <LoadingScreen />;

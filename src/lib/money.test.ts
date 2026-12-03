@@ -3,6 +3,7 @@ import {
   formatINR,
   formatINRCompact,
   parseINR,
+  evaluateAmountExpression,
   rupeesToPaise,
   paiseToRupees,
   assertPaise,
@@ -135,12 +136,135 @@ describe('rupeesToPaise', () => {
   it('rounds correctly to avoid floating point', () => {
     // 0.1 + 0.2 = 0.30000000000000004 in JS
     expect(rupeesToPaise(0.1 + 0.2)).toBe(30);
+    // 1.005 * 100 in IEEE-754 float is 100.49999999999999 -> Math.round gives 100; Decimal ROUND_HALF_UP gives 101
+    expect(rupeesToPaise(1.005)).toBe(101);
+    expect(rupeesToPaise(2.675)).toBe(268);
   });
 
   it('rejects non-finite, negative, and unsafe amounts', () => {
     expect(() => rupeesToPaise(Number.NaN)).toThrow();
     expect(() => rupeesToPaise(-1)).toThrow();
     expect(() => rupeesToPaise(Number.MAX_SAFE_INTEGER)).toThrow();
+  });
+});
+
+describe('evaluateAmountExpression', () => {
+  it('evaluates plain INR inputs with isExpression=false', () => {
+    expect(evaluateAmountExpression('450')).toEqual({ paise: 45000, isExpression: false });
+    expect(evaluateAmountExpression('₹1,250.50')).toEqual({ paise: 125050, isExpression: false });
+    expect(evaluateAmountExpression('1,00,000')).toEqual({
+      paise: 10000000,
+      isExpression: false,
+    });
+    expect(evaluateAmountExpression('0')).toEqual({ paise: 0, isExpression: false });
+    expect(evaluateAmountExpression('1000000000')).toEqual({
+      paise: 100_000_000_000,
+      isExpression: false,
+    });
+  });
+
+  it('evaluates arithmetic expressions deterministically with Decimal precision', () => {
+    expect(evaluateAmountExpression('450+120+80')).toEqual({ paise: 65000, isExpression: true });
+    expect(evaluateAmountExpression('1200/3')).toEqual({ paise: 40000, isExpression: true });
+    expect(evaluateAmountExpression('(500+300)*2')).toEqual({ paise: 160000, isExpression: true });
+    expect(evaluateAmountExpression('100 + 20 * 3')).toEqual({ paise: 16000, isExpression: true });
+    expect(evaluateAmountExpression('₹1,250.50 + ₹249.50')).toEqual({
+      paise: 150000,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('0.1 + 0.2')).toEqual({ paise: 30, isExpression: true });
+    expect(evaluateAmountExpression('100/3')).toEqual({ paise: 3333, isExpression: true });
+    expect(evaluateAmountExpression('200/3')).toEqual({ paise: 6667, isExpression: true });
+    expect(evaluateAmountExpression('100 - 100')).toEqual({ paise: 0, isExpression: true });
+  });
+
+  it('supports % semantics accurately', () => {
+    // A + B% -> A*(1+B/100)
+    expect(evaluateAmountExpression('100 + 18%')).toEqual({ paise: 11800, isExpression: true });
+    // A - B% -> A*(1-B/100)
+    expect(evaluateAmountExpression('100 - 20%')).toEqual({ paise: 8000, isExpression: true });
+    // A * B% -> A*B/100
+    expect(evaluateAmountExpression('200 * 15%')).toEqual({ paise: 3000, isExpression: true });
+    // standalone B% -> B/100
+    expect(evaluateAmountExpression('50%')).toEqual({ paise: 50, isExpression: true });
+    // compound & grouped percentages
+    expect(evaluateAmountExpression('(500+300) + 18%')).toEqual({
+      paise: 94400,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 + (10 + 8)%')).toEqual({
+      paise: 11800,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 + 10% + 10%')).toEqual({
+      paise: 12100,
+      isExpression: true,
+    });
+    // multiplication binds tighter than addition
+    expect(evaluateAmountExpression('100 + 10% * 2')).toEqual({
+      paise: 10020,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 + 2 * 10%')).toEqual({
+      paise: 10020,
+      isExpression: true,
+    });
+  });
+
+  it('enforces length, token count, paren depth, and result bounds', () => {
+    // > 120 chars
+    const tooLong = '1+'.repeat(61) + '1';
+    expect(tooLong.length).toBeGreaterThan(120);
+    expect(evaluateAmountExpression(tooLong).paise).toBeNull();
+    expect(evaluateAmountExpression(tooLong).error).toBeDefined();
+
+    // > 64 tokens (65 tokens, <= 120 chars)
+    const tooManyTokens = '1+'.repeat(32) + '1';
+    expect(tooManyTokens.length).toBeLessThanOrEqual(120);
+    expect(evaluateAmountExpression(tooManyTokens).paise).toBeNull();
+    expect(evaluateAmountExpression(tooManyTokens).error).toBeDefined();
+
+    // Exact 12 paren depth succeeds; 13 fails
+    const depth12 = '('.repeat(12) + '1' + ')'.repeat(12);
+    expect(evaluateAmountExpression(depth12)).toEqual({ paise: 100, isExpression: true });
+    const depth13 = '('.repeat(13) + '1' + ')'.repeat(13);
+    expect(evaluateAmountExpression(depth13).paise).toBeNull();
+    expect(evaluateAmountExpression(depth13).error).toBeDefined();
+
+    // Result > 100_000_000_000 paise
+    expect(evaluateAmountExpression('1000000000.01').paise).toBeNull();
+    expect(evaluateAmountExpression('1000000000 * 2').paise).toBeNull();
+
+    // Negative result
+    expect(evaluateAmountExpression('100 - 200').paise).toBeNull();
+    expect(evaluateAmountExpression('-50').paise).toBeNull();
+    expect(evaluateAmountExpression('100 - 150%').paise).toBeNull();
+  });
+
+  it('rejects division by zero and invalid syntax cleanly', () => {
+    for (const bad of [
+      '',
+      '   ',
+      'abc',
+      '10.123',
+      '100/0',
+      '100/(5-5)',
+      '100/0%',
+      '100+',
+      '*50',
+      '()',
+      '(100+50',
+      '100+50)',
+      '50%%',
+      '100₹+50',
+      '2(3+4)',
+      '1e5',
+      'alert(1)',
+    ]) {
+      const res = evaluateAmountExpression(bad);
+      expect(res.paise).toBeNull();
+      expect(res.error).toBeTruthy();
+    }
   });
 });
 

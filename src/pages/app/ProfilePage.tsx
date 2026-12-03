@@ -1,16 +1,35 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { LogOut, Bell, ChevronRight, Sun, Moon, Monitor } from 'lucide-react';
+import {
+  LogOut,
+  Bell,
+  ChevronRight,
+  Sun,
+  Moon,
+  Monitor,
+  Copy,
+  Check,
+  QrCode,
+  RefreshCw,
+  X,
+  Wallet,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
 import { getThemePreference, setThemePreference, type ThemePreference } from '../../lib/theme';
+import { isValidUpiId } from '../../lib/errorMessages';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
+import { PwaInstallCard } from '../../components/ui/PwaInstallCard';
+import { SheetDialog } from '../../components/ui/SheetDialog';
+
+const QRCode = lazy(() => import('react-qr-code'));
 
 const profileSchema = z.object({
   display_name: z.string().min(1, 'Name is required').max(60, 'Name too long'),
@@ -44,6 +63,31 @@ export function ProfilePage() {
   const [deleting, setDeleting] = useState(false);
   const [deletionBlocked, setDeletionBlocked] = useState(false);
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
+  const [upiCopied, setUpiCopied] = useState(false);
+  const [showUpiQr, setShowUpiQr] = useState(false);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+  const { isOnline, pendingCount, syncError, retrySync } = useOnlineStatus();
+
+  const handleCopyUpi = async () => {
+    if (!profile?.upi_id) return;
+    try {
+      await navigator.clipboard.writeText(profile.upi_id);
+      setUpiCopied(true);
+      setTimeout(() => setUpiCopied(false), 2000);
+    } catch {
+      setUpiCopied(false);
+    }
+  };
+
+  const handleSyncOffline = async () => {
+    if (syncingOffline) return;
+    setSyncingOffline(true);
+    try {
+      await retrySync();
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
 
   const handleThemeChange = (next: ThemePreference) => {
     setThemePref(next);
@@ -309,6 +353,87 @@ export function ProfilePage() {
           </form>
         )}
 
+        {!deletionBlocked && profile?.upi_id && isValidUpiId(profile.upi_id) && (
+          <div className="card mb-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
+                  <Wallet
+                    size={18}
+                    className="text-[rgb(var(--color-accent))]"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-primary text-sm font-medium">Your UPI ID</p>
+                  <p className="text-muted truncate font-mono text-xs">{profile.upi_id}</p>
+                </div>
+              </div>
+              <div className="flex flex-shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUpi()}
+                  className="btn-secondary min-h-9 px-2.5 py-1.5 text-xs"
+                  aria-label="Copy UPI ID"
+                >
+                  {upiCopied ? (
+                    <>
+                      <Check size={14} className="text-[rgb(var(--color-positive))]" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      Copy
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowUpiQr(true)}
+                  className="btn-secondary min-h-9 px-2.5 py-1.5 text-xs"
+                  aria-label="Show UPI QR code"
+                >
+                  <QrCode size={14} aria-hidden="true" />
+                  Show QR
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {pendingCount > 0 && !deletionBlocked && (
+          <div className="card mb-4 border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.06)]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-primary text-sm font-medium">Pending Offline Items</p>
+                <p className="text-muted text-xs tabular-nums">
+                  {pendingCount} queued {pendingCount === 1 ? 'change' : 'changes'} on this device
+                  {!isOnline ? ' · Offline' : ''}
+                </p>
+                {syncError && (
+                  <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">{syncError}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!isOnline || syncingOffline}
+                onClick={() => void handleSyncOffline()}
+                className="btn-primary min-h-9 flex-shrink-0 px-3 py-1.5 text-xs"
+              >
+                <RefreshCw
+                  size={14}
+                  className={syncingOffline ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                {syncingOffline ? 'Syncing…' : 'Sync now'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!deletionBlocked && <PwaInstallCard variant="card" />}
+
         {!deletionBlocked && (
           <div className="card mb-4 overflow-hidden p-0">
             <Link to="/notifications" className="list-item">
@@ -406,6 +531,66 @@ export function ProfilePage() {
             </div>
           ))}
       </div>
+
+      {showUpiQr && profile?.upi_id && isValidUpiId(profile.upi_id) && (
+        <SheetDialog title="Your UPI QR code" onClose={() => setShowUpiQr(false)}>
+          <div className="space-y-4 p-5 text-center">
+            <div className="flex items-start justify-between gap-2 text-left">
+              <div>
+                <p className="text-xs font-medium tracking-[0.16em] text-[rgb(var(--color-accent))] uppercase">
+                  Receive via UPI
+                </p>
+                <h2 className="text-primary mt-1 text-lg font-semibold">
+                  {profile.display_name || 'Your UPI QR'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpiQr(false)}
+                className="btn-ghost rounded-full p-1.5"
+                aria-label="Close UPI QR code"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mx-auto inline-flex rounded-2xl bg-white p-4 shadow-sm">
+              <Suspense
+                fallback={
+                  <div className="flex h-[184px] w-[184px] items-center justify-center">
+                    <Spinner size={24} />
+                  </div>
+                }
+              >
+                <QRCode
+                  value={`upi://pay?pa=${encodeURIComponent(profile.upi_id)}&pn=${encodeURIComponent((profile.display_name || 'Friend').slice(0, 40))}&cu=INR`}
+                  size={184}
+                />
+              </Suspense>
+            </div>
+
+            <p className="text-muted font-mono text-xs">{profile.upi_id}</p>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyUpi()}
+              className="btn-secondary w-full text-xs"
+            >
+              {upiCopied ? (
+                <>
+                  <Check size={14} className="text-[rgb(var(--color-positive))]" />
+                  Copied UPI ID
+                </>
+              ) : (
+                <>
+                  <Copy size={14} aria-hidden="true" />
+                  Copy UPI ID
+                </>
+              )}
+            </button>
+          </div>
+        </SheetDialog>
+      )}
     </div>
   );
 }

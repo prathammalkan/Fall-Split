@@ -17,6 +17,7 @@
 
 export const STALE_TTL_MS = 30_000; // 30 seconds
 export const SEARCH_CACHE_TTL_MS = 60_000; // 60 seconds for username prefix lookups
+export const MAX_PERSISTED_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours max L2 retention
 const MAX_ENTRIES_PER_USER = 60;
 const STORAGE_PREFIX = 'fs_pc_';
 const MAX_STORAGE_BYTES = 256 * 1024;
@@ -92,10 +93,21 @@ function getUserStore(userId: string): Map<string, CacheEntry<unknown>> {
   if (!userStore) {
     userStore = new Map();
     const persisted = readPersistedMap(userId);
+    const now = Date.now();
+    let prunedExpired = false;
     for (const [key, entry] of Object.entries(persisted)) {
       if (entry && typeof entry.cachedAt === 'number' && 'value' in entry) {
+        if (now - entry.cachedAt >= MAX_PERSISTED_AGE_MS) {
+          prunedExpired = true;
+          continue;
+        }
         userStore.set(key, entry);
+      } else {
+        prunedExpired = true;
       }
+    }
+    if (prunedExpired) {
+      syncPersistentSubset(userId, userStore);
     }
     store.set(userId, userStore);
   }

@@ -191,18 +191,32 @@ export function calculatePairBalances(
   // Process ledger entries (expense shares)
   // participant owes payer → payer's balance increases, participant's decreases
   for (const entry of ledgerEntries) {
+    if (!Number.isSafeInteger(entry.amountPaise)) {
+      throw new Error(
+        `calculatePairBalances: ledger entry amountPaise must be a safe integer, got ${entry.amountPaise}`
+      );
+    }
     if (entry.payerUserId === entry.participantUserId) continue; // skip self
     if (groupId !== undefined && entry.groupId !== groupId) continue;
 
     const pair = getOrCreate(entry.payerUserId, entry.participantUserId);
     // If payer is userA: payer is owed → positive
     const sign = pair.userA === entry.payerUserId ? 1 : -1;
-    pair.netPaise += sign * entry.amountPaise;
+    const nextNet = pair.netPaise + sign * entry.amountPaise;
+    if (!Number.isSafeInteger(nextNet)) {
+      throw new Error('calculatePairBalances: pair balance exceeds safe integer paise range');
+    }
+    pair.netPaise = nextNet;
   }
 
   // Process confirmed settlements
   // settlement: payer paid recipient → reduces recipient's debt to payer
   for (const s of settlements) {
+    if (!Number.isSafeInteger(s.amountPaise)) {
+      throw new Error(
+        `calculatePairBalances: settlement amountPaise must be a safe integer, got ${s.amountPaise}`
+      );
+    }
     if (s.payerUserId === s.recipientUserId) continue;
     if (groupId !== undefined && s.groupId !== groupId) continue;
 
@@ -212,13 +226,20 @@ export function calculatePairBalances(
     // When userA === recipient: sign = -1 (reduces what userA is owed)
     // When userA === payer:     sign = +1 (reduces what userA owes, i.e. increases their net)
     const sign = pair.userA === s.recipientUserId ? -1 : 1;
-    pair.netPaise += sign * s.amountPaise;
+    const nextNet = pair.netPaise + sign * s.amountPaise;
+    if (!Number.isSafeInteger(nextNet)) {
+      throw new Error('calculatePairBalances: pair balance exceeds safe integer paise range');
+    }
+    pair.netPaise = nextNet;
   }
 
   // Convert to PairBalance array from each user's perspective
   const results: PairBalance[] = [];
   for (const [, pair] of pairMap) {
     if (pair.netPaise === 0) continue; // settled pair, omit
+    if (!Number.isSafeInteger(pair.netPaise) || !Number.isSafeInteger(-pair.netPaise)) {
+      throw new Error('calculatePairBalances: pair balance exceeds safe integer paise range');
+    }
     results.push({
       userId: pair.userA,
       otherUserId: pair.userB,
@@ -236,61 +257,244 @@ export function calculatePairBalances(
   return results;
 }
 
-/**
- * Simplify debts to minimize the number of transactions.
- * Uses a greedy algorithm: repeatedly match the largest creditor with the largest debtor.
- *
- * Input: array of { userId, netPaise } — positive = owed, negative = owing
- * Output: minimal list of directed payments
- *
- * Preserves the same net position for every participant.
- * Deterministic: sorts by userId for tie-breaking.
- */
-export function simplifyDebts(balances: { userId: string; netPaise: number }[]): SimplifiedDebt[] {
-  // Validate: sum of all balances must be zero
-  const total = balances.reduce((acc, b) => acc + b.netPaise, 0);
-  if (Math.abs(total) > 1) {
-    // Allow 1 paise rounding error
-    throw new Error(`simplifyDebts: balances don't sum to zero (sum = ${total})`);
+interface BalanceNode {
+  userId: string;
+  netPaise: number;
+}
+
+interface HeapNode {
+  userId: string;
+  amount: number;
+}
+
+class MaxHeap {
+  private data: HeapNode[] = [];
+
+  get size(): number {
+    return this.data.length;
   }
 
-  // Separate creditors (positive) and debtors (negative)
-  const creditors: { userId: string; amount: number }[] = [];
-  const debtors: { userId: string; amount: number }[] = [];
-
-  for (const b of balances) {
-    if (b.netPaise > 0) creditors.push({ userId: b.userId, amount: b.netPaise });
-    else if (b.netPaise < 0) debtors.push({ userId: b.userId, amount: -b.netPaise });
+  push(node: HeapNode): void {
+    this.data.push(node);
+    this.bubbleUp(this.data.length - 1);
   }
 
-  // Sort deterministically
-  creditors.sort((a, b) => b.amount - a.amount || a.userId.localeCompare(b.userId));
-  debtors.sort((a, b) => b.amount - a.amount || a.userId.localeCompare(b.userId));
+  pop(): HeapNode | undefined {
+    if (this.data.length === 0) return undefined;
+    const top = this.data[0]!;
+    const last = this.data.pop()!;
+    if (this.data.length > 0) {
+      this.data[0] = last;
+      this.sinkDown(0);
+    }
+    return top;
+  }
 
-  const result: SimplifiedDebt[] = [];
-  let ci = 0;
-  let di = 0;
+  private hasHigherPriority(a: HeapNode, b: HeapNode): boolean {
+    if (a.amount !== b.amount) return a.amount > b.amount;
+    return a.userId < b.userId;
+  }
 
-  while (ci < creditors.length && di < debtors.length) {
-    const creditor = creditors[ci]!;
-    const debtor = debtors[di]!;
+  private bubbleUp(index: number): void {
+    let i = index;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.hasHigherPriority(this.data[i]!, this.data[parent]!)) {
+        const tmp = this.data[i]!;
+        this.data[i] = this.data[parent]!;
+        this.data[parent] = tmp;
+        i = parent;
+      } else {
+        break;
+      }
+    }
+  }
+
+  private sinkDown(index: number): void {
+    let i = index;
+    const n = this.data.length;
+    while (true) {
+      const left = (i << 1) + 1;
+      const right = left + 1;
+      let best = i;
+      if (left < n && this.hasHigherPriority(this.data[left]!, this.data[best]!)) {
+        best = left;
+      }
+      if (right < n && this.hasHigherPriority(this.data[right]!, this.data[best]!)) {
+        best = right;
+      }
+      if (best === i) break;
+      const tmp = this.data[i]!;
+      this.data[i] = this.data[best]!;
+      this.data[best] = tmp;
+      i = best;
+    }
+  }
+}
+
+function settleWithMaxHeap(nodes: BalanceNode[], out: SimplifiedDebt[]): void {
+  const creditors = new MaxHeap();
+  const debtors = new MaxHeap();
+
+  for (const node of nodes) {
+    if (node.netPaise > 0) {
+      creditors.push({ userId: node.userId, amount: node.netPaise });
+    } else if (node.netPaise < 0) {
+      debtors.push({ userId: node.userId, amount: -node.netPaise });
+    }
+  }
+
+  while (creditors.size > 0 && debtors.size > 0) {
+    const creditor = creditors.pop()!;
+    const debtor = debtors.pop()!;
     const amount = Math.min(creditor.amount, debtor.amount);
 
-    if (amount > 0) {
-      result.push({
-        fromUserId: debtor.userId,
-        toUserId: creditor.userId,
-        amountPaise: amount,
-      });
+    out.push({
+      fromUserId: debtor.userId,
+      toUserId: creditor.userId,
+      amountPaise: amount,
+    });
+
+    if (creditor.amount > amount) {
+      creditors.push({ userId: creditor.userId, amount: creditor.amount - amount });
     }
+    if (debtor.amount > amount) {
+      debtors.push({ userId: debtor.userId, amount: debtor.amount - amount });
+    }
+  }
+}
 
-    creditor.amount -= amount;
-    debtor.amount -= amount;
-
-    if (creditor.amount === 0) ci++;
-    if (debtor.amount === 0) di++;
+/**
+ * Simplify debts to minimize the number of transactions.
+ *
+ * 1. Validates every netPaise is a safe integer and BigInt sum === 0n.
+ * 2. Cancels exact +v/-v pairs deterministically.
+ * 3. For n <= 16 remaining non-zero balances, runs exact O(n * 2^n) bitmask DP
+ *    to partition into the maximum number of minimal zero-sum components, settling
+ *    each component C in |C| - 1 transfers.
+ * 4. For n > 16, settles remaining balances using a dynamic max-heap.
+ */
+export function simplifyDebts(balances: { userId: string; netPaise: number }[]): SimplifiedDebt[] {
+  let total = 0n;
+  for (const b of balances) {
+    if (typeof b.netPaise !== 'number' || !Number.isSafeInteger(b.netPaise)) {
+      throw new Error(
+        `simplifyDebts: netPaise must be a safe integer for ${b.userId}, got ${b.netPaise}`
+      );
+    }
+    total += BigInt(b.netPaise);
+  }
+  if (total !== 0n) {
+    throw new Error(`simplifyDebts: balances don't sum to zero (sum = ${total.toString()})`);
   }
 
+  const creditors: BalanceNode[] = [];
+  const debtors: BalanceNode[] = [];
+  for (const b of balances) {
+    if (b.netPaise > 0) creditors.push({ userId: b.userId, netPaise: b.netPaise });
+    else if (b.netPaise < 0) debtors.push({ userId: b.userId, netPaise: b.netPaise });
+  }
+
+  const byAmountDescThenUserId = (a: BalanceNode, b: BalanceNode) => {
+    const absDiff = Math.abs(b.netPaise) - Math.abs(a.netPaise);
+    if (absDiff !== 0) return absDiff;
+    return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
+  };
+  creditors.sort(byAmountDescThenUserId);
+  debtors.sort(byAmountDescThenUserId);
+
+  const debtorBuckets = new Map<number, BalanceNode[]>();
+  for (const d of debtors) {
+    const amount = -d.netPaise;
+    const bucket = debtorBuckets.get(amount);
+    if (bucket) bucket.push(d);
+    else debtorBuckets.set(amount, [d]);
+  }
+
+  const result: SimplifiedDebt[] = [];
+  const remainingCreditors: BalanceNode[] = [];
+  const matchedDebtorIndices = new Map<number, number>();
+
+  for (const c of creditors) {
+    const bucket = debtorBuckets.get(c.netPaise);
+    const nextIdx = matchedDebtorIndices.get(c.netPaise) ?? 0;
+    if (bucket && nextIdx < bucket.length) {
+      const d = bucket[nextIdx]!;
+      matchedDebtorIndices.set(c.netPaise, nextIdx + 1);
+      result.push({
+        fromUserId: d.userId,
+        toUserId: c.userId,
+        amountPaise: c.netPaise,
+      });
+    } else {
+      remainingCreditors.push(c);
+    }
+  }
+
+  const remainingDebtors: BalanceNode[] = [];
+  for (const [amount, bucket] of debtorBuckets) {
+    const startIdx = matchedDebtorIndices.get(amount) ?? 0;
+    for (let i = startIdx; i < bucket.length; i++) {
+      remainingDebtors.push(bucket[i]!);
+    }
+  }
+
+  const remaining = [...remainingCreditors, ...remainingDebtors].sort(byAmountDescThenUserId);
+  if (remaining.length === 0) {
+    return result;
+  }
+
+  if (remaining.length <= 16) {
+    const n = remaining.length;
+    const totalMasks = 1 << n;
+    const vals = remaining.map((node) => BigInt(node.netPaise));
+    const subsetSum = new Array<bigint>(totalMasks).fill(0n);
+    const dp = new Int8Array(totalMasks);
+    const parentItem = new Uint8Array(totalMasks);
+
+    for (let mask = 1; mask < totalMasks; mask++) {
+      const lsb = mask & -mask;
+      const bitIndex = Math.clz32(lsb) ^ 31;
+      subsetSum[mask] = subsetSum[mask ^ lsb]! + vals[bitIndex]!;
+
+      let bestCount = -1;
+      let bestItem = 0;
+      for (let i = 0; i < n; i++) {
+        if ((mask & (1 << i)) === 0) continue;
+        const prevMask = mask ^ (1 << i);
+        const candidate = dp[prevMask]!;
+        if (candidate > bestCount) {
+          bestCount = candidate;
+          bestItem = i;
+        }
+      }
+      dp[mask] = bestCount + (subsetSum[mask] === 0n ? 1 : 0);
+      parentItem[mask] = bestItem;
+    }
+
+    const components: BalanceNode[][] = [];
+    let mask = totalMasks - 1;
+    let currentComponent: BalanceNode[] = [];
+    while (mask > 0) {
+      if (subsetSum[mask] === 0n && currentComponent.length > 0) {
+        components.push(currentComponent);
+        currentComponent = [];
+      }
+      const itemIndex = parentItem[mask]!;
+      currentComponent.push(remaining[itemIndex]!);
+      mask ^= 1 << itemIndex;
+    }
+    if (currentComponent.length > 0) {
+      components.push(currentComponent);
+    }
+
+    for (const component of components) {
+      settleWithMaxHeap(component, result);
+    }
+    return result;
+  }
+
+  settleWithMaxHeap(remaining, result);
   return result;
 }
 

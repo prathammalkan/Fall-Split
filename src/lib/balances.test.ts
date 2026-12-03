@@ -262,6 +262,39 @@ describe('calculatePairBalances', () => {
     const aPerspective = resultsG1.find((r) => r.userId === 'A' && r.otherUserId === 'B');
     expect(aPerspective?.netPaise).toBe(5000);
   });
+
+  it('rejects unsafe integers and NaN in ledgerEntries and settlements', () => {
+    expect(() =>
+      calculatePairBalances(
+        [{ payerUserId: 'A', participantUserId: 'B', amountPaise: Number.NaN }],
+        []
+      )
+    ).toThrow();
+    expect(() =>
+      calculatePairBalances([{ payerUserId: 'A', participantUserId: 'B', amountPaise: 10.5 }], [])
+    ).toThrow();
+    expect(() =>
+      calculatePairBalances(
+        [{ payerUserId: 'A', participantUserId: 'B', amountPaise: Number.MAX_SAFE_INTEGER + 1 }],
+        []
+      )
+    ).toThrow();
+    expect(() =>
+      calculatePairBalances(
+        [],
+        [{ payerUserId: 'B', recipientUserId: 'A', amountPaise: Number.NaN }]
+      )
+    ).toThrow();
+    expect(() =>
+      calculatePairBalances(
+        [
+          { payerUserId: 'A', participantUserId: 'B', amountPaise: Number.MAX_SAFE_INTEGER },
+          { payerUserId: 'A', participantUserId: 'B', amountPaise: 1 },
+        ],
+        []
+      )
+    ).toThrow();
+  });
 });
 
 describe('simplifyDebts', () => {
@@ -331,6 +364,186 @@ describe('simplifyDebts', () => {
     expect(netFromDebts['A']).toBe(-9000);
     expect(netFromDebts['B']).toBe(4000);
     expect(netFromDebts['C']).toBe(5000);
+  });
+
+  it('rejects NaN, floats, unsafe integers, and 1-paise non-zero sums', () => {
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: Number.NaN },
+        { userId: 'B', netPaise: 0 },
+      ])
+    ).toThrow();
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: 10.5 },
+        { userId: 'B', netPaise: -10.5 },
+      ])
+    ).toThrow();
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: Number.MAX_SAFE_INTEGER + 1 },
+        { userId: 'B', netPaise: -(Number.MAX_SAFE_INTEGER + 1) },
+      ])
+    ).toThrow();
+    // Previously allowed 1 paise error; must now throw strictly
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: -5000 },
+        { userId: 'B', netPaise: 5001 },
+      ])
+    ).toThrow();
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: -5001 },
+        { userId: 'B', netPaise: 5000 },
+      ])
+    ).toThrow();
+  });
+
+  it('verifies sum with BigInt at MAX_SAFE_INTEGER scale without overflow', () => {
+    const debts = simplifyDebts([
+      { userId: 'A', netPaise: Number.MAX_SAFE_INTEGER },
+      { userId: 'B', netPaise: -Number.MAX_SAFE_INTEGER },
+    ]);
+    expect(debts).toEqual([
+      { fromUserId: 'B', toUserId: 'A', amountPaise: Number.MAX_SAFE_INTEGER },
+    ]);
+  });
+
+  it('finds optimal zero-sum subset partition via bitmask DP (beats greedy)', () => {
+    // Greedy max-heap matches +11 with -8 leaving +3 -> 5 transfers.
+    // Optimal partition {+11, -7, -4} and {+10, -8, -2} needs only 4 transfers.
+    const balances = [
+      { userId: 'A', netPaise: 11 },
+      { userId: 'B', netPaise: 10 },
+      { userId: 'C', netPaise: -8 },
+      { userId: 'D', netPaise: -7 },
+      { userId: 'E', netPaise: -4 },
+      { userId: 'F', netPaise: -2 },
+    ];
+    const debts = simplifyDebts(balances);
+    expect(debts).toHaveLength(4);
+
+    const net = new Map<string, number>(balances.map((b) => [b.userId, 0]));
+    for (const d of debts) {
+      net.set(d.fromUserId, net.get(d.fromUserId)! - d.amountPaise);
+      net.set(d.toUserId, net.get(d.toUserId)! + d.amountPaise);
+    }
+    for (const b of balances) {
+      expect(net.get(b.userId)).toBe(b.netPaise);
+    }
+  });
+
+  it('cancels exact +v/-v pairs first and handles n=16 DP boundary', () => {
+    // 2 exact pairs (+100/-100, +200/-200) + 12 nodes forming 4 disjoint 3-node components (total 16)
+    const balances = [
+      { userId: 'P1', netPaise: 100 },
+      { userId: 'P2', netPaise: -100 },
+      { userId: 'P3', netPaise: 200 },
+      { userId: 'P4', netPaise: -200 },
+      // Component 1: +11, -7, -4 -> 2 transfers
+      { userId: 'C1a', netPaise: 11 },
+      { userId: 'C1b', netPaise: -7 },
+      { userId: 'C1c', netPaise: -4 },
+      // Component 2: +17, -9, -8 -> 2 transfers
+      { userId: 'C2a', netPaise: 17 },
+      { userId: 'C2b', netPaise: -9 },
+      { userId: 'C2c', netPaise: -8 },
+      // Component 3: +25, -13, -12 -> 2 transfers
+      { userId: 'C3a', netPaise: 25 },
+      { userId: 'C3b', netPaise: -13 },
+      { userId: 'C3c', netPaise: -12 },
+      // Component 4: +31, -16, -15 -> 2 transfers
+      { userId: 'C4a', netPaise: 31 },
+      { userId: 'C4b', netPaise: -16 },
+      { userId: 'C4c', netPaise: -15 },
+    ];
+    const debts = simplifyDebts(balances);
+    // 2 pair transfers + 4 * 2 component transfers = 10 transfers
+    expect(debts).toHaveLength(10);
+
+    const net = new Map<string, number>(balances.map((b) => [b.userId, 0]));
+    for (const d of debts) {
+      expect(d.amountPaise).toBeGreaterThan(0);
+      net.set(d.fromUserId, net.get(d.fromUserId)! - d.amountPaise);
+      net.set(d.toUserId, net.get(d.toUserId)! + d.amountPaise);
+    }
+    for (const b of balances) {
+      expect(net.get(b.userId)).toBe(b.netPaise);
+    }
+  });
+
+  it('handles n > 16 with exact pair cancellation + dynamic max-heap', () => {
+    // 20 non-zero balances with no exact pairs (10 creditors, 10 debtors)
+    const balances: { userId: string; netPaise: number }[] = [];
+    let posSum = 0;
+    for (let i = 0; i < 10; i++) {
+      const val = 100 + i * 13;
+      posSum += val;
+      balances.push({ userId: `cred-${i}`, netPaise: val });
+    }
+    let negAssigned = 0;
+    for (let i = 0; i < 9; i++) {
+      const val = -(50 + i * 11);
+      negAssigned += val;
+      balances.push({ userId: `debt-${i}`, netPaise: val });
+    }
+    balances.push({ userId: 'debt-9', netPaise: -(posSum + negAssigned) });
+
+    const debts = simplifyDebts(balances);
+    expect(debts.length).toBeLessThanOrEqual(19);
+
+    const net = new Map<string, number>(balances.map((b) => [b.userId, 0]));
+    for (const d of debts) {
+      expect(d.amountPaise).toBeGreaterThan(0);
+      expect(d.fromUserId).not.toBe(d.toUserId);
+      net.set(d.fromUserId, net.get(d.fromUserId)! - d.amountPaise);
+      net.set(d.toUserId, net.get(d.toUserId)! + d.amountPaise);
+    }
+    for (const b of balances) {
+      expect(net.get(b.userId)).toBe(b.netPaise);
+    }
+  });
+
+  it('preserves net balances across deterministic randomized graphs for both n<=16 and n>16', () => {
+    let seed = 0x98765432;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (const count of [6, 12, 16, 22]) {
+      for (let trial = 0; trial < 20; trial++) {
+        const balances = Array.from({ length: count }, (_, idx) => ({
+          userId: `u${idx}`,
+          netPaise: 0,
+        }));
+        for (let edge = 0; edge < count * 2; edge++) {
+          const from = Math.floor(random() * count);
+          const to = Math.floor(random() * count);
+          if (from === to) continue;
+          const amt = 1 + Math.floor(random() * 5000);
+          balances[from]!.netPaise -= amt;
+          balances[to]!.netPaise += amt;
+        }
+        const nonZeroCount = balances.filter((b) => b.netPaise !== 0).length;
+        const debts = simplifyDebts(balances);
+        if (nonZeroCount > 0) {
+          expect(debts.length).toBeLessThanOrEqual(nonZeroCount - 1);
+        }
+
+        const net = new Map<string, number>(balances.map((b) => [b.userId, 0]));
+        for (const d of debts) {
+          expect(d.amountPaise).toBeGreaterThan(0);
+          expect(d.fromUserId).not.toBe(d.toUserId);
+          net.set(d.fromUserId, net.get(d.fromUserId)! - d.amountPaise);
+          net.set(d.toUserId, net.get(d.toUserId)! + d.amountPaise);
+        }
+        for (const b of balances) {
+          expect(net.get(b.userId)).toBe(b.netPaise);
+        }
+      }
+    }
   });
 });
 

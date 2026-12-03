@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   UserPlus,
@@ -28,9 +28,14 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
-import { ShareInviteModal } from '../../components/ui/ShareInviteModal';
-import { InviteQrScanner } from '../../components/ui/InviteQrScanner';
 import type { Profile } from '../../types';
+
+const ShareInviteModal = lazy(() =>
+  import('../../components/ui/ShareInviteModal').then((m) => ({ default: m.ShareInviteModal }))
+);
+const InviteQrScanner = lazy(() =>
+  import('../../components/ui/InviteQrScanner').then((m) => ({ default: m.InviteQrScanner }))
+);
 
 interface FriendWithBalance {
   profile: Profile;
@@ -101,13 +106,17 @@ export function FriendsPage() {
       }
       setLoadError(null);
       try {
-        const { data: requestsRaw, error: requestsError } = await supabase
-          .from('friend_requests')
-          .select('id, sender_id, receiver_id, status, created_at')
-          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`);
-        if (requestsError) throw requestsError;
+        const [requestsRes, balancesRes] = await Promise.all([
+          supabase
+            .from('friend_requests')
+            .select('id, sender_id, receiver_id, status, created_at')
+            .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`),
+          supabase.rpc('get_friend_balances'),
+        ]);
+        if (requestsRes.error) throw requestsRes.error;
+        if (balancesRes.error) throw balancesRes.error;
 
-        const requests = (requestsRaw ?? []) as unknown as RawRequest[];
+        const requests = (requestsRes.data ?? []) as unknown as RawRequest[];
         if (requests.length === 0) {
           setFriends([]);
           setPending([]);
@@ -119,7 +128,6 @@ export function FriendsPage() {
           r.sender_id === user.id ? r.receiver_id : r.sender_id
         );
 
-        const balancesPromise = supabase.rpc('get_friend_balances');
         const profilesRes =
           otherIds.length > 0
             ? await supabase
@@ -127,18 +135,21 @@ export function FriendsPage() {
                 .select('id, username, display_name, avatar_url')
                 .in('id', otherIds)
             : { data: [] as Profile[], error: null };
-        const balancesRes = await balancesPromise;
 
         if (profilesRes.error) throw profilesRes.error;
-        if (balancesRes.error) throw balancesRes.error;
 
         const profiles = (profilesRes.data ?? []) as unknown as Profile[];
-        const balanceMap: Record<string, number> = {};
+        const profileMap = new Map<string, Profile>();
+        for (const prof of profiles) {
+          profileMap.set(prof.id, prof);
+        }
+
+        const balanceMap = new Map<string, number>();
         for (const b of (balancesRes.data ?? []) as {
           other_user_id: string;
           net_paise: number;
         }[]) {
-          balanceMap[b.other_user_id] = b.net_paise;
+          balanceMap.set(b.other_user_id, b.net_paise);
         }
 
         const accepted: FriendWithBalance[] = [];
@@ -146,14 +157,14 @@ export function FriendsPage() {
 
         for (const req of requests) {
           const otherId = req.sender_id === user.id ? req.receiver_id : req.sender_id;
-          const prof = profiles.find((p) => p.id === otherId);
+          const prof = profileMap.get(otherId);
           if (!prof) continue;
 
           if (req.status === 'accepted') {
             accepted.push({
               profile: prof,
               friendRequestId: req.id,
-              netPaise: balanceMap[otherId] ?? 0,
+              netPaise: balanceMap.get(otherId) ?? 0,
             });
           } else if (req.status === 'pending') {
             pendingList.push({
@@ -295,8 +306,28 @@ export function FriendsPage() {
     requestId: string,
     status: 'accepted' | 'rejected' | 'cancelled'
   ) => {
+    const prevPending = pending;
+    const prevFriends = friends;
+    const targetReq = pending.find((r) => r.id === requestId);
+
     setActionError(null);
     setRequestActionLoading(requestId);
+    setPending((prev) => prev.filter((r) => r.id !== requestId));
+    if (status === 'accepted' && targetReq) {
+      setFriends((prev) =>
+        prev.some((f) => f.profile.id === targetReq.profile.id)
+          ? prev
+          : [
+              ...prev,
+              {
+                profile: targetReq.profile,
+                friendRequestId: targetReq.id,
+                netPaise: 0,
+              },
+            ]
+      );
+    }
+
     try {
       const { data, error } = await db
         .from('friend_requests')
@@ -305,6 +336,8 @@ export function FriendsPage() {
         .select('id')
         .maybeSingle();
       if (error || !data) {
+        setPending(prevPending);
+        setFriends(prevFriends);
         setActionError(
           status === 'accepted'
             ? 'Could not accept request.'
@@ -319,6 +352,8 @@ export function FriendsPage() {
       }
       void load(true);
     } catch {
+      setPending(prevPending);
+      setFriends(prevFriends);
       setActionError('Could not update friend request. Check your connection and try again.');
     } finally {
       setRequestActionLoading(null);
@@ -544,10 +579,18 @@ export function FriendsPage() {
         )}
       </div>
 
-      {showInviteModal && <ShareInviteModal onClose={() => setShowInviteModal(false)} />}
-      {showInviteScanner && (
-        <InviteQrScanner onScan={handleInviteScan} onClose={() => setShowInviteScanner(false)} />
-      )}
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+            <Spinner size={28} />
+          </div>
+        }
+      >
+        {showInviteModal && <ShareInviteModal onClose={() => setShowInviteModal(false)} />}
+        {showInviteScanner && (
+          <InviteQrScanner onScan={handleInviteScan} onClose={() => setShowInviteScanner(false)} />
+        )}
+      </Suspense>
     </div>
   );
 }

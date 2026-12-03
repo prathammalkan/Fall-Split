@@ -111,4 +111,77 @@ describe('EditExpensePage atomic updates', () => {
       )
     ).toBeTruthy();
   });
+
+  it('supports arithmetic expressions and displays exact floor+remainder equal-split preview', async () => {
+    const threeWayExpense = {
+      ...expense,
+      expense_shares: [
+        { user_id: 'owner-user', amount_paise: 334, percentage: null, share_weight: null },
+        { user_id: 'friend-1', amount_paise: 333, percentage: null, share_weight: null },
+        { user_id: 'friend-2', amount_paise: 333, percentage: null, share_weight: null },
+      ],
+    };
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: threeWayExpense, error: null });
+      return builder;
+    });
+    mocks.rpc.mockResolvedValue({ data: 'expense-1', error: null });
+
+    renderPage();
+
+    const amountInput = await screen.findByDisplayValue('10.00');
+    fireEvent.change(amountInput, { target: { value: '80+20' } });
+
+    expect(await screen.findByText('= ₹100.00')).toBeTruthy();
+    expect(screen.getByText(/₹33\.33–₹33\.34 each \(1 gets ₹33\.34\)/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'update_expense_with_records',
+        expect.objectContaining({ p_amount_paise: 10000 })
+      )
+    );
+  });
+
+  it('warns clearly on multi-payer edits and enforces upper bound of 100_000_000_000 paise', async () => {
+    const multiPayerExpense = {
+      ...expense,
+      expense_payers: [
+        { user_id: 'owner-user', amount_paise: 600 },
+        { user_id: 'friend-user', amount_paise: 400 },
+      ],
+    };
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: multiPayerExpense, error: null });
+      return builder;
+    });
+
+    renderPage();
+
+    const amountInput = await screen.findByDisplayValue('10.00');
+    expect(screen.getByText(/Multi-payer expense \(2 payers\)/i)).toBeTruthy();
+
+    fireEvent.change(amountInput, { target: { value: '20.00' } });
+    expect(
+      screen.getByText(
+        /changing the total will proportionally rescale all 2 payers' contributions/i
+      )
+    ).toBeTruthy();
+
+    fireEvent.change(amountInput, { target: { value: '1000000000.01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(
+      (await screen.findAllByText(/Amount exceeds maximum allowed limit/i)).length
+    ).toBeGreaterThanOrEqual(1);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
 });

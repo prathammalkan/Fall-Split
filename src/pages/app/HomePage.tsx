@@ -16,6 +16,7 @@ import {
   X,
   Layers,
   Activity,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
@@ -25,6 +26,7 @@ import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { LogoFull } from '../../components/brand/Logo';
+import { PwaInstallCard } from '../../components/ui/PwaInstallCard';
 import type { Profile } from '../../types';
 
 interface FriendBalance {
@@ -92,13 +94,15 @@ interface HomeSnapshot {
 }
 
 export function HomePage() {
-  const { user, emailVerified, resendVerificationEmail } = useAuth();
+  const { user, profile, emailVerified, resendVerificationEmail } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<HomeData | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
+  const [showAllYouOwe, setShowAllYouOwe] = useState(false);
+  const [showAllOwedToYou, setShowAllOwedToYou] = useState(false);
 
   // Requirement E state
   const [awaitingMyApproval, setAwaitingMyApproval] = useState<PendingApprovalExpense[]>([]);
@@ -216,7 +220,7 @@ export function HomePage() {
           setPartialLoadError('Some pending actions could not be refreshed.');
         }
 
-        let rawBalances = (balancesRes.data ?? []) as {
+        const rawBalances = (balancesRes.data ?? []) as {
           other_user_id: string;
           net_paise: number;
         }[];
@@ -236,13 +240,9 @@ export function HomePage() {
             .in('id', otherIds);
           if (profileError) throw profileError;
           const profiles = (profileData ?? []) as unknown as Profile[];
-          const missingProfileIds = otherIds.filter(
-            (id) => !profiles.some((profile) => profile.id === id)
-          );
-          if (missingProfileIds.length > 0) {
-            rawBalances = rawBalances.filter(
-              (balance) => !missingProfileIds.includes(balance.other_user_id)
-            );
+          const profileMap = new Map<string, Profile>();
+          for (const prof of profiles) {
+            profileMap.set(prof.id, prof);
           }
 
           let owedToPaise = 0;
@@ -252,7 +252,7 @@ export function HomePage() {
 
           for (const b of rawBalances) {
             if (Math.abs(b.net_paise) < 1) continue;
-            const prof = profiles.find((p) => p.id === b.other_user_id);
+            const prof = profileMap.get(b.other_user_id);
             if (!prof) continue;
 
             const entry: FriendBalance = {
@@ -277,8 +277,8 @@ export function HomePage() {
             netPaise: owedToPaise - owingPaise,
             owedToPaise,
             owingPaise,
-            youOwe: youOwe.slice(0, 5),
-            owedToYou: owedToYou.slice(0, 5),
+            youOwe,
+            owedToYou,
           };
         }
 
@@ -395,14 +395,16 @@ export function HomePage() {
     void loadHomeData();
   }, [loadHomeData]);
 
-  // Recipient action for quick settlement response
+  // Recipient action for quick settlement response (optimistic update)
   const handleQuickSettlementResponse = async (
     settlementId: string,
     action: 'confirm' | 'reject'
   ) => {
     if (!user) return;
+    const prevSettlements = pendingSettlements;
     setActionLoading(settlementId);
     setActionError(null);
+    setPendingSettlements((prev) => prev.filter((s) => s.id !== settlementId));
     try {
       const { error } = await db.rpc('respond_to_settlement', {
         p_settlement_id: settlementId,
@@ -412,7 +414,31 @@ export function HomePage() {
       invalidateLedgerCaches(user.id);
       await loadHomeData(true);
     } catch (err) {
+      setPendingSettlements(prevSettlements);
       setActionError(toSafeErrorMessage(err, 'Could not update settlement. Please try again.'));
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Inline 1-tap expense approval (optimistic removal + cache invalidation)
+  const handleQuickApproveExpense = async (expenseId: string) => {
+    if (!user) return;
+    const prevApprovals = awaitingMyApproval;
+    setActionLoading(expenseId);
+    setActionError(null);
+    setAwaitingMyApproval((prev) => prev.filter((item) => item.id !== expenseId));
+    try {
+      const { error } = await db.rpc('respond_to_expense_approval', {
+        p_expense_id: expenseId,
+        p_action: 'approve',
+      });
+      if (error) throw error;
+      invalidateLedgerCaches(user.id);
+      await loadHomeData(true);
+    } catch (err) {
+      setAwaitingMyApproval(prevApprovals);
+      setActionError(toSafeErrorMessage(err, 'Could not approve expense. Please try again.'));
     } finally {
       setActionLoading(null);
     }
@@ -445,6 +471,13 @@ export function HomePage() {
     disputedExpenses.length +
     pendingSettlements.length;
 
+  const netHeadline = (() => {
+    if (!data) return 'Checking your balances…';
+    if (data.netPaise > 0) return `You are owed net ${formatINR(data.netPaise)}`;
+    if (data.netPaise < 0) return `You owe net ${formatINR(Math.abs(data.netPaise))}`;
+    return 'All settled up';
+  })();
+
   const summaryHeadline = (() => {
     if (!data) return 'Checking your balances…';
     if (data.owingPaise === 0 && data.owedToPaise === 0) return "You're all caught up.";
@@ -457,8 +490,15 @@ export function HomePage() {
     return `You should receive ${formatINR(data.owedToPaise)}.`;
   })();
 
+  const visibleYouOwe = data ? (showAllYouOwe ? data.youOwe : data.youOwe.slice(0, 5)) : [];
+  const visibleOwedToYou = data
+    ? showAllOwedToYou
+      ? data.owedToYou
+      : data.owedToYou.slice(0, 5)
+    : [];
+
   return (
-    <div className="page-content pb-32">
+    <div className="page-content pb-36">
       {/* Header */}
       <header className="mb-6 flex items-center justify-between">
         <LogoFull />
@@ -574,6 +614,27 @@ export function HomePage() {
         </div>
       )}
 
+      {/* PWA install prompt */}
+      <PwaInstallCard variant="banner" />
+
+      {/* Subtle UPI onboarding nudge */}
+      {profile && !profile.upi_id && (
+        <Link
+          to="/profile"
+          className="card mb-4 flex items-center justify-between gap-3 p-3 transition-colors hover:border-[rgb(var(--color-accent)/0.4)]"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--color-accent)/0.1)]">
+              <Wallet size={16} className="text-[rgb(var(--color-accent))]" aria-hidden="true" />
+            </div>
+            <span className="text-secondary truncate text-xs font-medium">
+              Add your UPI ID to receive instant payments
+            </span>
+          </div>
+          <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
+        </Link>
+      )}
+
       {/* Balance hero card */}
       {!isLoading && !hasError && data && (data.owedToPaise > 0 || data.owingPaise > 0) && (
         <div className="balance-hero mb-6" aria-label="Overall balance summary" aria-live="polite">
@@ -586,10 +647,13 @@ export function HomePage() {
             aria-hidden="true"
           />
           <div className="relative">
-            <p className="mb-1 text-sm font-medium text-white/70">Quick summary</p>
-            <p className="mb-3 max-w-sm text-lg leading-snug font-semibold text-white">
-              {summaryHeadline}
+            <p className="mb-1 text-xs font-semibold tracking-wider text-white/75 uppercase">
+              Net balance
             </p>
+            <p className="mb-1 text-2xl leading-tight font-bold text-white tabular-nums">
+              {netHeadline}
+            </p>
+            <p className="mb-4 max-w-sm text-sm leading-snug text-white/85">{summaryHeadline}</p>
             <div className="flex gap-6">
               <div className="stat-item">
                 <p className="mb-0.5 text-xs text-white/60">You need to pay</p>
@@ -641,22 +705,38 @@ export function HomePage() {
               {awaitingMyApproval.map((item) => (
                 <div
                   key={item.id}
-                  className="card flex items-center justify-between gap-3 border-l-4 border-l-[rgb(var(--color-pending))] p-3.5"
+                  className="card space-y-2.5 border-l-4 border-l-[rgb(var(--color-pending))] p-3.5"
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0">
                     <span className="badge-pending text-[10px]">Awaiting your approval</span>
                     <p className="text-primary mt-1 truncate text-sm font-semibold">{item.title}</p>
                     <p className="text-muted text-xs">
                       Added by {item.creator_name} • {formatINR(item.amount_paise)}
                     </p>
                   </div>
-                  <Link
-                    to={`/expenses/${item.id}`}
-                    className="btn-primary flex-shrink-0 py-1.5 text-xs"
-                    aria-label={`Review ${item.title}`}
-                  >
-                    Review →
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickApproveExpense(item.id)}
+                      disabled={actionLoading === item.id}
+                      className="btn-primary min-h-9 flex-1 py-1.5 text-xs"
+                      aria-label={`Approve ${item.title}`}
+                    >
+                      {actionLoading === item.id ? (
+                        <Spinner size={14} />
+                      ) : (
+                        <Check size={14} aria-hidden="true" />
+                      )}{' '}
+                      Approve
+                    </button>
+                    <Link
+                      to={`/expenses/${item.id}`}
+                      className="btn-secondary min-h-9 flex-shrink-0 px-3 py-1.5 text-xs"
+                      aria-label={`Review ${item.title}`}
+                    >
+                      Review →
+                    </Link>
+                  </div>
                 </div>
               ))}
 
@@ -787,39 +867,56 @@ export function HomePage() {
       {/* Who you need to pay */}
       {!isLoading && (data?.youOwe.length ?? 0) > 0 && (
         <div className="mb-4">
-          <p className="section-title mb-2 flex items-center gap-1.5">
-            <ArrowUpRight
-              size={14}
-              className="text-[rgb(var(--color-negative))]"
-              aria-hidden="true"
-            />
-            People to pay
-          </p>
-          <div className="card overflow-hidden p-0" role="list">
-            {data!.youOwe.map((b) => (
-              <Link
-                key={b.userId}
-                to={`/friends/${b.userId}`}
-                className="list-item"
-                role="listitem"
-                aria-label={`You need to pay ${b.profile.display_name} ${formatINR(Math.abs(b.netPaise))}`}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="section-title flex items-center gap-1.5">
+              <ArrowUpRight
+                size={14}
+                className="text-[rgb(var(--color-negative))]"
+                aria-hidden="true"
+              />
+              People to pay
+            </p>
+            {data!.youOwe.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllYouOwe((prev) => !prev)}
+                className="text-xs font-medium text-[rgb(var(--color-accent))] hover:underline"
               >
-                <Avatar src={b.profile.avatar_url} name={b.profile.display_name} size={36} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary truncate text-sm font-medium">
-                    {b.profile.display_name}
-                  </p>
-                  <p className="text-muted text-xs">You need to pay</p>
+                {showAllYouOwe ? 'Show less' : `Show all (${data!.youOwe.length})`}
+              </button>
+            )}
+          </div>
+          <div className="card overflow-hidden p-0" role="list">
+            {visibleYouOwe.map((b) => {
+              const amountParam = (Math.abs(b.netPaise) / 100).toFixed(2);
+              return (
+                <div key={b.userId} className="list-item gap-2" role="listitem">
+                  <Link
+                    to={`/friends/${b.userId}`}
+                    className="flex min-w-0 flex-1 items-center gap-3"
+                    aria-label={`You need to pay ${b.profile.display_name} ${formatINR(Math.abs(b.netPaise))}`}
+                  >
+                    <Avatar src={b.profile.avatar_url} name={b.profile.display_name} size={36} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-primary truncate text-sm font-medium">
+                        {b.profile.display_name}
+                      </p>
+                      <p className="text-muted text-xs">You need to pay</p>
+                    </div>
+                    <p className="flex-shrink-0 text-sm font-semibold text-[rgb(var(--color-negative))] tabular-nums">
+                      {formatINR(Math.abs(b.netPaise))}
+                    </p>
+                  </Link>
+                  <Link
+                    to={`/friends/${b.userId}?settle=1&amount=${amountParam}`}
+                    className="chip min-h-8 flex-shrink-0 border-[rgb(var(--color-accent)/0.35)] bg-[rgb(var(--color-accent)/0.1)] px-2.5 py-1 text-xs font-semibold text-[rgb(var(--color-accent))] hover:bg-[rgb(var(--color-accent)/0.18)]"
+                    aria-label={`Settle ${formatINR(Math.abs(b.netPaise))} with ${b.profile.display_name}`}
+                  >
+                    Settle
+                  </Link>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-semibold text-[rgb(var(--color-negative))] tabular-nums">
-                    {formatINR(Math.abs(b.netPaise))}
-                  </p>
-                  <p className="text-muted text-xs">Pay →</p>
-                </div>
-                <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
-              </Link>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -827,16 +924,27 @@ export function HomePage() {
       {/* People who need to pay you */}
       {!isLoading && (data?.owedToYou.length ?? 0) > 0 && (
         <div className="mb-4">
-          <p className="section-title mb-2 flex items-center gap-1.5">
-            <ArrowDownLeft
-              size={14}
-              className="text-[rgb(var(--color-positive))]"
-              aria-hidden="true"
-            />
-            People who need to pay you
-          </p>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="section-title flex items-center gap-1.5">
+              <ArrowDownLeft
+                size={14}
+                className="text-[rgb(var(--color-positive))]"
+                aria-hidden="true"
+              />
+              People who need to pay you
+            </p>
+            {data!.owedToYou.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllOwedToYou((prev) => !prev)}
+                className="text-xs font-medium text-[rgb(var(--color-accent))] hover:underline"
+              >
+                {showAllOwedToYou ? 'Show less' : `Show all (${data!.owedToYou.length})`}
+              </button>
+            )}
+          </div>
           <div className="card overflow-hidden p-0" role="list">
-            {data!.owedToYou.map((b) => (
+            {visibleOwedToYou.map((b) => (
               <Link
                 key={b.userId}
                 to={`/friends/${b.userId}`}

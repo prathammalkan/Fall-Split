@@ -286,6 +286,7 @@
   .list-item {
     @apply flex cursor-pointer items-center gap-3 px-4 py-3;
     @apply transition-colors duration-100;
+    min-height: 48px;
     border-bottom: 1px solid rgb(var(--color-border));
   }
   .list-item:hover {
@@ -341,5 +342,12 @@
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }

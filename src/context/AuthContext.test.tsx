@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 import { AuthProvider, useAuth } from './AuthContext';
 import { db, supabase } from '../lib/supabase';
+import { CacheKey, readCache, writeCache } from '../lib/pageCache';
+import { checkRateLimit, consumeRateLimit, RATE_LIMITS } from '../lib/rateLimiter';
 
 function StateProbe() {
   const { user, profile, loading } = useAuth();
@@ -149,5 +151,75 @@ describe('AuthProvider session transitions', () => {
         emailRedirectTo: expect.stringContaining('/auth/callback?redirect=%2Fgroups'),
       },
     });
+  });
+
+  it('clears all caches and resets rate limits on transition to signed-out and on signOut()', async () => {
+    const userId = 'user-to-clear';
+    const session = makeSession(userId);
+    let authCallback: ((event: string, session: Session | null) => void) | undefined;
+
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockImplementationOnce(((callback) => {
+      authCallback = callback as (event: string, session: Session | null) => void;
+      return {
+        data: { subscription: { unsubscribe: vi.fn() } },
+      } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>;
+    }) as typeof supabase.auth.onAuthStateChange);
+    vi.mocked(db.rpc).mockResolvedValue({
+      data: [{ id: userId, display_name: 'User One' }],
+      error: null,
+    } as never);
+    (supabase.auth as unknown as { signOut: ReturnType<typeof vi.fn> }).signOut = vi
+      .fn()
+      .mockResolvedValue({ error: null });
+
+    let capturedContext: ReturnType<typeof useAuth> | null = null;
+    function CaptureAuth() {
+      const auth = useAuth();
+      useEffect(() => {
+        capturedContext = auth;
+      }, [auth]);
+      return <StateProbe />;
+    }
+
+    render(
+      <AuthProvider>
+        <CaptureAuth />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(`${userId}:User One`)).toBeTruthy());
+
+    writeCache(userId, CacheKey.homeBalances, { netPaise: 5000 });
+    consumeRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId);
+    expect(readCache(userId, CacheKey.homeBalances).data).toEqual({ netPaise: 5000 });
+    expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId).remaining).toBe(
+      RATE_LIMITS.authSignIn.maxRequests - 1
+    );
+
+    await act(async () => {
+      authCallback?.('SIGNED_OUT', null);
+    });
+
+    expect(readCache(userId, CacheKey.homeBalances).data).toBeNull();
+    expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId).remaining).toBe(
+      RATE_LIMITS.authSignIn.maxRequests
+    );
+
+    // Also verify explicit signOut() cleans up caches and rate limits
+    writeCache(userId, CacheKey.friendsList, ['f1']);
+    consumeRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId);
+
+    await act(async () => {
+      await capturedContext!.signOut();
+    });
+
+    expect(readCache(userId, CacheKey.friendsList).data).toBeNull();
+    expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId).remaining).toBe(
+      RATE_LIMITS.authSignIn.maxRequests
+    );
   });
 });

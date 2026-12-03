@@ -5,6 +5,7 @@ import {
   percentageSplit,
   sharesSplit,
   itemizedSplit,
+  calculateItemizedWithExtras,
   validateMultiplePayers,
 } from './splits';
 
@@ -404,6 +405,247 @@ describe('safe paise boundaries', () => {
         totalPaise
       );
       assertReconciled(percentageSplit(totalPaise, percentages), totalPaise);
+    }
+  });
+});
+
+describe('calculateItemizedWithExtras', () => {
+  const sumMap = (allocations: Map<string, number>) =>
+    Array.from(allocations.values()).reduce((sum, v) => sum + v, 0);
+
+  it('computes simple itemized totals without extras', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b'],
+      items: [
+        {
+          name: 'Pizza',
+          totalPaise: 6000,
+          participants: [
+            { userId: 'a', amountPaise: 3000 },
+            { userId: 'b', amountPaise: 3000 },
+          ],
+        },
+        {
+          name: 'Pasta',
+          totalPaise: 4000,
+          participants: [{ userId: 'a', amountPaise: 4000 }],
+        },
+      ],
+    });
+
+    expect(result.itemSubtotalPaise).toBe(10000);
+    expect(result.discountPaise).toBe(0);
+    expect(result.taxPaise).toBe(0);
+    expect(result.tipPaise).toBe(0);
+    expect(result.grandTotalPaise).toBe(10000);
+    expect(result.allocations.get('a')).toBe(7000);
+    expect(result.allocations.get('b')).toBe(3000);
+    expect(sumMap(result.allocations)).toBe(result.grandTotalPaise);
+  });
+
+  it('distributes flat discount, tax, and tip proportionally with zero paise leak', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b', 'c'],
+      items: [
+        {
+          name: 'Mains',
+          totalPaise: 10000,
+          participants: [
+            { userId: 'a', amountPaise: 5000 },
+            { userId: 'b', amountPaise: 3000 },
+            { userId: 'c', amountPaise: 2000 },
+          ],
+        },
+      ],
+      discountPaise: 1000, // 500, 300, 200 -> discounted: 4500, 2700, 1800
+      taxPaise: 900, // 450, 270, 180
+      tipPaise: 450, // 225, 135, 90
+    });
+
+    expect(result.itemSubtotalPaise).toBe(10000);
+    expect(result.discountPaise).toBe(1000);
+    expect(result.taxPaise).toBe(900);
+    expect(result.tipPaise).toBe(450);
+    expect(result.grandTotalPaise).toBe(10350);
+    expect(result.allocations.get('a')).toBe(4500 + 450 + 225);
+    expect(result.allocations.get('b')).toBe(2700 + 270 + 135);
+    expect(result.allocations.get('c')).toBe(1800 + 180 + 90);
+    expect(sumMap(result.allocations)).toBe(result.grandTotalPaise);
+  });
+
+  it('applies percentage tax on discounted subtotal by default and pre-discount when requested', () => {
+    const baseInput = {
+      participantIds: ['a', 'b'],
+      items: [
+        {
+          name: 'Dinner',
+          totalPaise: 10000,
+          participants: [
+            { userId: 'a', amountPaise: 6000 },
+            { userId: 'b', amountPaise: 4000 },
+          ],
+        },
+      ],
+      discountPaise: 2000, // discounted = 8000
+      taxPercent: 18,
+      tipPercent: 10, // always on discounted subtotal = 800
+    };
+
+    const postDiscountTax = calculateItemizedWithExtras(baseInput);
+    expect(postDiscountTax.taxPaise).toBe(1440); // 18% of 8000
+    expect(postDiscountTax.tipPaise).toBe(800); // 10% of 8000
+    expect(postDiscountTax.grandTotalPaise).toBe(8000 + 1440 + 800);
+    expect(sumMap(postDiscountTax.allocations)).toBe(postDiscountTax.grandTotalPaise);
+
+    const preDiscountTax = calculateItemizedWithExtras({
+      ...baseInput,
+      applyTaxBeforeDiscount: true,
+    });
+    expect(preDiscountTax.taxPaise).toBe(1800); // 18% of 10000
+    expect(preDiscountTax.tipPaise).toBe(800); // 10% of 8000
+    expect(preDiscountTax.grandTotalPaise).toBe(8000 + 1800 + 800);
+    expect(sumMap(preDiscountTax.allocations)).toBe(preDiscountTax.grandTotalPaise);
+  });
+
+  it('gives zero share of extras to participants with zero item subtotal', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b', 'c'],
+      items: [
+        {
+          name: 'Coffee',
+          totalPaise: 1001,
+          participants: [
+            { userId: 'a', amountPaise: 500 },
+            { userId: 'b', amountPaise: 501 },
+          ],
+        },
+      ],
+      discountPaise: 101,
+      taxPercent: 5,
+      tipPercent: 10,
+    });
+
+    expect(result.allocations.get('c')).toBe(0);
+    expect(sumMap(result.allocations)).toBe(result.grandTotalPaise);
+  });
+
+  it('keeps every share non-negative even under near-total discount', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b', 'c'],
+      items: [
+        {
+          name: 'Snacks',
+          totalPaise: 100,
+          participants: [
+            { userId: 'a', amountPaise: 1 },
+            { userId: 'b', amountPaise: 49 },
+            { userId: 'c', amountPaise: 50 },
+          ],
+        },
+      ],
+      discountPaise: 99,
+    });
+
+    expect(result.grandTotalPaise).toBe(1);
+    for (const share of result.allocations.values()) {
+      expect(share).toBeGreaterThanOrEqual(0);
+    }
+    expect(sumMap(result.allocations)).toBe(1);
+  });
+
+  it('rejects invalid discount, conflicting tax/tip inputs, and unknown participants', () => {
+    const validItem = {
+      name: 'Tea',
+      totalPaise: 1000,
+      participants: [{ userId: 'a', amountPaise: 1000 }],
+    };
+
+    expect(() =>
+      calculateItemizedWithExtras({
+        participantIds: ['a'],
+        items: [validItem],
+        discountPaise: 1000,
+      })
+    ).toThrow();
+
+    expect(() =>
+      calculateItemizedWithExtras({
+        participantIds: ['a'],
+        items: [validItem],
+        discountPaise: -1,
+      })
+    ).toThrow();
+
+    expect(() =>
+      calculateItemizedWithExtras({
+        participantIds: ['a'],
+        items: [validItem],
+        taxPercent: 5,
+        taxPaise: 50,
+      })
+    ).toThrow();
+
+    expect(() =>
+      calculateItemizedWithExtras({
+        participantIds: ['a'],
+        items: [validItem],
+        tipPercent: 10,
+        tipPaise: 100,
+      })
+    ).toThrow();
+
+    expect(() =>
+      calculateItemizedWithExtras({
+        participantIds: ['b'],
+        items: [validItem],
+      })
+    ).toThrow();
+  });
+
+  it('conserves grandTotalPaise with 0 paise leak across 200 randomized itemized bills', () => {
+    let seed = 0x1a2b3c4d;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let sample = 0; sample < 200; sample++) {
+      const count = 2 + Math.floor(random() * 6);
+      const participantIds = Array.from({ length: count }, (_, idx) => `u${idx}`);
+      const itemCount = 1 + Math.floor(random() * 4);
+      const items = Array.from({ length: itemCount }, (_, itemIdx) => {
+        const totalPaise = 10 + Math.floor(random() * 50000);
+        const split = equalSplit(totalPaise, participantIds.slice(0, 1 + (itemIdx % count)));
+        return {
+          name: `Item-${itemIdx}`,
+          totalPaise,
+          participants: split.allocations,
+        };
+      });
+      const subtotal = items.reduce((s, i) => s + i.totalPaise, 0);
+      const discountPaise = Math.floor(random() * subtotal);
+      const usePercentTax = random() > 0.5;
+      const usePercentTip = random() > 0.5;
+
+      const res = calculateItemizedWithExtras({
+        items,
+        participantIds,
+        discountPaise,
+        ...(usePercentTax
+          ? { taxPercent: Math.floor(random() * 2800) / 100 }
+          : { taxPaise: Math.floor(random() * 5000) }),
+        ...(usePercentTip
+          ? { tipPercent: Math.floor(random() * 2500) / 100 }
+          : { tipPaise: Math.floor(random() * 5000) }),
+        applyTaxBeforeDiscount: random() > 0.5,
+      });
+
+      expect(res.allocations.size).toBe(participantIds.length);
+      for (const share of res.allocations.values()) {
+        expect(Number.isSafeInteger(share)).toBe(true);
+        expect(share).toBeGreaterThanOrEqual(0);
+      }
+      expect(sumMap(res.allocations)).toBe(res.grandTotalPaise);
     }
   });
 });

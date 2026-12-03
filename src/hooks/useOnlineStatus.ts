@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getOutboxSummaryForUser, syncPendingOperations } from '../lib/offlineQueue';
+import {
+  getOutboxSummaryForUser,
+  hasOutboxOperations,
+  syncPendingOperations,
+} from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 
 export function useOnlineStatus(): {
@@ -24,7 +28,18 @@ export function useOnlineStatus(): {
   const runSync = useCallback(
     async (respectBackoff: boolean) => {
       clearRetryTimer();
+      if (respectBackoff && typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
       try {
+        const hasAny = await hasOutboxOperations();
+        if (!mountedRef.current) return;
+        if (!hasAny) {
+          setPendingCount(0);
+          setSyncError(null);
+          return;
+        }
+
         const result = await syncPendingOperations(supabase, { respectBackoff });
         if (!mountedRef.current) return;
 
@@ -38,14 +53,17 @@ export function useOnlineStatus(): {
           : { pending: 0, failed: 0, conflicts: 0, nextRetryDelayMs: null };
         if (!mountedRef.current) return;
 
-        setPendingCount(outbox.pending + outbox.failed);
+        setPendingCount(outbox.pending + outbox.failed + outbox.conflicts);
 
         if (result.failed || result.conflicts) {
           const firstError = result.errors[0]?.message;
           setSyncError(
             `Expense sync needs attention (${result.failed} failed, ${result.conflicts} conflicts).${firstError ? ` ${firstError}` : ''}`
           );
+          const isVisible = typeof document === 'undefined' || !document.hidden;
           if (
+            user &&
+            isVisible &&
             result.failed > 0 &&
             navigator.onLine &&
             outbox.nextRetryDelayMs !== null &&
@@ -53,7 +71,8 @@ export function useOnlineStatus(): {
           ) {
             retryTimerRef.current = setTimeout(
               () => {
-                if (mountedRef.current && navigator.onLine) {
+                const stillVisible = typeof document === 'undefined' || !document.hidden;
+                if (mountedRef.current && navigator.onLine && stillVisible) {
                   void runSync(true);
                 }
               },
@@ -87,14 +106,23 @@ export function useOnlineStatus(): {
       setIsOnline(false);
       clearRetryTimer();
     };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        clearRetryTimer();
+      } else if (navigator.onLine) {
+        void runSync(true);
+      }
+    };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     if (navigator.onLine) void runSync(false);
     return () => {
       mountedRef.current = false;
       clearRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [runSync, clearRetryTimer]);
 

@@ -1,12 +1,15 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { invalidateLedgerCaches } from '../../lib/pageCache';
-import { parseINR, formatINR } from '../../lib/money';
+import { evaluateAmountExpression, formatINR } from '../../lib/money';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
+import { AmountExpressionInput } from '../../components/ui/AmountExpressionInput';
+
+const MAX_EXPENSE_PAISE = 100_000_000_000;
 
 const CATEGORIES = [
   'Food & Drink',
@@ -99,13 +102,20 @@ export function EditExpensePage() {
     void load();
   }, [load]);
 
+  const evaluatedAmount = useMemo(() => evaluateAmountExpression(amountStr), [amountStr]);
+
   const handleSave = async () => {
     if (!expenseId || !user || !original) return;
     setError(null);
 
-    const newAmount = parseINR(amountStr);
-    if (!newAmount || newAmount <= 0) {
-      setError('Enter a valid amount.');
+    const newAmount = evaluatedAmount.paise;
+    if (newAmount === null || newAmount <= 0 || newAmount > MAX_EXPENSE_PAISE) {
+      setError(
+        evaluatedAmount.error ??
+          (newAmount !== null && newAmount > MAX_EXPENSE_PAISE
+            ? 'Amount exceeds maximum allowed limit.'
+            : 'Enter a valid amount.')
+      );
       return;
     }
     if (!title.trim()) {
@@ -125,6 +135,11 @@ export function EditExpensePage() {
           `To change the amount, please delete this expense and create a new one with the updated amounts ` +
           `so all participant shares are correctly recalculated.`
       );
+      return;
+    }
+
+    if (amountChanged && newAmount < original.expense_payers.length) {
+      setError('Updated total is too small to retain every payer.');
       return;
     }
 
@@ -180,36 +195,38 @@ export function EditExpensePage() {
     );
   if (!original) return null;
 
-  const newAmount = parseINR(amountStr) ?? 0;
-  const amountChanged = newAmount > 0 && newAmount !== original.amount_paise;
+  const newAmount = evaluatedAmount.paise ?? 0;
+  const amountValid =
+    evaluatedAmount.paise !== null && newAmount > 0 && newAmount <= MAX_EXPENSE_PAISE;
+  const amountChanged = amountValid && newAmount !== original.amount_paise;
   const isNonEqualSplit = original.split_method !== 'equal' && original.expense_shares.length > 0;
+  const isMultiPayer = original.expense_payers.length > 1;
   const hasOtherParticipants = original.expense_shares.some(
     (s) => s.user_id !== original.creator_id
   );
   const canSave = !isNonEqualSplit || !amountChanged;
 
+  const participantCount = original.expense_shares.length;
+  const equalBasePaise = participantCount > 0 ? Math.floor(newAmount / participantCount) : 0;
+  const equalRemainder = participantCount > 0 ? newAmount % participantCount : 0;
+
   return (
-    <div>
+    <div className="bg-app min-h-[100dvh]">
       <PageHeader title="Edit expense" back />
       <div className="page-content space-y-4 pt-4">
         {error && <ErrorMessage message={error} />}
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Amount (₹)</label>
-          <div className="relative">
-            <span className="text-secondary absolute top-1/2 left-3 -translate-y-1/2 text-xl font-semibold">
-              ₹
-            </span>
-            <input
-              type="number"
-              inputMode="decimal"
-              value={amountStr}
-              onChange={(e) => setAmountStr(e.target.value)}
-              className="input h-12 pl-8 text-xl font-bold"
-              min="0"
-              step="0.01"
-            />
-          </div>
+          <label htmlFor="edit-expense-amount" className="text-muted mb-1 block text-xs">
+            Amount (₹)
+          </label>
+          <AmountExpressionInput
+            id="edit-expense-amount"
+            value={amountStr}
+            onChange={setAmountStr}
+            className="h-12 text-xl font-bold"
+            placeholder="0.00"
+          />
         </div>
 
         <div>
@@ -258,14 +275,24 @@ export function EditExpensePage() {
 
         {amountChanged && original.split_method === 'equal' && (
           <div className="rounded-lg border border-[rgb(var(--color-positive)/0.2)] bg-[rgb(var(--color-positive)/0.08)] p-3">
-            <p className="text-xs text-[rgb(var(--color-positive))]">
+            <p className="text-xs text-[rgb(var(--color-positive))] tabular-nums">
               ✓ Amount changed — participant shares will be automatically recalculated using equal
-              split ({original.expense_shares.length} participant
-              {original.expense_shares.length !== 1 ? 's' : ''}). New share:{' '}
-              {original.expense_shares.length > 0
-                ? formatINR(Math.round(newAmount / original.expense_shares.length))
-                : '—'}{' '}
-              each.
+              split ({participantCount} participant{participantCount !== 1 ? 's' : ''}). New share:{' '}
+              {participantCount === 0
+                ? '—'
+                : equalRemainder === 0
+                  ? `${formatINR(equalBasePaise)} each.`
+                  : `${formatINR(equalBasePaise)}–${formatINR(equalBasePaise + 1)} each (${equalRemainder} get${equalRemainder === 1 ? 's' : ''} ${formatINR(equalBasePaise + 1)}).`}
+            </p>
+          </div>
+        )}
+
+        {isMultiPayer && (
+          <div className="rounded-lg border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.08)] p-3">
+            <p className="text-xs font-medium text-[rgb(var(--color-pending))]">
+              {amountChanged
+                ? `⚠ Multi-payer expense: changing the total will proportionally rescale all ${original.expense_payers.length} payers' contributions to ${formatINR(newAmount)}.`
+                : `ℹ Multi-payer expense (${original.expense_payers.length} payers): payer contributions stay unchanged unless the total amount changes.`}
             </p>
           </div>
         )}
@@ -291,6 +318,7 @@ export function EditExpensePage() {
         )}
 
         <button
+          type="button"
           onClick={() => void handleSave()}
           className="btn-primary w-full"
           disabled={saving || !canSave}
