@@ -335,11 +335,15 @@ export async function subscribeBrowserPush(
       };
     }
 
-    const vapidKey =
-      normalizedOptions.vapidPublicKey !== undefined
-        ? normalizedOptions.vapidPublicKey.trim()
-        : ((await resolveVapidPublicKey()) ?? '');
-    if (!isWebPushConfigured(vapidKey)) {
+    if (normalizedOptions.vapidPublicKey !== undefined) {
+      if (!isWebPushConfigured(normalizedOptions.vapidPublicKey.trim())) {
+        return {
+          ok: false,
+          status: 'unconfigured',
+          message: 'Web push notifications are not configured yet.',
+        };
+      }
+    } else if (!isWebPushConfigured() && !getEnvString('VITE_SUPABASE_URL')) {
       return {
         ok: false,
         status: 'unconfigured',
@@ -356,6 +360,13 @@ export async function subscribeBrowserPush(
       };
     }
 
+    // Start any dynamic VAPID resolution in parallel, then trigger requestPermission()
+    // immediately before any `await` so iOS 16.4+ / Safari preserves the tap activation token.
+    const vapidPromise =
+      normalizedOptions.vapidPublicKey !== undefined
+        ? Promise.resolve(normalizedOptions.vapidPublicKey.trim())
+        : resolveVapidPublicKey();
+
     if (currentPermission !== 'granted') {
       const requested = await Notification.requestPermission();
       if (requested !== 'granted') {
@@ -368,6 +379,15 @@ export async function subscribeBrowserPush(
               : 'Notification permission was dismissed.',
         };
       }
+    }
+
+    const vapidKey = (await vapidPromise) ?? '';
+    if (!isWebPushConfigured(vapidKey)) {
+      return {
+        ok: false,
+        status: 'unconfigured',
+        message: 'Web push notifications are not configured yet.',
+      };
     }
 
     const userId = await resolveAuthenticatedUserId(normalizedOptions.userId);

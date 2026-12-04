@@ -42,7 +42,7 @@ export class ErrorBoundary extends Component<Props, State> {
       if (this.props.fallback) return this.props.fallback;
 
       return (
-        <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="flex min-h-[100dvh] items-center justify-center p-6">
           <div className="card w-full max-w-sm space-y-4 text-center">
             <div className="flex justify-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 dark:bg-red-950">

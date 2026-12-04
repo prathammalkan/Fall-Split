@@ -29,12 +29,20 @@ export function validateReceiptFile(file: File): ReceiptValidationResult {
     return { valid: false, error: 'Please select a receipt image file.' };
   }
 
-  const mimeType = (file.type || '').toLowerCase().trim();
+  const rawMime = (file.type || '').toLowerCase().trim();
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   if (!ALLOWED_RECEIPT_MIME_TYPES.has(mimeType)) {
     if (mimeType === 'image/svg+xml') {
       return {
         valid: false,
         error: 'SVG files are not allowed for security reasons. Upload a JPEG, PNG, or WebP image.',
+      };
+    }
+    if (mimeType === 'image/heic' || mimeType === 'image/heif') {
+      return {
+        valid: false,
+        error:
+          'HEIC photos cannot be uploaded directly. Pick a JPEG/PNG photo or set iPhone Camera → Formats to Most Compatible.',
       };
     }
     return {

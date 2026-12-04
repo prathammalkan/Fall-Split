@@ -7,6 +7,7 @@ import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib
 import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 import { Spinner } from './Spinner';
 import { getInviteUrl } from '../../lib/inviteUrl';
+import { copyTextToClipboard } from '../../lib/clipboard';
 
 interface ShareInviteModalProps {
   onClose: () => void;
@@ -72,19 +73,19 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
 
   const copyLink = async () => {
     if (!inviteUrl) return;
-    try {
-      await navigator.clipboard.writeText(inviteUrl);
+    const ok = await copyTextToClipboard(inviteUrl);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const input = document.querySelector<HTMLInputElement>(
-        '[role="dialog"] input[aria-label="Invite link"]'
-      );
-      input?.focus();
-      input?.select();
-      setCopyFallback(true);
-      setTimeout(() => setCopyFallback(false), 4000);
+      return;
     }
+    const input = document.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[aria-label="Invite link"]'
+    );
+    input?.focus();
+    input?.select();
+    setCopyFallback(true);
+    setTimeout(() => setCopyFallback(false), 4000);
   };
 
   const shareLink = async () => {
@@ -98,7 +99,7 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
         });
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') return;
-        // User cancelled share — no action needed
+        await copyLink();
       }
     } else {
       await copyLink();

@@ -33,10 +33,18 @@ describe('receiptImage', () => {
   describe('validateReceiptFile', () => {
     it('accepts jpeg, png, and webp files up to 10 MB', () => {
       expect(validateReceiptFile(makeFile('r.jpg', 'image/jpeg', 1024))).toEqual({ valid: true });
+      expect(validateReceiptFile(makeFile('r2.jpg', 'image/jpg', 1024))).toEqual({ valid: true });
       expect(validateReceiptFile(makeFile('r.png', 'image/png', 2048))).toEqual({ valid: true });
       expect(validateReceiptFile(makeFile('r.webp', 'image/webp', MAX_RECEIPT_FILE_BYTES))).toEqual(
         { valid: true }
       );
+    });
+
+    it('rejects HEIC files with actionable iPhone Camera format guidance', () => {
+      const result = validateReceiptFile(makeFile('photo.heic', 'image/heic', 2048));
+      expect(result.valid).toBe(false);
+      expect(result.error).toMatch(/HEIC/i);
+      expect(result.error).toMatch(/Most Compatible/i);
     });
 
     it('rejects SVG files for security', () => {

@@ -6,6 +6,7 @@ import { formatINR, parseINR } from '../../lib/formatINR';
 import { buildSafeUpiUrl, isValidUpiId, toSafeErrorMessage } from '../../lib/errorMessages';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { invalidateLedgerCaches } from '../../lib/pageCache';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { SheetDialog } from './SheetDialog';
 import { Avatar } from './Avatar';
 import { Spinner } from './Spinner';
@@ -111,12 +112,10 @@ export function QuickSettleModal({
 
   const handleCopyUpi = async () => {
     if (!recipientUpi) return;
-    try {
-      await navigator.clipboard.writeText(recipientUpi);
-      setCopiedUpi(true);
+    const copied = await copyTextToClipboard(recipientUpi);
+    setCopiedUpi(copied);
+    if (copied) {
       window.setTimeout(() => setCopiedUpi(false), 1800);
-    } catch {
-      setCopiedUpi(false);
     }
   };
 

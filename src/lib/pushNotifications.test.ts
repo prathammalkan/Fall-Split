@@ -445,4 +445,51 @@ describe('pushNotifications', () => {
       Reflect.deleteProperty(navigator, 'clearAppBadge');
     }
   });
+
+  it('invokes Notification.requestPermission synchronously before dynamic VAPID fetch resolves (iOS Safari activation guard)', async () => {
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo-project.supabase.co');
+
+    const callOrder: string[] = [];
+    let resolveFetch!: (val: unknown) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          callOrder.push('fetchStarted');
+          resolveFetch = resolve;
+        })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const mockSub = {
+      endpoint: 'https://web.push.apple.com/sub-ios-1',
+      toJSON: () => ({
+        endpoint: 'https://web.push.apple.com/sub-ios-1',
+        keys: { p256dh: 'p256dh-ios', auth: 'auth-ios' },
+      }),
+    } as unknown as PushSubscription;
+
+    setupPushBrowser({
+      permission: 'default',
+      existingSubscription: null,
+      newSubscription: mockSub,
+    });
+    Notification.requestPermission = vi.fn().mockImplementation(async () => {
+      callOrder.push('requestPermissionCalled');
+      resolveFetch({
+        ok: true,
+        json: async () => ({ publicKey: VALID_VAPID_KEY }),
+      });
+      return 'granted';
+    }) as unknown as typeof Notification.requestPermission;
+
+    const result = await subscribeBrowserPush('user-ios');
+    expect(result).toMatchObject({
+      ok: true,
+      status: 'subscribed',
+      endpoint: 'https://web.push.apple.com/sub-ios-1',
+    });
+    expect(callOrder.indexOf('requestPermissionCalled')).toBeGreaterThan(-1);
+    expect(callOrder).toEqual(['fetchStarted', 'requestPermissionCalled']);
+  });
 });

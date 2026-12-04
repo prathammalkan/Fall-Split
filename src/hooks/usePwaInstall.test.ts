@@ -133,7 +133,25 @@ describe('usePwaInstall', () => {
 
     const { result: chromeIosResult, unmount: unmountChrome } = renderHook(() => usePwaInstall());
     expect(chromeIosResult.current.isIosInstallable).toBe(false);
+    expect(chromeIosResult.current.isIosBrowserInstallHint).toBe(true);
     unmountChrome();
+
+    // iPadOS Safari reports MacIntel platform with touch points > 1
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value:
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    });
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+
+    const { result: ipadResult, unmount: unmountIpad } = renderHook(() => usePwaInstall());
+    expect(ipadResult.current.isIosInstallable).toBe(true);
+    expect(ipadResult.current.isIosBrowserInstallHint).toBe(false);
+    unmountIpad();
+
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 0 });
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'Linux armv8l' });
 
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,

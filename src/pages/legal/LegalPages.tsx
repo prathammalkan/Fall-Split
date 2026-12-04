@@ -26,7 +26,7 @@ function LegalDocument({ title, children }: { title: string; children: ReactNode
   const homePath = session ? '/' : '/login';
 
   return (
-    <main className="text-primary min-h-screen px-4 py-8 sm:py-12">
+    <main className="text-primary min-h-[100dvh] px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-3xl">
         <div className="card-elevated rounded-3xl p-6 sm:p-9">
           <header className="border-app mb-7 border-b pb-6">

@@ -209,12 +209,31 @@
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     overscroll-behavior-y: contain;
     overflow-x: clip;
-    background-image: var(--canvas-gradient);
-    background-attachment: fixed;
-    background-size: cover;
+    background-color: rgb(var(--color-bg));
     padding-top: env(safe-area-inset-top);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
+  }
+
+  /* Fixed ambient canvas layer: avoids iOS WebKit's broken background-attachment: fixed repaint */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image: var(--canvas-gradient);
+    background-size: cover;
+    background-repeat: no-repeat;
+  }
+
+  /* Prevent iOS Safari / iPadOS auto-zoom on form fields with <16px computed font size */
+  @supports (-webkit-touch-callout: none) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 
   /* Reduce motion for users who prefer it */

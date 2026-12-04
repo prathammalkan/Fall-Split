@@ -31,6 +31,7 @@ import {
 } from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { buildSafeUpiUrl, isValidUpiId, toSafeErrorMessage } from '../../lib/errorMessages';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
@@ -302,12 +303,10 @@ export function FriendDetailPage() {
 
   const handleCopyUpiId = async () => {
     if (!friendProfile?.upi_id) return;
-    try {
-      await navigator.clipboard.writeText(friendProfile.upi_id);
-      setUpiCopied(true);
+    const copied = await copyTextToClipboard(friendProfile.upi_id);
+    setUpiCopied(copied);
+    if (copied) {
       setTimeout(() => setUpiCopied(false), 2000);
-    } catch {
-      setUpiCopied(false);
     }
   };
 

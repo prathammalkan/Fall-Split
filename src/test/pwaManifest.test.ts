@@ -23,6 +23,9 @@ describe('PWA manifest, Workbox, and mobile shell config', () => {
   it('configures mobile viewport cover and iOS web-app capability meta tags', () => {
     expect(indexHtmlSource).toContain('viewport-fit=cover');
     expect(indexHtmlSource).toContain('apple-mobile-web-app-capable');
+    expect(indexHtmlSource).toContain('apple-mobile-web-app-status-bar-style');
+    expect(indexHtmlSource).toContain('sizes="180x180" href="/apple-touch-icon.png"');
+    expect(indexHtmlSource).toContain('name="format-detection" content="telephone=no"');
     expect(indexHtmlSource).toContain('mobile-web-app-capable');
   });
 });

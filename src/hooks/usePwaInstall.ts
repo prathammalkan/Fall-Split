@@ -12,13 +12,14 @@ export const PWA_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export interface UsePwaInstallResult {
   canInstall: boolean;
   isIosInstallable: boolean;
+  isIosBrowserInstallHint: boolean;
   isInstalled: boolean;
   dismissed: boolean;
   promptInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   dismiss: () => void;
 }
 
-function detectStandalone(): boolean {
+export function detectStandalonePwa(): boolean {
   if (typeof window === 'undefined') return false;
   const mediaStandalone =
     typeof window.matchMedia === 'function' &&
@@ -27,13 +28,19 @@ function detectStandalone(): boolean {
   return Boolean(mediaStandalone || nav.standalone === true);
 }
 
-function detectIosSafari(): boolean {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+export function detectIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  const isIosDevice =
+  return (
     /iPhone|iPad|iPod/i.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!isIosDevice) return false;
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+export function detectIosSafari(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (!detectIosDevice()) return false;
+  const ua = navigator.userAgent || '';
   return /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
 }
 
@@ -59,8 +66,9 @@ function readDismissedState(): boolean {
 
 export function usePwaInstall(): UsePwaInstallResult {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalonePwa());
   const [dismissed, setDismissed] = useState<boolean>(() => readDismissedState());
+  const [isIos] = useState<boolean>(() => detectIosDevice());
   const [isIosSafari] = useState<boolean>(() => detectIosSafari());
 
   useEffect(() => {
@@ -88,7 +96,7 @@ export function usePwaInstall(): UsePwaInstallResult {
         setIsInstalled(true);
         setDeferredPrompt(null);
       } else {
-        setIsInstalled(detectStandalone());
+        setIsInstalled(detectStandalonePwa());
       }
     };
     mediaQuery?.addEventListener?.('change', handleDisplayModeChange);
@@ -125,6 +133,7 @@ export function usePwaInstall(): UsePwaInstallResult {
   return {
     canInstall: deferredPrompt !== null && !isInstalled,
     isIosInstallable: isIosSafari && !isInstalled,
+    isIosBrowserInstallHint: isIos && !isIosSafari && !isInstalled,
     isInstalled,
     dismissed,
     promptInstall,

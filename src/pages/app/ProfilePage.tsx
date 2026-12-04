@@ -32,6 +32,8 @@ import {
   type PushPermissionState,
 } from '../../lib/pushNotifications';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { detectIosDevice, detectStandalonePwa } from '../../hooks/usePwaInstall';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -65,12 +67,7 @@ function getNowIso(): string {
 }
 
 function isIosNonStandalone(): boolean {
-  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone =
-    window.matchMedia?.('(display-mode: standalone)')?.matches ||
-    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-  return isIos && !standalone;
+  return detectIosDevice() && !detectStandalonePwa();
 }
 
 function safeGetPermissionState(): PushPermissionState {
@@ -277,12 +274,10 @@ export function ProfilePage() {
 
   const handleCopyUpi = async () => {
     if (!profile?.upi_id) return;
-    try {
-      await navigator.clipboard.writeText(profile.upi_id);
-      setUpiCopied(true);
+    const copied = await copyTextToClipboard(profile.upi_id);
+    setUpiCopied(copied);
+    if (copied) {
       setTimeout(() => setUpiCopied(false), 2000);
-    } catch {
-      setUpiCopied(false);
     }
   };
 
