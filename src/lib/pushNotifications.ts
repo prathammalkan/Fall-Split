@@ -164,6 +164,86 @@ function arrayBufferToBase64Url(buffer: ArrayBuffer | null | undefined): string 
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function subscriptionKeyMatches(subscription: PushSubscription, vapidKey: string): boolean {
+  const existingKeyBuffer = subscription.options?.applicationServerKey;
+  if (!existingKeyBuffer) return true;
+  try {
+    const existingBase64Url = arrayBufferToBase64Url(existingKeyBuffer);
+    const normalizedTarget = arrayBufferToBase64Url(urlBase64ToUint8Array(vapidKey).buffer);
+    return !existingBase64Url || existingBase64Url === normalizedTarget;
+  } catch {
+    return true;
+  }
+}
+
+async function persistPushSubscription(
+  userId: string,
+  subscription: PushSubscription
+): Promise<{
+  ok: boolean;
+  message: string;
+  endpoint?: string;
+}> {
+  const endpoint = subscription?.endpoint ?? '';
+  const { p256dh, auth } = extractSubscriptionKeys(subscription);
+  if (!endpoint || !p256dh || !auth) {
+    return {
+      ok: false,
+      message: 'Browser returned an incomplete push subscription.',
+    };
+  }
+
+  if (!db) {
+    return {
+      ok: false,
+      message: 'Database client is unavailable to save push subscription.',
+    };
+  }
+
+  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : null;
+  let upsertError: { message?: string } | null;
+  if (typeof db.rpc === 'function') {
+    const res = await db.rpc('upsert_push_subscription', {
+      p_endpoint: endpoint,
+      p_p256dh: p256dh,
+      p_auth: auth,
+      p_user_agent: userAgent,
+    });
+    upsertError = res.error;
+  } else if (typeof db.from === 'function') {
+    const res = await db.from('push_subscriptions').upsert(
+      {
+        user_id: userId,
+        endpoint,
+        p256dh,
+        auth,
+        user_agent: userAgent,
+        last_used_at: new Date().toISOString(),
+      },
+      { onConflict: 'endpoint' }
+    );
+    upsertError = res.error;
+  } else {
+    return {
+      ok: false,
+      message: 'Database client is unavailable to save push subscription.',
+    };
+  }
+
+  if (upsertError) {
+    return {
+      ok: false,
+      message: upsertError.message || 'Failed to save push subscription.',
+    };
+  }
+
+  return {
+    ok: true,
+    message: 'Push notifications enabled on this device.',
+    endpoint,
+  };
+}
+
 /**
  * Check whether the current browser supports Web Push notifications.
  */
@@ -309,6 +389,10 @@ export async function subscribeBrowserPush(
     }
 
     let subscription = await registration.pushManager.getSubscription();
+    if (subscription && !subscriptionKeyMatches(subscription, vapidKey)) {
+      await subscription.unsubscribe().catch(() => {});
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -316,68 +400,20 @@ export async function subscribeBrowserPush(
       });
     }
 
-    const endpoint = subscription?.endpoint ?? '';
-    const { p256dh, auth } = extractSubscriptionKeys(subscription);
-    if (!endpoint || !p256dh || !auth) {
+    const persisted = await persistPushSubscription(userId, subscription);
+    if (!persisted.ok) {
       return {
         ok: false,
         status: 'error',
-        message: 'Browser returned an incomplete push subscription.',
-      };
-    }
-
-    if (!db) {
-      return {
-        ok: false,
-        status: 'error',
-        message: 'Database client is unavailable to save push subscription.',
-      };
-    }
-
-    const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : null;
-    let upsertError: { message?: string } | null = null;
-    if (typeof db.rpc === 'function') {
-      const res = await db.rpc('upsert_push_subscription', {
-        p_endpoint: endpoint,
-        p_p256dh: p256dh,
-        p_auth: auth,
-        p_user_agent: userAgent,
-      });
-      upsertError = res.error;
-    } else if (typeof db.from === 'function') {
-      const res = await db.from('push_subscriptions').upsert(
-        {
-          user_id: userId,
-          endpoint,
-          p256dh,
-          auth,
-          user_agent: userAgent,
-          last_used_at: new Date().toISOString(),
-        },
-        { onConflict: 'endpoint' }
-      );
-      upsertError = res.error;
-    } else {
-      return {
-        ok: false,
-        status: 'error',
-        message: 'Database client is unavailable to save push subscription.',
-      };
-    }
-
-    if (upsertError) {
-      return {
-        ok: false,
-        status: 'error',
-        message: upsertError.message || 'Failed to save push subscription.',
+        message: persisted.message,
       };
     }
 
     return {
       ok: true,
       status: 'subscribed',
-      message: 'Push notifications enabled on this device.',
-      endpoint,
+      message: persisted.message,
+      endpoint: persisted.endpoint,
     };
   } catch (err) {
     return {
@@ -545,6 +581,51 @@ async function extractInvokeErrorMessage(error: unknown): Promise<string> {
   }
 
   return toFriendlyPushTestError(message);
+}
+
+/**
+ * Silently ensure an already-granted browser push subscription uses the current VAPID key
+ * and is registered for the current signed-in user in `public.push_subscriptions`.
+ * Safe no-op when permission is not granted or no browser subscription exists.
+ */
+export async function syncExistingPushSubscription(
+  options?: string | SubscribePushOptions
+): Promise<boolean> {
+  try {
+    if (!isPushSupported() || getNotificationPermissionState() !== 'granted') {
+      return false;
+    }
+
+    const normalizedOptions: SubscribePushOptions =
+      typeof options === 'string' ? { userId: options } : (options ?? {});
+    const userId = await resolveAuthenticatedUserId(normalizedOptions.userId);
+    if (!userId) {
+      return false;
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration?.pushManager?.getSubscription();
+    if (!subscription) {
+      return false;
+    }
+
+    const vapidKey =
+      normalizedOptions.vapidPublicKey !== undefined
+        ? normalizedOptions.vapidPublicKey.trim()
+        : ((await resolveVapidPublicKey()) ?? '');
+    if (isWebPushConfigured(vapidKey) && !subscriptionKeyMatches(subscription, vapidKey)) {
+      await subscription.unsubscribe().catch(() => {});
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+      });
+    }
+
+    const persisted = await persistPushSubscription(userId, subscription);
+    return persisted.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

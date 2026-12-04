@@ -27,6 +27,7 @@ import {
   resolveVapidPublicKey,
   sendTestPushNotification,
   subscribeBrowserPush,
+  syncExistingPushSubscription,
   unsubscribeBrowserPush,
   type PushPermissionState,
 } from '../../lib/pushNotifications';
@@ -141,6 +142,9 @@ export function ProfilePage() {
         const existingSub = await registration?.pushManager?.getSubscription();
         if (!cancelled) {
           setPushSubscribed(Boolean(existingSub));
+          if (existingSub && user?.id && safeGetPermissionState() === 'granted') {
+            void syncExistingPushSubscription({ userId: user.id });
+          }
         }
       } catch {
         if (!cancelled) {
@@ -151,7 +155,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [pushSupported]);
+  }, [pushSupported, user?.id]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -217,6 +221,7 @@ export function ProfilePage() {
     setSendingTestPush(true);
     setTestPushFeedback(null);
     try {
+      await syncExistingPushSubscription({ userId: user.id });
       const result = await sendTestPushNotification();
       setTestPushFeedback(result);
     } catch {

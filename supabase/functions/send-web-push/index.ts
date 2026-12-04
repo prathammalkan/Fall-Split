@@ -65,6 +65,7 @@ interface PushMessagePayload {
   tag: string;
   type?: string;
   notificationId?: string;
+  unreadCount?: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -507,14 +508,58 @@ serve(async (req: Request) => {
           title: 'Fall Split alerts active',
           body: 'You will receive alerts here even when the app is closed.',
           url: '/profile',
-          tag: 'fall-split-test',
+          tag: `fall-split-test-${nowMs}`,
+          type: 'test_push',
         },
         vapidPublic,
         vapidPrivateJwk: parsedPrivateJwk,
         vapidSubject,
       });
 
-      return jsonResponse({ ok: true, mode: 'test', ...result }, 200, responseHeaders);
+      if (result.total === 0) {
+        return jsonResponse(
+          {
+            ok: false,
+            mode: 'test',
+            ...result,
+            error:
+              'No active push subscription found for your account. Tap Enable push on this device first.',
+          },
+          200,
+          responseHeaders
+        );
+      }
+
+      if (result.sent === 0) {
+        const failureReason =
+          result.removed > 0
+            ? 'Your previous push subscription had expired and was cleaned up. Re-enable push on this device and try again.'
+            : 'Push service rejected test delivery. Try disabling and re-enabling push on this device.';
+        return jsonResponse(
+          {
+            ok: false,
+            mode: 'test',
+            ...result,
+            error: failureReason,
+          },
+          200,
+          responseHeaders
+        );
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          mode: 'test',
+          ...result,
+          message:
+            result.sent === 1
+              ? 'Test alert sent! Check your device notifications.'
+              : `Test alert sent to ${result.sent} devices.`,
+        },
+        200,
+        responseHeaders
+      );
     }
 
     // Mode 2: Webhook / trigger notification delivery (strictly requires X-Push-Webhook-Secret)
@@ -591,6 +636,12 @@ serve(async (req: Request) => {
     }
 
     const pushUrl = computePushUrl(notification.type, notification.data);
+    const { count: unreadCount } = await adminClient
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', notification.user_id)
+      .is('read_at', null);
+
     const result = await deliverToSubscriptions({
       adminClient,
       userId: notification.user_id,
@@ -601,6 +652,7 @@ serve(async (req: Request) => {
         tag: `notification-${notification.id}`,
         type: notification.type,
         notificationId: notification.id,
+        ...(typeof unreadCount === 'number' && unreadCount >= 0 ? { unreadCount } : {}),
       },
       vapidPublic,
       vapidPrivateJwk: parsedPrivateJwk,

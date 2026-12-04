@@ -52,6 +52,7 @@ interface SwNotificationOptions {
   icon?: string;
   badge?: string;
   tag?: string;
+  renotify?: boolean;
   data?: Record<string, unknown>;
 }
 
@@ -295,6 +296,7 @@ async function handlePushEvent(payload: PushNotificationPayload): Promise<void> 
     badge: NOTIFICATION_BADGE,
     data,
     ...(payload.tag ? { tag: payload.tag } : {}),
+    ...(payload.tag && payload.type === 'test_push' ? { renotify: true } : {}),
   };
 
   await self.registration.showNotification(payload.title, options);

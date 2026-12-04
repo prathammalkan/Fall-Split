@@ -119,6 +119,11 @@ export function NotificationsPage() {
 
   useEffect(() => {
     void Promise.resolve().then(() => load());
+    const handlePush = () => {
+      void load(true);
+    };
+    window.addEventListener('fs:push-received', handlePush);
+    return () => window.removeEventListener('fs:push-received', handlePush);
   }, [load]);
 
   const markAllRead = async () => {

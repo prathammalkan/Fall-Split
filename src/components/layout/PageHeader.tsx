@@ -23,7 +23,7 @@ export function PageHeader({ title, subtitle, back, actions }: PageHeaderProps) 
   };
 
   return (
-    <header className="sticky top-[env(safe-area-inset-top)] z-30 border-b border-[rgb(var(--color-border)/0.8)] bg-[rgb(var(--color-bg)/0.85)] backdrop-blur-xl backdrop-saturate-150">
+    <header className="sticky top-[env(safe-area-inset-top)] z-30 border-b border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.56)] shadow-[0_1px_0_0_rgb(255_255_255/0.08)_inset] backdrop-blur-2xl backdrop-saturate-150">
       <div className="flex items-center gap-3 px-4 py-3">
         {back && (
           <button

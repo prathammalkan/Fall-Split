@@ -395,6 +395,11 @@ export function HomePage() {
 
   useEffect(() => {
     void Promise.resolve().then(() => loadHomeData());
+    const handlePush = () => {
+      void loadHomeData(true);
+    };
+    window.addEventListener('fs:push-received', handlePush);
+    return () => window.removeEventListener('fs:push-received', handlePush);
   }, [loadHomeData]);
 
   // Recipient action for quick settlement response (optimistic update)
@@ -623,11 +628,15 @@ export function HomePage() {
       {profile && !profile.upi_id && (
         <Link
           to="/profile"
-          className="card mb-4 flex items-center justify-between gap-3 p-3 transition-colors hover:border-[rgb(var(--color-accent)/0.4)]"
+          className="card mb-4 flex items-center justify-between gap-3 p-3 transition-colors hover:border-[rgb(var(--color-accent-bright)/0.45)]"
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--color-accent)/0.1)]">
-              <Wallet size={16} className="text-[rgb(var(--color-accent))]" aria-hidden="true" />
+            <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--color-accent-bright)/0.14)]">
+              <Wallet
+                size={16}
+                className="text-[rgb(var(--color-accent-text))]"
+                aria-hidden="true"
+              />
             </div>
             <span className="text-secondary truncate text-xs font-medium">
               Add your UPI ID to receive instant payments
@@ -729,7 +738,7 @@ export function HomePage() {
             to="/groups"
             className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
           >
-            <span className="bg-tertiary text-primary flex h-8 w-8 items-center justify-center rounded-xl">
+            <span className="text-primary flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
               <Layers size={16} aria-hidden="true" />
             </span>
             <span className="text-primary text-[11px] font-semibold">Groups</span>
@@ -738,7 +747,7 @@ export function HomePage() {
             to="/activity"
             className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
           >
-            <span className="bg-tertiary text-primary flex h-8 w-8 items-center justify-center rounded-xl">
+            <span className="text-primary flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
               <Activity size={16} aria-hidden="true" />
             </span>
             <span className="text-primary text-[11px] font-semibold">Activity</span>
@@ -1065,7 +1074,7 @@ export function HomePage() {
               <div className="flex flex-wrap gap-2.5">
                 <Link
                   to="/friends"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[rgb(var(--color-accent))] shadow-xs transition-all hover:opacity-95 active:scale-95"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#7c2d12] shadow-xs transition-all hover:opacity-95 active:scale-95"
                 >
                   <Users size={15} />
                   Add a friend
@@ -1131,7 +1140,7 @@ export function HomePage() {
                   {to && (
                     <Link
                       to={to}
-                      className="flex-shrink-0 text-xs font-medium text-[rgb(var(--color-accent))]"
+                      className="flex-shrink-0 text-xs font-medium text-[rgb(var(--color-accent-text))]"
                       aria-label={`Go to ${title}`}
                     >
                       Start &rarr;
@@ -1146,10 +1155,14 @@ export function HomePage() {
           <div className="grid grid-cols-2 gap-3">
             <Link
               to="/groups/new"
-              className="card flex flex-col items-center gap-2 py-5 text-center transition-colors hover:border-[rgb(var(--color-accent)/0.4)] active:scale-95"
+              className="card-interactive flex flex-col items-center gap-2 py-5 text-center"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
-                <Layers size={20} className="text-[rgb(var(--color-accent))]" aria-hidden="true" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[rgb(var(--color-accent-bright)/0.14)]">
+                <Layers
+                  size={20}
+                  className="text-[rgb(var(--color-accent-text))]"
+                  aria-hidden="true"
+                />
               </div>
               <div>
                 <p className="text-primary text-sm font-semibold">Create group</p>
@@ -1158,12 +1171,12 @@ export function HomePage() {
             </Link>
             <Link
               to="/activity"
-              className="card flex flex-col items-center gap-2 py-5 text-center transition-colors hover:border-[rgb(var(--color-accent)/0.4)] active:scale-95"
+              className="card-interactive flex flex-col items-center gap-2 py-5 text-center"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[rgb(var(--color-accent-bright)/0.14)]">
                 <Activity
                   size={20}
-                  className="text-[rgb(var(--color-accent))]"
+                  className="text-[rgb(var(--color-accent-text))]"
                   aria-hidden="true"
                 />
               </div>

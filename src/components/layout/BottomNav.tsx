@@ -83,8 +83,8 @@ export function BottomNav() {
               <span
                 className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 ${
                   isActive
-                    ? 'bg-[rgb(var(--color-accent)/0.14)]'
-                    : 'group-hover:bg-[rgb(var(--color-bg-tertiary)/0.8)]'
+                    ? 'bg-[rgb(var(--color-accent-bright)/0.2)] ring-1 ring-[rgb(var(--color-accent-bright)/0.3)]'
+                    : 'group-hover:bg-[var(--surface-control)]'
                 }`}
               >
                 <Icon size={20} strokeWidth={isActive ? 2.4 : 1.75} aria-hidden="true" />
