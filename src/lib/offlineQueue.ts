@@ -214,6 +214,9 @@ export async function queueOfflineOperation(input: QueueInput): Promise<OutboxOp
 
   await store.add(op);
   await tx.done;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fs:offline-queue-changed'));
+  }
   return op;
 }
 

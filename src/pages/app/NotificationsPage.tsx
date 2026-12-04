@@ -24,6 +24,12 @@ function getNotificationDestination(n: Notification): string | null {
     data?.user_id) as string | undefined;
 
   const typeStr = String(n.type);
+  if (typeStr === 'expense_deleted') {
+    return groupId ? `/groups/${groupId}` : '/activity';
+  }
+  if (typeStr === 'friend_request') {
+    return '/friends';
+  }
   if (typeStr === 'debt_reminder') {
     return friendId ? `/friends/${friendId}` : '/friends';
   }
@@ -74,24 +80,32 @@ export function NotificationsPage() {
         setLoading(true);
       }
       setError(null);
-      const { data, error: loadError } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(50);
-      if (loadError) {
+      try {
+        const { data, error: loadError } = await supabase
+          .from('notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (loadError) {
+          if (cached.data === null) {
+            setError('Notifications could not be loaded. Please try again.');
+            setNotifications([]);
+          }
+        } else {
+          const fresh = data ?? [];
+          setNotifications(fresh);
+          writeCache(userId, CacheKey.notifications, fresh);
+        }
+      } catch {
         if (cached.data === null) {
           setError('Notifications could not be loaded. Please try again.');
           setNotifications([]);
         }
-      } else {
-        const fresh = data ?? [];
-        setNotifications(fresh);
-        writeCache(userId, CacheKey.notifications, fresh);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-      setLoading(false);
-      setRefreshing(false);
     },
     [user]
   );
@@ -102,39 +116,47 @@ export function NotificationsPage() {
 
   const markAllRead = async () => {
     if (!user) return;
-    const { error: updateError } = await db
-      .from('notifications')
-      .update({ read_at: new Date().toISOString() })
-      .eq('user_id', user.id)
-      .is('read_at', null);
-    if (updateError) {
+    try {
+      const { error: updateError } = await db
+        .from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('user_id', user.id)
+        .is('read_at', null);
+      if (updateError) {
+        setError('Notifications could not be updated. Please try again.');
+        return;
+      }
+      invalidateCache(user.id, CacheKey.notifications);
+      invalidateCache(user.id, CacheKey.homeBalances);
+      void load(true);
+    } catch {
       setError('Notifications could not be updated. Please try again.');
-      return;
     }
-    invalidateCache(user.id, CacheKey.notifications);
-    invalidateCache(user.id, CacheKey.homeBalances);
-    void load(true);
   };
 
   const markRead = async (id: string) => {
     if (!user) return;
-    const { error: updateError } = await db
-      .from('notifications')
-      .update({ read_at: new Date().toISOString() })
-      .eq('id', id)
-      .is('read_at', null);
-    if (updateError) {
+    try {
+      const { error: updateError } = await db
+        .from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('id', id)
+        .is('read_at', null);
+      if (updateError) {
+        setError('Notification could not be updated. Please try again.');
+        return;
+      }
+      setNotifications((prev) => {
+        const updated = prev.map((n) =>
+          n.id === id ? { ...n, read_at: new Date().toISOString() } : n
+        );
+        writeCache(user.id, CacheKey.notifications, updated);
+        return updated;
+      });
+      invalidateCache(user.id, CacheKey.homeBalances);
+    } catch {
       setError('Notification could not be updated. Please try again.');
-      return;
     }
-    setNotifications((prev) => {
-      const updated = prev.map((n) =>
-        n.id === id ? { ...n, read_at: new Date().toISOString() } : n
-      );
-      writeCache(user.id, CacheKey.notifications, updated);
-      return updated;
-    });
-    invalidateCache(user.id, CacheKey.homeBalances);
   };
 
   const handleNotificationClick = async (n: Notification) => {

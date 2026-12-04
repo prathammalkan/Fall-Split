@@ -263,4 +263,24 @@ describe('GroupDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm leave' }));
     expect(await screen.findByText('Groups screen')).toBeTruthy();
   });
+
+  it('maps get_group_balances pairwise net_paise by other_user_id for group balance and settlements', async () => {
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'get_group_balances') {
+        return Promise.resolve({
+          data: [{ other_user_id: 'member-user-id', net_paise: 50000 }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: [], error: null });
+    });
+
+    renderPage();
+
+    expect(await screen.findByText(/Your net in this group: \+₹500\.00/)).toBeTruthy();
+    expect(screen.getByText('Suggested settlements')).toBeTruthy();
+    expect(screen.getAllByText('Regular Member').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('You')).toBeTruthy();
+    expect(screen.getByText('₹500.00')).toBeTruthy();
+  });
 });

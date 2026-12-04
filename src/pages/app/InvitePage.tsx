@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
@@ -19,6 +19,15 @@ export function InvitePage() {
   const [inviteType, setInviteType] = useState<string>('friend');
   const [accepting, setAccepting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadInvite = useCallback(async () => {
     setLoading(true);
@@ -75,7 +84,10 @@ export function InvitePage() {
       invalidateLedgerCaches(user.id);
       setSuccess(true);
       // Navigate to appropriate page after short delay
-      setTimeout(() => {
+      if (redirectTimerRef.current !== null) {
+        clearTimeout(redirectTimerRef.current);
+      }
+      redirectTimerRef.current = setTimeout(() => {
         if (result?.type === 'group' && result.groupId) {
           navigate(`/groups/${result.groupId}`, { replace: true });
         } else {

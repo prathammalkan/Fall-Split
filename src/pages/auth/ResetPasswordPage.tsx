@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -28,8 +28,26 @@ type FormData = z.infer<typeof schema>;
 export function ResetPasswordPage() {
   const { updatePassword, session } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    const rawHash = window.location.hash.startsWith('#')
+      ? window.location.hash.slice(1)
+      : window.location.hash;
+    const hashParams = new URLSearchParams(rawHash);
+    const errParam = searchParams.get('error') || hashParams.get('error');
+    const errCode = searchParams.get('error_code') || hashParams.get('error_code');
+    const errDesc = searchParams.get('error_description') || hashParams.get('error_description');
+    if (errParam || errCode || errDesc) {
+      setError(
+        errCode === 'otp_expired' || /expired|invalid/i.test(errDesc ?? '')
+          ? 'Your password reset link has expired or is invalid. Please request a new reset link.'
+          : errDesc || 'Could not validate the password reset link. Please request a new one.'
+      );
+    }
+  }, [searchParams]);
 
   const {
     register,

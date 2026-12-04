@@ -16,8 +16,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
-import { simplifyDebts } from '../../lib/balances';
 import { formatINR } from '../../lib/money';
+import { parseLocalDate } from '../../lib/date';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
@@ -52,9 +52,9 @@ export function GroupDetailPage() {
   const [group, setGroup] = useState<Group | null>(null);
   const [members, setMembers] = useState<Array<GroupMember & { profile: Profile }>>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [groupBalances, setGroupBalances] = useState<Array<{ user_id: string; net_paise: number }>>(
-    []
-  );
+  const [groupBalances, setGroupBalances] = useState<
+    Array<{ other_user_id: string; net_paise: number }>
+  >([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +87,7 @@ export function GroupDetailPage() {
             group: Group;
             members: Array<GroupMember & { profile: Profile }>;
             expenses: Expense[];
-            groupBalances: Array<{ user_id: string; net_paise: number }>;
+            groupBalances: Array<{ other_user_id: string; net_paise: number }>;
           }>(cacheUserId, CacheKey.groupDetail(groupId))
         : { data: null, isStale: true };
 
@@ -156,12 +156,18 @@ export function GroupDetailPage() {
         }
         const typedBalances = balancesResult?.error
           ? []
-          : ((balancesResult?.data ?? []) as Array<{ user_id: string; net_paise: number }>).map(
-              (b) => ({
-                user_id: b.user_id,
+          : (
+              (balancesResult?.data ?? []) as Array<{
+                other_user_id?: string;
+                user_id?: string;
+                net_paise: number;
+              }>
+            )
+              .map((b) => ({
+                other_user_id: b.other_user_id ?? b.user_id ?? '',
                 net_paise: Number(b.net_paise),
-              })
-            );
+              }))
+              .filter((b) => b.other_user_id.length > 0 && Number.isFinite(b.net_paise));
 
         setGroup(g);
         setMembers(typedMembers);
@@ -193,19 +199,20 @@ export function GroupDetailPage() {
     void load();
   }, [load]);
 
-  // On-device debt simplification (zero extra server load)
+  const userId = user?.id;
+
+  // Pairwise settlement suggestions directly derived from caller's balances in this group
   const simplifiedDebts = useMemo(() => {
-    if (groupBalances.length === 0) return [];
-    try {
-      const normalized = groupBalances.map((b) => ({
-        userId: b.user_id,
-        netPaise: b.net_paise,
-      }));
-      return simplifyDebts(normalized);
-    } catch {
-      return [];
-    }
-  }, [groupBalances]);
+    if (!userId || groupBalances.length === 0) return [];
+    return groupBalances
+      .filter((b) => b.net_paise !== 0 && b.other_user_id !== userId)
+      .map((b) =>
+        b.net_paise > 0
+          ? { fromUserId: b.other_user_id, toUserId: userId, amountPaise: b.net_paise }
+          : { fromUserId: userId, toUserId: b.other_user_id, amountPaise: Math.abs(b.net_paise) }
+      )
+      .sort((a, b) => b.amountPaise - a.amountPaise);
+  }, [groupBalances, userId]);
 
   const ownedExpenseIds = expenses.filter((e) => e.creator_id === user?.id).map((e) => e.id);
   const memberProfileMap = useMemo(() => {
@@ -215,10 +222,11 @@ export function GroupDetailPage() {
     }
     return map;
   }, [members]);
-  const userId = user?.id;
   const myNetPaise = useMemo(() => {
     if (!userId) return 0;
-    return groupBalances.find((b) => b.user_id === userId)?.net_paise ?? 0;
+    return groupBalances
+      .filter((b) => b.other_user_id !== userId)
+      .reduce((sum, b) => sum + b.net_paise, 0);
   }, [groupBalances, userId]);
 
   const toggleSelect = (id: string) => {
@@ -258,6 +266,7 @@ export function GroupDetailPage() {
       const result = data as { deleted: number; skipped: number };
       setDeleteResult({ deleted: result.deleted, skipped: result.skipped });
       setSelected(new Set());
+      setSelectMode(false);
       setShowDeleteConfirm(false);
       if (user?.id) invalidateLedgerCaches(user.id);
       await load(true);
@@ -596,7 +605,7 @@ export function GroupDetailPage() {
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="section-title">Expenses</p>
-            {ownedExpenseIds.length > 0 && (
+            {(ownedExpenseIds.length > 0 || selectMode) && (
               <div className="flex items-center gap-2">
                 {selectMode ? (
                   <>
@@ -672,7 +681,10 @@ export function GroupDetailPage() {
                           )}
                         </div>
                         <p className="text-muted text-xs">
-                          {format(new Date(e.expense_date), 'MMM d')}
+                          {format(
+                            parseLocalDate(e.expense_date) ?? new Date(e.expense_date),
+                            'MMM d'
+                          )}
                         </p>
                       </div>
                       <p className="text-primary text-sm font-semibold tabular-nums">
@@ -694,7 +706,10 @@ export function GroupDetailPage() {
                         )}
                       </div>
                       <p className="text-muted text-xs">
-                        {format(new Date(e.expense_date), 'MMM d')}
+                        {format(
+                          parseLocalDate(e.expense_date) ?? new Date(e.expense_date),
+                          'MMM d'
+                        )}
                       </p>
                     </div>
                     <p className="text-primary text-sm font-semibold tabular-nums">

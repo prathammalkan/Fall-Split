@@ -8,11 +8,14 @@ import { CacheKey, readCache, writeCache } from '../lib/pageCache';
 import { checkRateLimit, consumeRateLimit, RATE_LIMITS } from '../lib/rateLimiter';
 
 function StateProbe() {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, accountDeactivated } = useAuth();
   if (loading) return <div>loading</div>;
   return (
     <div>
-      {user?.id ?? 'signed-out'}:{profile?.display_name ?? 'no-profile'}
+      <span>
+        {user?.id ?? 'signed-out'}:{profile?.display_name ?? 'no-profile'}
+      </span>
+      {accountDeactivated && <span>account-deactivated</span>}
     </div>
   );
 }
@@ -221,5 +224,78 @@ describe('AuthProvider session transitions', () => {
     expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, userId).remaining).toBe(
       RATE_LIMITS.authSignIn.maxRequests
     );
+  });
+
+  it('signs out locally and sets accountDeactivated when get_profile_for_user returns an empty array', async () => {
+    const userId = 'deactivated-user-1';
+    const session = makeSession(userId);
+    writeCache(userId, CacheKey.homeBalances, { netPaise: 1234 });
+
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockReturnValueOnce({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>);
+    vi.mocked(db.rpc).mockResolvedValueOnce({
+      data: [],
+      error: null,
+    } as never);
+    const signOutSpy = vi.fn().mockResolvedValue({ error: null });
+    (supabase.auth as unknown as { signOut: ReturnType<typeof vi.fn> }).signOut = signOutSpy;
+
+    render(
+      <AuthProvider>
+        <StateProbe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText('signed-out:no-profile')).toBeTruthy());
+    expect(screen.getByText('account-deactivated')).toBeTruthy();
+    expect(signOutSpy).toHaveBeenCalledWith({ scope: 'local' });
+    expect(readCache(userId, CacheKey.homeBalances).data).toBeNull();
+  });
+
+  it('clears React auth state even when supabase.auth.signOut rejects offline', async () => {
+    const userId = 'offline-signout-user';
+    const session = makeSession(userId);
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockReturnValueOnce({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>);
+    vi.mocked(db.rpc).mockResolvedValueOnce({
+      data: [{ id: userId, display_name: 'Offline User' }],
+      error: null,
+    } as never);
+    const signOutSpy = vi.fn().mockRejectedValue(new Error('Network offline'));
+    (supabase.auth as unknown as { signOut: ReturnType<typeof vi.fn> }).signOut = signOutSpy;
+
+    let capturedContext: ReturnType<typeof useAuth> | null = null;
+    function CaptureAuth() {
+      const auth = useAuth();
+      useEffect(() => {
+        capturedContext = auth;
+      }, [auth]);
+      return <StateProbe />;
+    }
+
+    render(
+      <AuthProvider>
+        <CaptureAuth />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(`${userId}:Offline User`)).toBeTruthy());
+
+    await act(async () => {
+      await capturedContext!.signOut();
+    });
+
+    expect(screen.getByText('signed-out:no-profile')).toBeTruthy();
+    expect(signOutSpy).toHaveBeenCalledWith({ scope: 'local' });
   });
 });

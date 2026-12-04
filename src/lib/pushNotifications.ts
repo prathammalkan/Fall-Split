@@ -321,7 +321,7 @@ export async function subscribeBrowserPush(
       };
     }
 
-    if (!db || typeof db.from !== 'function') {
+    if (!db) {
       return {
         ok: false,
         status: 'error',
@@ -329,17 +329,36 @@ export async function subscribeBrowserPush(
       };
     }
 
-    const { error: upsertError } = await db.from('push_subscriptions').upsert(
-      {
-        user_id: userId,
-        endpoint,
-        p256dh,
-        auth,
-        user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-        last_used_at: new Date().toISOString(),
-      },
-      { onConflict: 'endpoint' }
-    );
+    const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : null;
+    let upsertError: { message?: string } | null = null;
+    if (typeof db.rpc === 'function') {
+      const res = await db.rpc('upsert_push_subscription', {
+        p_endpoint: endpoint,
+        p_p256dh: p256dh,
+        p_auth: auth,
+        p_user_agent: userAgent,
+      });
+      upsertError = res.error;
+    } else if (typeof db.from === 'function') {
+      const res = await db.from('push_subscriptions').upsert(
+        {
+          user_id: userId,
+          endpoint,
+          p256dh,
+          auth,
+          user_agent: userAgent,
+          last_used_at: new Date().toISOString(),
+        },
+        { onConflict: 'endpoint' }
+      );
+      upsertError = res.error;
+    } else {
+      return {
+        ok: false,
+        status: 'error',
+        message: 'Database client is unavailable to save push subscription.',
+      };
+    }
 
     if (upsertError) {
       return {
@@ -397,23 +416,36 @@ export async function unsubscribeBrowserPush(): Promise<PushActionResult> {
     }
 
     const endpoint = subscription.endpoint;
+    let backendError: string | null = null;
 
-    if (db && typeof db.from === 'function' && endpoint) {
-      const { error: deleteError } = await db
-        .from('push_subscriptions')
-        .delete()
-        .eq('endpoint', endpoint);
-
-      if (deleteError) {
-        return {
-          ok: false,
-          status: 'error',
-          message: deleteError.message || 'Failed to remove push subscription.',
-        };
+    if (db && endpoint) {
+      if (typeof db.rpc === 'function') {
+        const { error: deleteError } = await db.rpc('delete_push_subscription', {
+          p_endpoint: endpoint,
+        });
+        if (deleteError) {
+          backendError = deleteError.message || 'Failed to remove push subscription.';
+        }
+      } else if (typeof db.from === 'function') {
+        const { error: deleteError } = await db
+          .from('push_subscriptions')
+          .delete()
+          .eq('endpoint', endpoint);
+        if (deleteError) {
+          backendError = deleteError.message || 'Failed to remove push subscription.';
+        }
       }
     }
 
     await subscription.unsubscribe();
+
+    if (backendError) {
+      return {
+        ok: false,
+        status: 'error',
+        message: backendError,
+      };
+    }
 
     return {
       ok: true,

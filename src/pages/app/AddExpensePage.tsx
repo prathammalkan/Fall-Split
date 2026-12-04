@@ -553,7 +553,10 @@ export function AddExpensePage() {
     });
   }, [user?.id]);
 
+  const contactsRequestRef = useRef(0);
+
   const loadContacts = useCallback(async () => {
+    const requestId = ++contactsRequestRef.current;
     if (!user || !profile) {
       setContactsLoading(false);
       setContactsError(
@@ -609,6 +612,7 @@ export function AddExpensePage() {
               .eq('group_id', selectedGroupId)
               .is('removed_at', null),
           ]);
+          if (requestId !== contactsRequestRef.current) return;
           const groupData = groupResult.data as unknown as Group | null;
           const memberData = memberResult.data as unknown as Array<{ profiles: Profile }> | null;
           if (!groupResult.error && !memberResult.error && groupData) {
@@ -703,6 +707,7 @@ export function AddExpensePage() {
           .select('sender_id, receiver_id')
           .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
           .eq('status', 'accepted');
+        if (requestId !== contactsRequestRef.current) return;
 
         if (!requestsError) {
           const requests = (requestsRaw ?? []) as unknown as FriendRequestRow[];
@@ -723,6 +728,7 @@ export function AddExpensePage() {
             .from('discoverable_profiles')
             .select('id, username, display_name, avatar_url')
             .in('id', allIds);
+          if (requestId !== contactsRequestRef.current) return;
 
           if (!profileError) {
             applyPersonalDefaults([profile, ...((data ?? []) as unknown as Profile[])]);
@@ -748,6 +754,7 @@ export function AddExpensePage() {
 
       throw new Error('Friends could not be loaded. Please try again.');
     } catch (loadError) {
+      if (requestId !== contactsRequestRef.current) return;
       setGroup(null);
       setAvailableProfiles([]);
       setParticipants([]);
@@ -758,7 +765,9 @@ export function AddExpensePage() {
           : 'Participants could not be loaded. Please try again.'
       );
     } finally {
-      setContactsLoading(false);
+      if (requestId === contactsRequestRef.current) {
+        setContactsLoading(false);
+      }
     }
   }, [user, profile, selectedGroupId, groupIdParam, friendIdParam]);
 
@@ -782,11 +791,18 @@ export function AddExpensePage() {
   }, [availableProfiles, participantQuery]);
 
   const toggleParticipant = (p: Profile) => {
+    const removing = participants.some((x) => x.userId === p.id);
     setParticipants((prev) =>
-      prev.some((x) => x.userId === p.id)
-        ? prev.filter((x) => x.userId !== p.id)
-        : [...prev, { userId: p.id, profile: p }]
+      removing ? prev.filter((x) => x.userId !== p.id) : [...prev, { userId: p.id, profile: p }]
     );
+    if (removing) {
+      setLineItems((prev) =>
+        prev.map((item) => ({
+          ...item,
+          participants: item.participants.filter((ip) => ip.userId !== p.id),
+        }))
+      );
+    }
   };
 
   const togglePayer = (p: Profile) => {
@@ -1304,6 +1320,13 @@ export function AddExpensePage() {
           userSharePaise: userShare,
           isPendingApproval: otherParticipants.length > 0,
           isOfflineQueued: true,
+          receiptWarning: receiptFile
+            ? 'Receipt photos cannot be queued offline. Edit this expense once online to attach the photo.'
+            : undefined,
+          recurringWarning:
+            repeatEnabled && activeMethod !== 'itemized'
+              ? 'Saved offline as a one-time expense. Add the recurring schedule once back online.'
+              : undefined,
         });
         return true;
       }
@@ -1572,14 +1595,14 @@ export function AddExpensePage() {
           <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
             <div className="flex items-center justify-between gap-2">
               <label
-                htmlFor="expense-receipt-input"
+                htmlFor="expense-confirm-receipt-input"
                 className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
               >
                 <Camera size={16} className="text-[rgb(var(--color-accent))]" />
                 <span>Attach receipt</span>
               </label>
               <input
-                id="expense-receipt-input"
+                id="expense-confirm-receipt-input"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 onChange={handleReceiptFileChange}
@@ -1598,7 +1621,7 @@ export function AddExpensePage() {
                 </button>
               ) : (
                 <label
-                  htmlFor="expense-receipt-input"
+                  htmlFor="expense-confirm-receipt-input"
                   className="chip cursor-pointer text-xs font-medium"
                 >
                   Choose image
@@ -1970,7 +1993,10 @@ export function AddExpensePage() {
                   {participants.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setParticipants([])}
+                      onClick={() => {
+                        setParticipants([]);
+                        setLineItems((prev) => prev.map((item) => ({ ...item, participants: [] })));
+                      }}
                       className="text-muted text-xs font-medium"
                     >
                       Clear

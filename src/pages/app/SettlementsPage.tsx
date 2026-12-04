@@ -31,8 +31,8 @@ interface Settlement {
   rejected_at: string | null;
   created_at: string;
   updated_at: string;
-  payer: { id: string; display_name: string; avatar_url: string | null };
-  recipient: { id: string; display_name: string; avatar_url: string | null };
+  payer: { id: string; display_name: string; avatar_url: string | null } | null;
+  recipient: { id: string; display_name: string; avatar_url: string | null } | null;
   recipient_upi_id: string | null;
 }
 
@@ -159,62 +159,80 @@ export function SettlementsPage() {
   };
 
   const handleIncomingAction = async (id: string, action: 'confirm' | 'reject') => {
-    if (action === 'confirm') {
-      await confirmSettlement(id);
-    } else {
-      await rejectSettlement(id);
+    const succeeded =
+      action === 'confirm' ? await confirmSettlement(id) : await rejectSettlement(id);
+    if (succeeded) {
+      setDismissedPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     }
-    setDismissedPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   };
 
-  const confirmSettlement = async (id: string) => {
-    if (!user) return;
+  const confirmSettlement = async (id: string): Promise<boolean> => {
+    if (!user) return false;
     setActionLoading(id);
     setError(null);
-    const { error: updateErr } = await db.rpc('respond_to_settlement', {
-      p_settlement_id: id,
-      p_action: 'confirm',
-    });
-    setActionLoading(null);
-    if (updateErr) {
-      setError('Could not confirm this payment. The other party may have already cancelled it.');
-      return;
+    try {
+      const { error: updateErr } = await db.rpc('respond_to_settlement', {
+        p_settlement_id: id,
+        p_action: 'confirm',
+      });
+      if (updateErr) {
+        setError('Could not confirm this payment. The other party may have already cancelled it.');
+        return false;
+      }
+      invalidateLedgerCaches(user.id);
+      void load(true);
+      return true;
+    } catch {
+      setError('Could not confirm this payment. Please try again.');
+      return false;
+    } finally {
+      setActionLoading(null);
     }
-    invalidateLedgerCaches(user.id);
-    void load(true);
   };
 
-  const rejectSettlement = async (id: string) => {
-    if (!user) return;
+  const rejectSettlement = async (id: string): Promise<boolean> => {
+    if (!user) return false;
     setActionLoading(id);
     setError(null);
-    const { error: updateErr } = await db.rpc('respond_to_settlement', {
-      p_settlement_id: id,
-      p_action: 'reject',
-    });
-    setActionLoading(null);
-    if (updateErr) {
-      setError('Could not decline this settlement.');
-      return;
+    try {
+      const { error: updateErr } = await db.rpc('respond_to_settlement', {
+        p_settlement_id: id,
+        p_action: 'reject',
+      });
+      if (updateErr) {
+        setError('Could not decline this settlement.');
+        return false;
+      }
+      invalidateLedgerCaches(user.id);
+      void load(true);
+      return true;
+    } catch {
+      setError('Could not decline this settlement. Please try again.');
+      return false;
+    } finally {
+      setActionLoading(null);
     }
-    invalidateLedgerCaches(user.id);
-    void load(true);
   };
 
   const cancelSettlement = async (id: string) => {
     if (!user) return;
     setActionLoading(id);
     setError(null);
-    const { error: updateErr } = await db.rpc('cancel_settlement', {
-      p_settlement_id: id,
-    });
-    setActionLoading(null);
-    if (updateErr) {
-      setError('Could not cancel this settlement.');
-      return;
+    try {
+      const { error: updateErr } = await db.rpc('cancel_settlement', {
+        p_settlement_id: id,
+      });
+      if (updateErr) {
+        setError('Could not cancel this settlement.');
+        return;
+      }
+      invalidateLedgerCaches(user.id);
+      void load(true);
+    } catch {
+      setError('Could not cancel this settlement. Please try again.');
+    } finally {
+      setActionLoading(null);
     }
-    invalidateLedgerCaches(user.id);
-    void load(true);
   };
 
   return (
@@ -222,8 +240,8 @@ export function SettlementsPage() {
       {modalSettlement && (
         <PaymentRequestModal
           open={Boolean(modalSettlement)}
-          payerName={modalSettlement.payer.display_name}
-          recipientName={modalSettlement.recipient.display_name}
+          payerName={modalSettlement.payer?.display_name ?? 'Deleted User'}
+          recipientName={modalSettlement.recipient?.display_name ?? 'Deleted User'}
           amountPaise={modalSettlement.amount_paise}
           relatedLabel={modalSettlement.notes ?? 'Payment request'}
           dateTime={modalSettlement.created_at}
@@ -303,7 +321,7 @@ export function SettlementsPage() {
                 >
                   <div>
                     <p className="text-primary text-sm font-medium">
-                      {settlement.payer.display_name}
+                      {settlement.payer?.display_name ?? 'Deleted User'}
                     </p>
                     <p className="text-muted text-[11px]">
                       {STATUS_LABELS[settlement.status] ?? settlement.status}
@@ -338,22 +356,19 @@ export function SettlementsPage() {
               const isPayer = s.payer_id === user?.id;
               const isRecipient = s.recipient_id === user?.id;
               const other = isPayer ? s.recipient : s.payer;
+              const otherName = other?.display_name ?? 'Deleted User';
               const canConfirm = isRecipient && (s.status === 'proposed' || s.status === 'pending');
               const canCancel = isPayer && (s.status === 'proposed' || s.status === 'pending');
-              const safeUpiUrl = buildSafeUpiUrl(
-                s.recipient_upi_id,
-                s.amount_paise,
-                other.display_name
-              );
+              const safeUpiUrl = buildSafeUpiUrl(s.recipient_upi_id, s.amount_paise, otherName);
               const isLoading = actionLoading === s.id;
 
               return (
                 <div key={s.id} className="card">
                   <div className="mb-3 flex items-start gap-3">
-                    <Avatar src={other.avatar_url} name={other.display_name} size={36} />
+                    <Avatar src={other?.avatar_url ?? null} name={otherName} size={36} />
                     <div className="min-w-0 flex-1">
                       <p className="text-primary text-sm font-medium">
-                        {isPayer ? `You → ${other.display_name}` : `${other.display_name} → You`}
+                        {isPayer ? `You → ${otherName}` : `${otherName} → You`}
                       </p>
                       <p className="text-muted text-xs">
                         {format(new Date(s.created_at), 'MMM d, yyyy')}
@@ -397,7 +412,7 @@ export function SettlementsPage() {
                           href={safeUpiUrl}
                           className="btn-secondary px-3 py-1.5 text-sm"
                           rel="noopener noreferrer"
-                          aria-label={`Pay ${other.display_name} via UPI`}
+                          aria-label={`Pay ${otherName} via UPI`}
                         >
                           <ExternalLink size={14} aria-hidden="true" /> Pay via UPI
                         </a>
@@ -410,7 +425,7 @@ export function SettlementsPage() {
                           onClick={() => void confirmSettlement(s.id)}
                           disabled={isLoading}
                           className="btn-primary flex-1 px-3 py-1.5 text-sm"
-                          aria-label={`Confirm you received ${formatINR(s.amount_paise)} from ${other.display_name}`}
+                          aria-label={`Confirm you received ${formatINR(s.amount_paise)} from ${otherName}`}
                         >
                           {isLoading ? (
                             <Spinner size={14} />
@@ -448,8 +463,8 @@ export function SettlementsPage() {
                   {(s.status === 'proposed' || s.status === 'pending') && (
                     <p className="text-muted mt-2 text-[10px]">
                       {isPayer
-                        ? `Waiting for ${other.display_name} to confirm receipt. Your balance will update once confirmed.`
-                        : `${other.display_name} says they paid you. Confirm only when you have received the money.`}
+                        ? `Waiting for ${otherName} to confirm receipt. Your balance will update once confirmed.`
+                        : `${otherName} says they paid you. Confirm only when you have received the money.`}
                     </p>
                   )}
                 </div>

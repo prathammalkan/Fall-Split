@@ -25,6 +25,31 @@ export function useOnlineStatus(): {
     }
   }, []);
 
+  const refreshPendingCount = useCallback(async () => {
+    try {
+      const hasAny = await hasOutboxOperations();
+      if (!mountedRef.current) return;
+      if (!hasAny) {
+        setPendingCount(0);
+        return;
+      }
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!mountedRef.current) return;
+      const userId = session?.user?.id;
+      if (!userId) {
+        setPendingCount(0);
+        return;
+      }
+      const outbox = await getOutboxSummaryForUser(userId);
+      if (!mountedRef.current) return;
+      setPendingCount(outbox.pending + outbox.failed + outbox.conflicts);
+    } catch {
+      // Keep prior pendingCount cleanly if offline storage/auth fails
+    }
+  }, []);
+
   const runSync = useCallback(
     async (respectBackoff: boolean) => {
       clearRetryTimer();
@@ -105,6 +130,10 @@ export function useOnlineStatus(): {
     const handleOffline = () => {
       setIsOnline(false);
       clearRetryTimer();
+      void refreshPendingCount();
+    };
+    const handleQueueChanged = () => {
+      void refreshPendingCount();
     };
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -115,16 +144,22 @@ export function useOnlineStatus(): {
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('fs:offline-queue-changed', handleQueueChanged);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    if (navigator.onLine) void runSync(false);
+    if (navigator.onLine) {
+      void runSync(false);
+    } else {
+      void refreshPendingCount();
+    }
     return () => {
       mountedRef.current = false;
       clearRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('fs:offline-queue-changed', handleQueueChanged);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [runSync, clearRetryTimer]);
+  }, [runSync, clearRetryTimer, refreshPendingCount]);
 
   return { isOnline, syncError, pendingCount, retrySync };
 }

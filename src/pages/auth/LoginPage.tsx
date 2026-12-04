@@ -28,11 +28,21 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 export function LoginPage() {
-  const { signInWithEmail, signInWithMagicLink, signInWithGoogle } = useAuth();
+  const {
+    signInWithEmail,
+    signInWithMagicLink,
+    signInWithGoogle,
+    accountDeactivated,
+    clearDeactivatedNotice,
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [authMode, setAuthMode] = useState<'password' | 'magic'>('password');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    searchParams.get('deactivated') === '1'
+      ? 'This account was deleted or deactivated and can no longer be used. Please create a new account.'
+      : null
+  );
   const [magicLinkSent, setMagicLinkSent] = useState(false);
   const [emailText, setEmailText] = useState('');
   const [sentEmail, setSentEmail] = useState('');
@@ -42,6 +52,15 @@ export function LoginPage() {
     getCooldownRemainingSeconds(RATE_LIMITS.authMagicLink.persistKey)
   );
   const [googleLoading, setGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (accountDeactivated) {
+      setError(
+        'This account was deleted or deactivated and can no longer be used. Please create a new account.'
+      );
+      clearDeactivatedNotice?.();
+    }
+  }, [accountDeactivated, clearDeactivatedNotice]);
 
   useEffect(() => {
     if (magicCooldown <= 0) return;

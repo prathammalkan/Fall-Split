@@ -101,20 +101,21 @@ export function AuthCallbackPage() {
       if (otpType === 'recovery' || typeParam === 'recovery') {
         return '/reset-password';
       }
+      let storedRedirect: string | null = null;
+      try {
+        storedRedirect = sessionStorage.getItem('post_auth_redirect');
+        if (storedRedirect) {
+          sessionStorage.removeItem('post_auth_redirect');
+        }
+      } catch {
+        // Ignore storage exceptions
+      }
       const queryRedirect = searchParams.get('redirect') || hashParams.get('redirect');
       if (isSafeRedirect(queryRedirect)) {
         return queryRedirect;
       }
-      try {
-        const stored = sessionStorage.getItem('post_auth_redirect');
-        if (stored) {
-          sessionStorage.removeItem('post_auth_redirect');
-          if (isSafeRedirect(stored)) {
-            return stored;
-          }
-        }
-      } catch {
-        // Fall back to default
+      if (isSafeRedirect(storedRedirect)) {
+        return storedRedirect;
       }
       return '/';
     };

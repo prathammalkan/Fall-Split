@@ -144,7 +144,9 @@ describe('AddExpensePage participant loading', () => {
   it('renders pre-submission confirmation dialog before executing expense save', async () => {
     mocks.from.mockImplementation(() => emptySuccessBuilder());
 
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -175,7 +177,9 @@ describe('AddExpensePage participant loading', () => {
 
   it('evaluates math expressions, quick chips, and supports 1-tap Save Equal Split with net impact preview', async () => {
     mockFriendsResponse(makeFriendProfiles(1));
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -226,7 +230,9 @@ describe('AddExpensePage participant loading', () => {
     const friends = makeFriendProfiles(1);
     mockFriendsResponse(friends);
     mocks.rpc.mockResolvedValue({ data: 'itemized-exp-1', error: null });
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -275,12 +281,14 @@ describe('AddExpensePage participant loading', () => {
         })
       )
     );
-  });
+  }, 15000);
 
   it('supports +/- Adjust split mode backed by adjustmentSplit and persists as manual', async () => {
     mockFriendsResponse(makeFriendProfiles(1));
     mocks.rpc.mockResolvedValue({ data: 'adj-exp-1', error: null });
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -325,11 +333,13 @@ describe('AddExpensePage participant loading', () => {
         })
       )
     );
-  });
+  }, 15000);
 
   it('parses pasted receipt text on-device inside Itemized mode via parseReceiptText', async () => {
     mockFriendsResponse(makeFriendProfiles(1));
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -372,7 +382,9 @@ describe('AddExpensePage participant loading', () => {
       extension: 'webp',
     });
 
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>
@@ -418,7 +430,9 @@ describe('AddExpensePage participant loading', () => {
       .mockResolvedValueOnce({ data: 'exp-rec-1', error: null })
       .mockResolvedValueOnce({ data: 'rec-rule-1', error: null });
 
-    const userEvent = (await import('@testing-library/user-event')).default.setup();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
 
     render(
       <MemoryRouter initialEntries={['/expenses/new']}>

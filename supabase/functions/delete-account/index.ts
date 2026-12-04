@@ -24,22 +24,22 @@ const BASE_SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-function resolveCorsHeaders(req: Request): Record<string, string> | null {
-  const configured = Deno.env.get('ALLOWED_ORIGINS');
-  if (!configured || configured.trim().length === 0) {
-    return null;
-  }
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://fall-split.vercel.app',
+  'http://localhost:5173',
+  'http://127.0.0.1:4173',
+];
 
-  const allowed = configured
+function resolveCorsHeaders(req: Request): Record<string, string> | null {
+  const configured = Deno.env.get('ALLOWED_ORIGINS') ?? '';
+  const extraOrigins = configured
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-  if (allowed.length === 0) {
-    return null;
-  }
+  const allowed = new Set([...DEFAULT_ALLOWED_ORIGINS, ...extraOrigins]);
 
   const origin = req.headers.get('Origin');
-  if (!origin || !allowed.includes(origin)) {
+  if (!origin || !allowed.has(origin)) {
     return null;
   }
 
@@ -128,10 +128,30 @@ serve(async (req: Request) => {
       );
     }
 
+    // Best-effort purge of user-uploaded receipts in private storage before Auth deletion
+    // so orphaned receipt images cannot linger or block auth.users deletion via storage owner refs.
+    try {
+      let offset = 0;
+      const limit = 100;
+      while (true) {
+        const { data: objects, error: listError } = await adminClient.storage
+          .from('receipts')
+          .list(userId, { limit, offset });
+        if (listError || !objects || objects.length === 0) break;
+        const paths = objects.map((obj) => `${userId}/${obj.name}`);
+        await adminClient.storage.from('receipts').remove(paths);
+        if (objects.length < limit) break;
+        offset += limit;
+      }
+    } catch (storageErr) {
+      console.error('Receipt cleanup warning during delete-account', storageErr);
+    }
+
     // Auth deletion is intentionally attempted only after the profile
     // tombstone commits; the retention migration preserves its ledger references.
     const { error: deleteError } = await adminClient.auth.admin.deleteUser(userId);
     if (deleteError) {
+      console.error('Auth-user deletion failed', deleteError);
       return new Response(
         JSON.stringify({ error: 'Profile data was anonymized, but Auth-user deletion failed. Financial history is retained; contact support.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

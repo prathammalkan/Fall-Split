@@ -190,34 +190,42 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <AppShell>
-        <Suspense fallback={<LoadingScreen variant="inline" />}>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/friends" element={<FriendsPage />} />
-            <Route path="/friends/:userId" element={<FriendDetailPage />} />
-            <Route path="/groups" element={<GroupsPage />} />
-            <Route path="/groups/new" element={<CreateGroupPage />} />
-            <Route path="/groups/:groupId" element={<GroupDetailPage />} />
-            <Route path="/activity" element={<ActivityPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
-            <Route path="/expenses/new" element={<AddExpensePage />} />
-            <Route path="/expenses/:expenseId" element={<ExpenseDetailPage />} />
-            <Route path="/expenses/:expenseId/edit" element={<EditExpensePage />} />
-            <Route path="/settlements" element={<SettlementsPage />} />
-            <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/invite/:token" element={<InvitePage />} />
-            <Route path="/auth/callback" element={<AuthCallbackPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
-            <Route path="/verify-email" element={<VerifyEmailPage />} />
-            <Route path="/privacy" element={<PrivacyPage />} />
-            <Route path="/terms" element={<TermsPage />} />
-            <Route path="/support" element={<SupportPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Suspense>
-      </AppShell>
+      <Suspense fallback={<LoadingScreen variant="inline" />}>
+        <Routes>
+          <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route
+            path="*"
+            element={
+              <AppShell>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/friends" element={<FriendsPage />} />
+                  <Route path="/friends/:userId" element={<FriendDetailPage />} />
+                  <Route path="/groups" element={<GroupsPage />} />
+                  <Route path="/groups/new" element={<CreateGroupPage />} />
+                  <Route path="/groups/:groupId" element={<GroupDetailPage />} />
+                  <Route path="/activity" element={<ActivityPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/expenses/new" element={<AddExpensePage />} />
+                  <Route path="/expenses/:expenseId" element={<ExpenseDetailPage />} />
+                  <Route path="/expenses/:expenseId/edit" element={<EditExpensePage />} />
+                  <Route path="/settlements" element={<SettlementsPage />} />
+                  <Route path="/notifications" element={<NotificationsPage />} />
+                  <Route path="/search" element={<SearchPage />} />
+                  <Route path="/invite/:token" element={<InvitePage />} />
+                  <Route path="/privacy" element={<PrivacyPage />} />
+                  <Route path="/terms" element={<TermsPage />} />
+                  <Route path="/support" element={<SupportPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Routes>
+              </AppShell>
+            }
+          />
+        </Routes>
+      </Suspense>
     </ErrorBoundary>
   );
 }

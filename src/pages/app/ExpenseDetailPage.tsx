@@ -18,6 +18,7 @@ import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { formatINR } from '../../lib/money';
+import { parseLocalDate } from '../../lib/date';
 import { removeOperationsForExpense } from '../../lib/offlineQueue';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
@@ -257,6 +258,10 @@ export function ExpenseDetailPage() {
         setReceiptSignedUrl(nextReceiptSignedUrl);
         if (cacheUserId) {
           writeCache(cacheUserId, CacheKey.expenseDetail(expenseId), fullExpense);
+        }
+      } catch {
+        if (cached.data === null) {
+          setLoadError('Expense could not be loaded. Please try again.');
         }
       } finally {
         setLoading(false);
@@ -536,7 +541,10 @@ export function ExpenseDetailPage() {
             <div>
               <p className="text-muted text-xs">Date</p>
               <p className="text-primary text-sm">
-                {format(new Date(expense.expense_date), 'MMM d, yyyy')}
+                {format(
+                  parseLocalDate(expense.expense_date) ?? new Date(expense.expense_date),
+                  'MMM d, yyyy'
+                )}
               </p>
             </div>
             <div>

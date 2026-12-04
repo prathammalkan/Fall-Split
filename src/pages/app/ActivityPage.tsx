@@ -23,6 +23,7 @@ import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { formatINR } from '../../lib/money';
+import { parseLocalDate } from '../../lib/date';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -107,23 +108,9 @@ function toTimestampMs(dateStr: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-function parseLocalActivityDate(dateStr: string): Date | null {
-  const trimmed = dateStr.trim();
-  const dateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (dateOnly) {
-    const year = Number(dateOnly[1]);
-    const month = Number(dateOnly[2]);
-    const day = Number(dateOnly[3]);
-    const d = new Date(year, month - 1, day);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  const parsed = new Date(trimmed);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
 function matchesDateRange(dateStr: string, range: DateRangeFilter, now: Date): boolean {
   if (range === 'all') return true;
-  const parsed = parseLocalActivityDate(dateStr);
+  const parsed = parseLocalDate(dateStr);
   if (!parsed) return false;
   if (range === 'this_month') {
     return parsed.getFullYear() === now.getFullYear() && parsed.getMonth() === now.getMonth();
@@ -218,7 +205,7 @@ export function ActivityPage() {
               'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id, category)'
             )
             .eq('user_id', user.id)
-            .order('expense_id', { ascending: false })
+            .order('expense_date', { referencedTable: 'expenses', ascending: false })
             .limit(currentLimit),
           supabase
             .from('expense_shares')
@@ -226,7 +213,7 @@ export function ActivityPage() {
               'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id, category)'
             )
             .eq('user_id', user.id)
-            .order('expense_id', { ascending: false })
+            .order('expense_date', { referencedTable: 'expenses', ascending: false })
             .limit(currentLimit),
           supabase
             .from('settlements')
@@ -330,6 +317,11 @@ export function ActivityPage() {
         // Cache the first page for instant display on re-visit
         if (currentLimit === PAGE_SIZE) {
           writeCache(userId, CacheKey.activityFeed, activityItems);
+        }
+      } catch {
+        if (cached.data === null) {
+          setError('Activity could not be loaded. Please try again.');
+          setItems([]);
         }
       } finally {
         setLoading(false);
@@ -931,7 +923,11 @@ export function ActivityPage() {
                                 {formatFrequencyLabel(bill.frequency)}
                                 {bill.category ? ` · ${bill.category}` : ''}
                                 {' · Next '}
-                                {format(new Date(bill.next_run_date), 'MMM d, yyyy')}
+                                {format(
+                                  parseLocalDate(bill.next_run_date) ??
+                                    new Date(bill.next_run_date),
+                                  'MMM d, yyyy'
+                                )}
                               </p>
                             </div>
                             <div className="flex flex-shrink-0 items-center gap-1.5">
@@ -1058,7 +1054,7 @@ export function ActivityPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-primary truncate text-sm font-medium">{item.title}</p>
                       <p className="text-muted text-xs">
-                        {format(new Date(item.date), 'MMM d, yyyy')}
+                        {format(parseLocalDate(item.date) ?? new Date(item.date), 'MMM d, yyyy')}
                         {item.type === 'settlement' && ' · Settlement'}
                       </p>
                     </div>
@@ -1083,7 +1079,7 @@ export function ActivityPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-primary truncate text-sm font-medium">{item.title}</p>
                       <p className="text-muted text-xs">
-                        {format(new Date(item.date), 'MMM d, yyyy')}
+                        {format(parseLocalDate(item.date) ?? new Date(item.date), 'MMM d, yyyy')}
                         {item.type === 'expense' && item.category ? ` · ${item.category}` : ''}
                       </p>
                     </div>

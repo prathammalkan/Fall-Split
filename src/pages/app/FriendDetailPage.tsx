@@ -27,6 +27,7 @@ import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
 import { formatINR, parseINR } from '../../lib/money';
+import { parseLocalDate } from '../../lib/date';
 import type { Profile } from '../../types';
 
 const QRCode = lazy(() => import('react-qr-code'));
@@ -141,7 +142,7 @@ export function FriendDetailPage() {
               )
               .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
               .order('expense_date', { ascending: false })
-              .limit(30)
+              .limit(150)
           ).catch(() => ({ data: null })),
         ]);
 
@@ -151,6 +152,7 @@ export function FriendDetailPage() {
           return;
         }
         if (balancesRes.error) throw balancesRes.error;
+        if (settlementsRes.error) throw settlementsRes.error;
 
         const balanceRows = (balancesRes.data ?? []) as {
           other_user_id: string;
@@ -313,30 +315,38 @@ export function FriendDetailPage() {
     }
 
     setSettling(true);
-    const idempotencyKey = settlementKey || crypto.randomUUID();
-    setSettlementKey(idempotencyKey);
-    const { error: insErr } = await db.rpc('propose_settlement', {
-      p_recipient_id: friendId,
-      p_amount_paise: paise,
-      p_idempotency_key: idempotencyKey,
-    });
-    setSettling(false);
+    try {
+      const idempotencyKey = settlementKey || crypto.randomUUID();
+      setSettlementKey(idempotencyKey);
+      const { error: insErr } = await db.rpc('propose_settlement', {
+        p_recipient_id: friendId,
+        p_amount_paise: paise,
+        p_idempotency_key: idempotencyKey,
+      });
 
-    if (insErr) {
-      setSettleError(toSafeErrorMessage(insErr, 'Could not create settlement. Please try again.'));
+      if (insErr) {
+        setSettleError(
+          toSafeErrorMessage(insErr, 'Could not create settlement. Please try again.')
+        );
+        setShowConfirmDialog(false);
+        return;
+      }
+
       setShowConfirmDialog(false);
-      return;
+      setShowSettle(false);
+      setSettleAmount('');
+      setSettlementKey('');
+      setReportedNotice(
+        `Payment of ${formatINR(paise)} reported to ${friendProfile?.display_name}. Awaiting their confirmation. Unconfirmed payments do not reduce your confirmed balance until accepted.`
+      );
+      invalidateLedgerCaches(user.id);
+      await load(true);
+    } catch (err) {
+      setSettleError(toSafeErrorMessage(err, 'Could not create settlement. Please try again.'));
+      setShowConfirmDialog(false);
+    } finally {
+      setSettling(false);
     }
-
-    setShowConfirmDialog(false);
-    setShowSettle(false);
-    setSettleAmount('');
-    setSettlementKey('');
-    setReportedNotice(
-      `Payment of ${formatINR(paise)} reported to ${friendProfile?.display_name}. Awaiting their confirmation. Unconfirmed payments do not reduce your confirmed balance until accepted.`
-    );
-    invalidateLedgerCaches(user.id);
-    await load(true);
   };
 
   // Recipient actions (Requirement D3)
@@ -344,22 +354,32 @@ export function FriendDetailPage() {
     if (!user) return;
     setActionLoading(settlementId);
     setError(null);
-    const { error: rpcErr } = await db.rpc('respond_to_settlement', {
-      p_settlement_id: settlementId,
-      p_action: action,
-    });
-    setActionLoading(null);
-    if (rpcErr) {
+    try {
+      const { error: rpcErr } = await db.rpc('respond_to_settlement', {
+        p_settlement_id: settlementId,
+        p_action: action,
+      });
+      if (rpcErr) {
+        setError(
+          toSafeErrorMessage(
+            rpcErr,
+            `Could not ${action === 'confirm' ? 'confirm' : 'decline'} payment.`
+          )
+        );
+        return;
+      }
+      invalidateLedgerCaches(user.id);
+      await load(true);
+    } catch (err) {
       setError(
         toSafeErrorMessage(
-          rpcErr,
+          err,
           `Could not ${action === 'confirm' ? 'confirm' : 'decline'} payment.`
         )
       );
-      return;
+    } finally {
+      setActionLoading(null);
     }
-    invalidateLedgerCaches(user.id);
-    await load(true);
   };
 
   // Payer cancel action
@@ -367,16 +387,21 @@ export function FriendDetailPage() {
     if (!user) return;
     setActionLoading(settlementId);
     setError(null);
-    const { error: rpcErr } = await db.rpc('cancel_settlement', {
-      p_settlement_id: settlementId,
-    });
-    setActionLoading(null);
-    if (rpcErr) {
-      setError(toSafeErrorMessage(rpcErr, 'Could not cancel payment.'));
-      return;
+    try {
+      const { error: rpcErr } = await db.rpc('cancel_settlement', {
+        p_settlement_id: settlementId,
+      });
+      if (rpcErr) {
+        setError(toSafeErrorMessage(rpcErr, 'Could not cancel payment.'));
+        return;
+      }
+      invalidateLedgerCaches(user.id);
+      await load(true);
+    } catch (err) {
+      setError(toSafeErrorMessage(err, 'Could not cancel payment.'));
+    } finally {
+      setActionLoading(null);
     }
-    invalidateLedgerCaches(user.id);
-    await load(true);
   };
 
   const handleSendReminder = async () => {
@@ -759,7 +784,10 @@ export function FriendDetailPage() {
                       )}
                     </div>
                     <p className="text-muted text-xs">
-                      {format(new Date(exp.expense_date), 'MMM d, yyyy')}
+                      {format(
+                        parseLocalDate(exp.expense_date) ?? new Date(exp.expense_date),
+                        'MMM d, yyyy'
+                      )}
                       {exp.user_paid_paise > 0
                         ? ` • You paid ${formatINR(exp.user_paid_paise)}`
                         : exp.user_share_paise > 0
@@ -868,7 +896,10 @@ export function FriendDetailPage() {
                   type="number"
                   inputMode="decimal"
                   value={settleAmount}
-                  onChange={(e) => setSettleAmount(e.target.value)}
+                  onChange={(e) => {
+                    setSettleAmount(e.target.value);
+                    setSettlementKey('');
+                  }}
                   className="input pl-7"
                   placeholder={(Math.abs(netPaise) / 100).toFixed(2)}
                   aria-label="Settlement amount in rupees"

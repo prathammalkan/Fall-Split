@@ -65,6 +65,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://fall-split.vercel.app',
+  'http://localhost:5173',
+  'http://127.0.0.1:4173',
+];
+
 function resolveCorsHeaders(req: Request): Record<string, string> | null {
   const origin = req.headers.get('Origin');
   if (!origin) {
@@ -73,16 +79,13 @@ function resolveCorsHeaders(req: Request): Record<string, string> | null {
     return req.method === 'OPTIONS' ? null : { ...BASE_SECURITY_HEADERS };
   }
 
-  const configured = Deno.env.get('ALLOWED_ORIGINS');
-  if (!configured || configured.trim().length === 0) {
-    return null;
-  }
-
-  const allowed = configured
+  const configured = Deno.env.get('ALLOWED_ORIGINS') ?? '';
+  const extraOrigins = configured
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-  if (allowed.length === 0 || !allowed.includes(origin)) {
+  const allowed = new Set([...DEFAULT_ALLOWED_ORIGINS, ...extraOrigins]);
+  if (!allowed.has(origin)) {
     return null;
   }
 

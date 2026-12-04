@@ -432,7 +432,7 @@ export function FriendsPage() {
     }
   };
 
-  const showSearch = searchQuery.length > 0;
+  const showSearch = searchQuery.trim().length >= 2;
   const filteredFriends = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return friends;
@@ -661,7 +661,14 @@ export function FriendsPage() {
           <input
             type="search"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setSearchQuery(nextVal);
+              if (nextVal.trim().length < 2) {
+                setSearchResults([]);
+                setSearchError(null);
+              }
+            }}
             placeholder="Find someone by username…"
             className="input pl-9"
             autoComplete="off"

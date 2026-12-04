@@ -59,9 +59,10 @@ describe('Hardening and fixes migration contract (20261202120000)', () => {
     expect(hardeningMigration).toContain('DELETE FROM public.expense_approvals');
   });
 
-  it('enforces fail-closed CORS in delete-account Edge Function when ALLOWED_ORIGINS is unset', () => {
+  it('enforces explicit fail-closed origin allowlist CORS in delete-account Edge Function', () => {
     expect(deleteAccountEdgeFn).not.toContain("'Access-Control-Allow-Origin': '*'");
-    expect(deleteAccountEdgeFn).toContain("const configured = Deno.env.get('ALLOWED_ORIGINS');");
-    expect(deleteAccountEdgeFn).toContain('if (!configured || configured.trim().length === 0)');
+    expect(deleteAccountEdgeFn).toContain("const configured = Deno.env.get('ALLOWED_ORIGINS')");
+    expect(deleteAccountEdgeFn).toContain('DEFAULT_ALLOWED_ORIGINS');
+    expect(deleteAccountEdgeFn).toContain('if (!origin || !allowed.has(origin))');
   });
 });

@@ -23,6 +23,7 @@ interface AuthState {
   profile: Profile | null;
   loading: boolean;
   emailVerified: boolean;
+  accountDeactivated: boolean;
 }
 
 interface AuthContextValue extends AuthState {
@@ -41,6 +42,7 @@ interface AuthContextValue extends AuthState {
   updatePassword: (password: string) => Promise<{ error: Error | null }>;
   refreshProfile: () => Promise<void>;
   deleteAccount: () => Promise<{ error: Error | null; partialFailure?: boolean }>;
+  clearDeactivatedNotice: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -88,21 +90,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profile: null,
     loading: true,
     emailVerified: false,
+    accountDeactivated: false,
   });
   const currentUserIdRef = useRef<string | null>(null);
 
-  const fetchProfile = useCallback(async (userId: string): Promise<Profile | null> => {
-    const { data, error } = await db.rpc('get_profile_for_user', {
-      p_user_id: userId,
-    });
+  const clearDeactivatedNotice = useCallback(() => {
+    setState((prev) => (prev.accountDeactivated ? { ...prev, accountDeactivated: false } : prev));
+  }, []);
 
-    if (error) {
-      if (import.meta.env.DEV) {
-        console.error('[AuthContext] Failed to fetch profile:', error.message);
+  const fetchProfileStatus = useCallback(
+    async (
+      userId: string
+    ): Promise<
+      | { status: 'active'; profile: Profile }
+      | { status: 'deactivated'; profile: null }
+      | { status: 'error'; profile: null }
+    > => {
+      const { data, error } = await db.rpc('get_profile_for_user', {
+        p_user_id: userId,
+      });
+
+      if (error) {
+        if (import.meta.env.DEV) {
+          console.error('[AuthContext] Failed to fetch profile:', error.message);
+        }
+        return { status: 'error', profile: null };
       }
-      return null;
+
+      if (Array.isArray(data) && data.length === 0) {
+        return { status: 'deactivated', profile: null };
+      }
+
+      const resolved = data?.[0] ?? null;
+      return resolved
+        ? { status: 'active', profile: resolved }
+        : { status: 'error', profile: null };
+    },
+    []
+  );
+
+  const enforceDeactivatedSignOut = useCallback(async (userId: string) => {
+    currentUserIdRef.current = null;
+    clearAllCaches();
+    resetRateLimits();
+    void clearOperationsForUser(userId).catch(() => {});
+    setState({
+      session: null,
+      user: null,
+      profile: null,
+      loading: false,
+      emailVerified: false,
+      accountDeactivated: true,
+    });
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // Ignore local sign-out failure; React state is already cleared
     }
-    return data?.[0] ?? null;
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -110,9 +154,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return;
-    const profile = await fetchProfile(user.id);
-    setState((prev) => (prev.user?.id === user.id ? { ...prev, profile } : prev));
-  }, [fetchProfile]);
+    const result = await fetchProfileStatus(user.id);
+    if (result.status === 'deactivated') {
+      await enforceDeactivatedSignOut(user.id);
+      return;
+    }
+    if (result.status === 'active') {
+      setState((prev) => (prev.user?.id === user.id ? { ...prev, profile: result.profile } : prev));
+    }
+  }, [enforceDeactivatedSignOut, fetchProfileStatus]);
 
   useEffect(() => {
     let active = true;
@@ -128,13 +178,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUserIdRef.current = null;
         clearAllCaches();
         resetRateLimits();
-        setState({
+        setState((prev) => ({
           session: null,
           user: null,
           profile: null,
           loading: false,
           emailVerified: false,
-        });
+          accountDeactivated: prev.accountDeactivated,
+        }));
         return;
       }
 
@@ -151,6 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile: previous.user?.id === user.id ? previous.profile : null,
         loading: false,
         emailVerified,
+        accountDeactivated: false,
       }));
 
       // Supabase auth callbacks run while its auth lock is held. Defer the
@@ -158,10 +210,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // if a newer sign-in/sign-out event arrives first.
       window.setTimeout(() => {
         if (!active || version !== eventVersion) return;
-        void fetchProfile(user.id).then((profile) => {
+        void fetchProfileStatus(user.id).then((result) => {
           if (!active || version !== eventVersion) return;
+          if (result.status === 'deactivated') {
+            void enforceDeactivatedSignOut(user.id);
+            return;
+          }
           setState((previous) =>
-            previous.user?.id === user.id ? { ...previous, profile } : previous
+            previous.user?.id === user.id
+              ? { ...previous, profile: result.profile ?? previous.profile }
+              : previous
           );
         });
       }, 0);
@@ -186,6 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             profile: null,
             loading: false,
             emailVerified: false,
+            accountDeactivated: false,
           });
         }
       });
@@ -202,7 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [fetchProfile]);
+  }, [enforceDeactivatedSignOut, fetchProfileStatus]);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -262,14 +321,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    currentUserIdRef.current = null;
+    clearAllCaches();
+    resetRateLimits();
     try {
-      await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
+    } catch {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     } finally {
-      currentUserIdRef.current = null;
-      clearAllCaches();
-      resetRateLimits();
+      setState({
+        session: null,
+        user: null,
+        profile: null,
+        loading: false,
+        emailVerified: false,
+        accountDeactivated: false,
+      });
     }
-    // State cleared by auth event listener
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -315,8 +386,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: await readFunctionError(error as Error | null) };
       },
       signOut: async () => {
-        const { error } = await supabase.auth.signOut();
-        return { error: error as Error | null };
+        currentUserIdRef.current = null;
+        clearAllCaches();
+        resetRateLimits();
+        try {
+          const { error } = await supabase.auth.signOut();
+          if (error) {
+            await supabase.auth.signOut({ scope: 'local' });
+          }
+        } catch {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        }
+        setState({
+          session: null,
+          user: null,
+          profile: null,
+          loading: false,
+          emailVerified: false,
+          accountDeactivated: false,
+        });
+        return { error: null };
       },
     });
     if (result.partialFailure) {
@@ -337,6 +426,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updatePassword,
     refreshProfile,
     deleteAccount,
+    clearDeactivatedNotice,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
