@@ -1,5 +1,5 @@
-import { NavLink, useLocation } from 'react-router-dom';
-import { Home, Users, Layers, Activity, User } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { Home, Users, Activity, Plus } from 'lucide-react';
 
 interface NetworkInformationLike {
   saveData?: boolean;
@@ -19,84 +19,87 @@ const navItems = [
     to: '/',
     icon: Home,
     label: 'Home',
+    matchPaths: ['/'] as const,
     exact: true,
     preload: () => import('../../pages/app/HomePage'),
   },
   {
-    to: '/friends',
+    to: '/people',
     icon: Users,
-    label: 'Friends',
+    label: 'People',
+    matchPaths: ['/people', '/friends', '/groups'] as const,
     exact: false,
-    preload: () => import('../../pages/app/FriendsPage'),
-  },
-  {
-    to: '/groups',
-    icon: Layers,
-    label: 'Groups',
-    exact: false,
-    preload: () => import('../../pages/app/GroupsPage'),
+    preload: () => import('../../pages/app/PeoplePage'),
   },
   {
     to: '/activity',
     icon: Activity,
     label: 'Activity',
+    matchPaths: ['/activity'] as const,
     exact: false,
     preload: () => import('../../pages/app/ActivityPage'),
   },
-  {
-    to: '/profile',
-    icon: User,
-    label: 'Profile',
-    exact: false,
-    preload: () => import('../../pages/app/ProfilePage'),
-  },
 ] as const;
+
+const preloadQuickSplit = () => {
+  if (shouldPrefetchOnInteraction()) {
+    void import('../ui/QuickSplitModal');
+    void import('../../pages/app/AddExpensePage');
+  }
+};
 
 export function BottomNav() {
   const location = useLocation();
 
   return (
     <nav className="bottom-nav select-none" aria-label="Main navigation">
-      <div className="mx-auto flex max-w-screen-md items-stretch justify-around">
-        {navItems.map(({ to, icon: Icon, label, exact, preload }) => {
-          const isActive = exact ? location.pathname === to : location.pathname.startsWith(to);
+      <div className="bottom-nav-inner">
+        {navItems.map(({ to, icon: Icon, label, matchPaths, exact, preload }) => {
+          const isActive = exact
+            ? location.pathname === to
+            : matchPaths.some((prefix) => location.pathname.startsWith(prefix));
           const warmChunk = () => {
             if (shouldPrefetchOnInteraction()) {
               void preload();
             }
           };
           return (
-            <NavLink
+            <Link
               key={to}
               to={to}
               onPointerDown={warmChunk}
               onTouchStart={warmChunk}
               onMouseEnter={warmChunk}
-              className={`group flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-2 py-2 transition-transform duration-100 active:scale-95 ${
+              className={`group flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[20px] px-2 py-1.5 transition-all duration-150 active:scale-95 ${
                 isActive
-                  ? 'text-[rgb(var(--color-accent-text))]'
-                  : 'text-muted hover:text-secondary'
+                  ? 'bg-[rgb(var(--color-accent-bright)/0.2)] text-[rgb(var(--color-accent-text))] ring-1 ring-[rgb(var(--color-accent-bright)/0.3)]'
+                  : 'text-muted hover:text-secondary hover:bg-[var(--surface-control)]'
               }`}
               aria-label={label}
               aria-current={isActive ? 'page' : undefined}
             >
+              <Icon size={19} strokeWidth={isActive ? 2.4 : 1.85} aria-hidden="true" />
               <span
-                className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-[rgb(var(--color-accent-bright)/0.2)] ring-1 ring-[rgb(var(--color-accent-bright)/0.3)]'
-                    : 'group-hover:bg-[var(--surface-control)]'
-                }`}
-              >
-                <Icon size={20} strokeWidth={isActive ? 2.4 : 1.75} aria-hidden="true" />
-              </span>
-              <span
-                className={`text-[11px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}
+                className={`text-[10px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}
               >
                 {label}
               </span>
-            </NavLink>
+            </Link>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('fs:open-quick-split'))}
+          onPointerDown={preloadQuickSplit}
+          onTouchStart={preloadQuickSplit}
+          onMouseEnter={preloadQuickSplit}
+          className="btn-primary min-h-[48px] flex-shrink-0 gap-1.5 rounded-[20px] px-4 py-2 text-xs font-bold shadow-md"
+          aria-label="Quick split expense"
+        >
+          <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
+          <span>Split</span>
+        </button>
       </div>
     </nav>
   );

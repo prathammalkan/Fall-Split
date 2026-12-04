@@ -1,9 +1,19 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RefreshCw, WifiOff, AlertCircle, Inbox } from 'lucide-react';
 import { BottomNav } from './BottomNav';
 import { OfflineOutboxModal } from '../ui/OfflineOutboxModal';
+import { Spinner } from '../ui/Spinner';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+
+const QuickSplitModal = lazy(() =>
+  import('../ui/QuickSplitModal').then((m) => ({ default: m.QuickSplitModal }))
+);
+
+interface QuickSplitTriggerDetail {
+  friendId?: string;
+  groupId?: string;
+}
 
 function shouldHideBottomNav(pathname: string): boolean {
   return (
@@ -19,11 +29,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     useOnlineStatus();
   const [syncing, setSyncing] = useState(false);
   const [outboxOpen, setOutboxOpen] = useState(false);
+  const [quickSplitDetail, setQuickSplitDetail] = useState<QuickSplitTriggerDetail | null>(null);
 
   useEffect(() => {
     const handleOpen = () => setOutboxOpen(true);
+    const handleOpenQuickSplit = (event: Event) => {
+      const custom = event as CustomEvent<QuickSplitTriggerDetail | undefined>;
+      setQuickSplitDetail(custom.detail ?? {});
+    };
     window.addEventListener('fs:open-outbox-inspector', handleOpen);
-    return () => window.removeEventListener('fs:open-outbox-inspector', handleOpen);
+    window.addEventListener('fs:open-quick-split', handleOpenQuickSplit);
+    return () => {
+      window.removeEventListener('fs:open-outbox-inspector', handleOpen);
+      window.removeEventListener('fs:open-quick-split', handleOpenQuickSplit);
+    };
   }, []);
 
   const handleSyncNow = async () => {
@@ -146,6 +165,22 @@ export function AppShell({ children }: { children: ReactNode }) {
         onSyncNow={handleSyncNow}
         onQueueUpdated={refreshQueueStatus}
       />
+
+      {quickSplitDetail !== null && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45">
+              <Spinner size={28} />
+            </div>
+          }
+        >
+          <QuickSplitModal
+            initialFriendId={quickSplitDetail.friendId}
+            initialGroupId={quickSplitDetail.groupId}
+            onClose={() => setQuickSplitDetail(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

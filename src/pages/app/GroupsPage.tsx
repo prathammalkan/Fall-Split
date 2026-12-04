@@ -17,7 +17,7 @@ const GROUP_ICONS: Record<string, string> = {
   custom: '📋',
 };
 
-export function GroupsPage() {
+export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [groups, setGroups] = useState<Group[]>([]);
@@ -101,32 +101,34 @@ export function GroupsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Groups"
-        subtitle={refreshing ? 'Refreshing…' : undefined}
-        actions={
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void load(true)}
-              className="btn-ghost min-h-10 rounded-full p-2"
-              aria-label="Refresh groups"
-              disabled={refreshing}
-            >
-              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/groups/new')}
-              className="btn-ghost min-h-10 rounded-full p-2"
-              aria-label="New group"
-            >
-              <Plus size={20} />
-            </button>
-          </div>
-        }
-      />
-      <div className="page-content pt-4">
+      {!embedded && (
+        <PageHeader
+          title="Groups"
+          subtitle={refreshing ? 'Refreshing…' : undefined}
+          actions={
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void load(true)}
+                className="btn-ghost min-h-10 rounded-full p-2"
+                aria-label="Refresh groups"
+                disabled={refreshing}
+              >
+                <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/groups/new')}
+                className="btn-ghost min-h-10 rounded-full p-2"
+                aria-label="New group"
+              >
+                <Plus size={20} />
+              </button>
+            </div>
+          }
+        />
+      )}
+      <div className={embedded ? 'space-y-0' : 'page-content pt-4'}>
         {loading ? (
           <div className="flex justify-center py-8">
             <Spinner size={24} />

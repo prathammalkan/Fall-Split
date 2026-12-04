@@ -249,23 +249,25 @@
     width: 100%;
   }
 
-  /* Frosted Bottom Dock */
+  /* Floating Frosted Bottom Capsule Dock */
   .bottom-nav {
-    @apply fixed right-0 bottom-0 left-0 z-40;
-    padding-bottom: env(safe-area-inset-bottom);
-    background: rgb(var(--color-bg-secondary) / 0.72);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
-    backdrop-filter: blur(22px) saturate(165%);
-    border-top: 1px solid var(--surface-glass-border);
+    @apply fixed inset-x-0 bottom-[calc(10px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[448px] px-3;
+  }
+  .bottom-nav-inner {
+    @apply flex items-center justify-between gap-1 rounded-[26px] p-1.5;
+    background: var(--surface-glass-elevated);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    backdrop-filter: blur(24px) saturate(170%);
+    border: 1px solid var(--surface-glass-border);
     box-shadow:
-      0 1px 0 0 rgb(255 255 255 / 0.08) inset,
-      0 -10px 30px -12px rgb(0 0 0 / 0.25);
+      0 1px 0 0 rgb(255 255 255 / 0.16) inset,
+      0 16px 38px -10px rgb(0 0 0 / 0.45);
   }
 
-  /* Page padding accounting for bottom nav + mobile gesture inset */
+  /* Page padding accounting for floating dock + mobile gesture inset */
   .page-content {
     @apply px-4 pt-4;
-    padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom));
     animation: fs-page-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 

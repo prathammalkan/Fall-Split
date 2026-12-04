@@ -67,7 +67,7 @@ interface RawRequest {
   created_at: string;
 }
 
-export function FriendsPage() {
+export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user, emailVerified } = useAuth();
   const navigate = useNavigate();
   const [friends, setFriends] = useState<FriendWithBalance[]>([]);
@@ -652,38 +652,40 @@ export function FriendsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Friends"
-        subtitle={refreshing ? 'Refreshing…' : undefined}
-        actions={
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void load(true)}
-              className="btn-ghost min-h-10 rounded-full p-2"
-              aria-label="Refresh friends"
-              disabled={refreshing}
-            >
-              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
-            </button>
-            <button
-              onClick={() => setShowInviteScanner(true)}
-              className="btn-ghost min-h-10 rounded-full p-2"
-              aria-label="Scan invitation QR code"
-            >
-              <Camera size={20} />
-            </button>
-            <button
-              onClick={() => setShowInviteModal(true)}
-              className="btn-ghost min-h-10 rounded-full p-2"
-              aria-label="Invite friends via QR code or link"
-            >
-              <Share2 size={20} />
-            </button>
-          </div>
-        }
-      />
-      <div className="page-content pt-4">
+      {!embedded && (
+        <PageHeader
+          title="Friends"
+          subtitle={refreshing ? 'Refreshing…' : undefined}
+          actions={
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void load(true)}
+                className="btn-ghost min-h-10 rounded-full p-2"
+                aria-label="Refresh friends"
+                disabled={refreshing}
+              >
+                <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+              </button>
+              <button
+                onClick={() => setShowInviteScanner(true)}
+                className="btn-ghost min-h-10 rounded-full p-2"
+                aria-label="Scan invitation QR code"
+              >
+                <Camera size={20} />
+              </button>
+              <button
+                onClick={() => setShowInviteModal(true)}
+                className="btn-ghost min-h-10 rounded-full p-2"
+                aria-label="Invite friends via QR code or link"
+              >
+                <Share2 size={20} />
+              </button>
+            </div>
+          }
+        />
+      )}
+      <div className={embedded ? 'space-y-0' : 'page-content pt-4'}>
         {actionError && <ErrorMessage message={actionError} />}
         {loadError && <ErrorMessage message={loadError} retry={() => void load(true)} />}
 

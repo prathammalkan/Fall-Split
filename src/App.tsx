@@ -55,6 +55,7 @@ const AuthCallbackPage = lazy(() =>
 );
 
 // Lazy-loaded App pages (primary tabs preloaded on idle when authenticated)
+const loadPeoplePage = () => import('./pages/app/PeoplePage');
 const loadHomePage = () => import('./pages/app/HomePage');
 const loadFriendsPage = () => import('./pages/app/FriendsPage');
 const loadGroupsPage = () => import('./pages/app/GroupsPage');
@@ -62,6 +63,7 @@ const loadActivityPage = () => import('./pages/app/ActivityPage');
 const loadProfilePage = () => import('./pages/app/ProfilePage');
 const loadAddExpensePage = () => import('./pages/app/AddExpensePage');
 
+const PeoplePage = lazy(() => loadPeoplePage().then((m) => ({ default: m.PeoplePage })));
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
 const FriendsPage = lazy(() => loadFriendsPage().then((m) => ({ default: m.FriendsPage })));
 const GroupsPage = lazy(() => loadGroupsPage().then((m) => ({ default: m.GroupsPage })));
@@ -385,6 +387,7 @@ export default function App() {
               <AppShell>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
+                  <Route path="/people" element={<PeoplePage />} />
                   <Route path="/friends" element={<FriendsPage />} />
                   <Route path="/friends/:userId" element={<FriendDetailPage />} />
                   <Route path="/groups" element={<GroupsPage />} />

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Plus,
@@ -17,18 +17,27 @@ import {
   Layers,
   Activity,
   Wallet,
+  Receipt,
 } from 'lucide-react';
+import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { supabase, db } from '../../lib/supabase';
 import { formatINR } from '../../lib/formatINR';
 import { syncAppBadge } from '../../lib/pushNotifications';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
+import { parseLocalDate } from '../../lib/date';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { LogoFull } from '../../components/brand/Logo';
 import { PwaInstallCard } from '../../components/ui/PwaInstallCard';
-import type { Profile } from '../../types';
+import { SheetDialog } from '../../components/ui/SheetDialog';
+import type { QuickSettleCandidate } from '../../components/ui/QuickSettleModal';
+import type { Group, Profile } from '../../types';
+
+const QuickSettleModal = lazy(() =>
+  import('../../components/ui/QuickSettleModal').then((m) => ({ default: m.QuickSettleModal }))
+);
 
 interface FriendBalance {
   userId: string;
@@ -94,6 +103,32 @@ interface HomeSnapshot {
   refreshedAt: number;
 }
 
+interface HomeGroupSummary {
+  group: Group;
+}
+
+interface HomeRecentExpense {
+  id: string;
+  title: string;
+  amount_paise: number;
+  expense_date: string;
+  status: string;
+}
+
+interface PersonQuickExpense {
+  id: string;
+  title: string;
+  amount_paise: number;
+  expense_date: string;
+}
+
+interface GroupBalanceRow {
+  other_user_id: string;
+  net_paise: number;
+  display_name: string;
+  avatar_url: string | null;
+}
+
 export function HomePage() {
   const { user, profile, emailVerified, resendVerificationEmail } = useAuth();
   const navigate = useNavigate();
@@ -104,6 +139,27 @@ export function HomePage() {
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [showAllYouOwe, setShowAllYouOwe] = useState(false);
   const [showAllOwedToYou, setShowAllOwedToYou] = useState(false);
+
+  // Command Hub interactive workspace state
+  const [hubTab, setHubTab] = useState<'balances' | 'groups' | 'recent'>('balances');
+  const [balanceFilter, setBalanceFilter] = useState<'all' | 'pay' | 'receive'>('all');
+  const [homeGroups, setHomeGroups] = useState<HomeGroupSummary[] | null>(null);
+  const [homeGroupsLoading, setHomeGroupsLoading] = useState(false);
+  const [homeRecent, setHomeRecent] = useState<HomeRecentExpense[] | null>(null);
+  const [homeRecentLoading, setHomeRecentLoading] = useState(false);
+
+  // Slide-up interactive drawers directly from Home
+  const [settleTargetId, setSettleTargetId] = useState<string | null>(null);
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [selectedPerson, setSelectedPerson] = useState<FriendBalance | null>(null);
+  const [personRecent, setPersonRecent] = useState<PersonQuickExpense[]>([]);
+  const [personRecentLoading, setPersonRecentLoading] = useState(false);
+  const [nudgeBusy, setNudgeBusy] = useState(false);
+  const [nudgeStatus, setNudgeStatus] = useState<string | null>(null);
+
+  const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
+  const [groupBalances, setGroupBalances] = useState<GroupBalanceRow[]>([]);
+  const [groupBalancesLoading, setGroupBalancesLoading] = useState(false);
 
   // Requirement E state
   const [awaitingMyApproval, setAwaitingMyApproval] = useState<PendingApprovalExpense[]>([]);
@@ -395,12 +451,178 @@ export function HomePage() {
 
   useEffect(() => {
     void Promise.resolve().then(() => loadHomeData());
-    const handlePush = () => {
+    const handleRefreshEvent = () => {
       void loadHomeData(true);
+      setHomeGroups(null);
+      setHomeRecent(null);
     };
-    window.addEventListener('fs:push-received', handlePush);
-    return () => window.removeEventListener('fs:push-received', handlePush);
+    window.addEventListener('fs:push-received', handleRefreshEvent);
+    window.addEventListener('fs:ledger-updated', handleRefreshEvent);
+    return () => {
+      window.removeEventListener('fs:push-received', handleRefreshEvent);
+      window.removeEventListener('fs:ledger-updated', handleRefreshEvent);
+    };
   }, [loadHomeData]);
+
+  // Lazily fetch Groups or Recent tab data only when selected on Home
+  useEffect(() => {
+    if (!user?.id) return;
+    if (hubTab === 'groups' && homeGroups === null && !homeGroupsLoading) {
+      let cancelled = false;
+      setHomeGroupsLoading(true);
+      void (async () => {
+        try {
+          const { data: gmData } = await supabase
+            .from('group_members')
+            .select('group_id, groups (*)')
+            .eq('user_id', user.id)
+            .is('removed_at', null);
+          const list = ((gmData ?? []) as unknown as { groups: Group | null }[])
+            .map((r) => r.groups)
+            .filter((g): g is Group => Boolean(g && !g.archived_at))
+            .map((group) => ({ group }));
+          if (!cancelled) setHomeGroups(list);
+        } catch {
+          if (!cancelled) setHomeGroups([]);
+        } finally {
+          if (!cancelled) setHomeGroupsLoading(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (hubTab === 'recent' && homeRecent === null && !homeRecentLoading) {
+      let cancelled = false;
+      setHomeRecentLoading(true);
+      void (async () => {
+        try {
+          const { data: expData } = await supabase
+            .from('expenses')
+            .select('id, title, amount_paise, expense_date, status')
+            .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
+            .order('expense_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(8);
+          if (!cancelled) setHomeRecent((expData ?? []) as HomeRecentExpense[]);
+        } catch {
+          if (!cancelled) setHomeRecent([]);
+        } finally {
+          if (!cancelled) setHomeRecentLoading(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [hubTab, user?.id, homeGroups, homeGroupsLoading, homeRecent, homeRecentLoading]);
+
+  const openPersonDrawer = (person: FriendBalance) => {
+    setSelectedPerson(person);
+    setNudgeStatus(null);
+    setPersonRecent([]);
+    if (!user?.id) return;
+    setPersonRecentLoading(true);
+    void (async () => {
+      try {
+        const { data: rawExps } = await supabase
+          .from('expenses')
+          .select(
+            'id, title, amount_paise, expense_date, expense_payers(user_id), expense_shares(user_id)'
+          )
+          .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
+          .order('expense_date', { ascending: false })
+          .limit(25);
+        interface SharedScanRow {
+          id: string;
+          title: string;
+          amount_paise: number;
+          expense_date: string;
+          expense_payers: Array<{ user_id: string }>;
+          expense_shares: Array<{ user_id: string }>;
+        }
+        const shared = ((rawExps ?? []) as unknown as SharedScanRow[])
+          .filter((e) => {
+            const ids = new Set([
+              ...(e.expense_payers?.map((p) => p.user_id) ?? []),
+              ...(e.expense_shares?.map((s) => s.user_id) ?? []),
+            ]);
+            return ids.has(user.id) && ids.has(person.userId);
+          })
+          .slice(0, 3)
+          .map((e) => ({
+            id: e.id,
+            title: e.title,
+            amount_paise: e.amount_paise,
+            expense_date: e.expense_date,
+          }));
+        setPersonRecent(shared);
+      } catch {
+        setPersonRecent([]);
+      } finally {
+        setPersonRecentLoading(false);
+      }
+    })();
+  };
+
+  const handleSendNudge = async (friendId: string) => {
+    if (!user?.id || nudgeBusy) return;
+    setNudgeBusy(true);
+    setNudgeStatus(null);
+    try {
+      const { error: err } = await db.rpc('send_payment_reminder', { p_friend_id: friendId });
+      if (err) {
+        setNudgeStatus(toSafeErrorMessage(err, 'Could not send reminder right now.'));
+      } else {
+        setNudgeStatus('Payment nudge sent!');
+      }
+    } catch (err) {
+      setNudgeStatus(toSafeErrorMessage(err, 'Could not send reminder right now.'));
+    } finally {
+      setNudgeBusy(false);
+    }
+  };
+
+  const openGroupDrawer = (grp: Group) => {
+    setSelectedGroup(grp);
+    setGroupBalances([]);
+    setGroupBalancesLoading(true);
+    void (async () => {
+      try {
+        const { data: gbRows } = await db.rpc('get_group_balances', { p_group_id: grp.id });
+        const raw = (gbRows ?? []) as { other_user_id: string; net_paise: number }[];
+        if (raw.length === 0) {
+          setGroupBalances([]);
+          return;
+        }
+        const { data: profs } = await supabase
+          .from('discoverable_profiles')
+          .select('id, display_name, avatar_url')
+          .in(
+            'id',
+            raw.map((r) => r.other_user_id)
+          );
+        const profMap = new Map(
+          ((profs ?? []) as { id: string; display_name: string; avatar_url: string | null }[]).map(
+            (p) => [p.id, p]
+          )
+        );
+        setGroupBalances(
+          raw.map((r) => ({
+            other_user_id: r.other_user_id,
+            net_paise: Number(r.net_paise),
+            display_name: profMap.get(r.other_user_id)?.display_name ?? 'Member',
+            avatar_url: profMap.get(r.other_user_id)?.avatar_url ?? null,
+          }))
+        );
+      } catch {
+        setGroupBalances([]);
+      } finally {
+        setGroupBalancesLoading(false);
+      }
+    })();
+  };
 
   // Recipient action for quick settlement response (optimistic update)
   const handleQuickSettlementResponse = async (
@@ -504,20 +726,20 @@ export function HomePage() {
       : data.owedToYou.slice(0, 5)
     : [];
 
+  const settleCandidates: QuickSettleCandidate[] = (data?.youOwe ?? []).map((b) => ({
+    userId: b.userId,
+    displayName: b.profile.display_name,
+    username: b.profile.username,
+    avatarUrl: b.profile.avatar_url,
+    amountOwedPaise: Math.abs(b.netPaise),
+  }));
+
   return (
-    <div className="page-content pb-[calc(9.5rem+env(safe-area-inset-bottom))]">
+    <div className="page-content pb-[calc(8rem+env(safe-area-inset-bottom))]">
       {/* Header */}
-      <header className="mb-5 flex items-center justify-between gap-2">
+      <header className="mb-4 flex items-center justify-between gap-2">
         <LogoFull />
-        <div className="flex items-center gap-1 rounded-full border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-1 shadow-xs">
-          <Link
-            to="/settlements"
-            className="btn-ghost min-h-9 rounded-full px-2.5 py-1.5"
-            aria-label="Paid, received, and pending payments"
-            title="Payments"
-          >
-            <Handshake size={18} />
-          </Link>
+        <div className="flex items-center gap-1 rounded-full border border-[var(--surface-glass-border)] bg-[var(--surface-control)] p-1 shadow-xs backdrop-blur-md">
           <button
             onClick={() => void loadHomeData(true)}
             className="btn-ghost min-h-9 rounded-full px-2.5 py-1.5"
@@ -534,12 +756,24 @@ export function HomePage() {
             <Bell size={18} aria-hidden="true" />
             {unreadCount > 0 && (
               <span
-                className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[rgb(var(--color-accent))] px-1 text-[10px] font-bold text-white ring-2 ring-[rgb(var(--color-bg-secondary))]"
+                className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[rgb(var(--color-accent-bright))] px-1 text-[10px] font-bold text-white ring-2 ring-[rgb(var(--color-bg-secondary))]"
                 aria-hidden="true"
               >
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
+          </Link>
+          <Link
+            to="/profile"
+            className="flex items-center rounded-full p-0.5 transition-transform active:scale-95"
+            aria-label="Open profile and settings"
+            title="Profile & settings"
+          >
+            <Avatar
+              src={profile?.avatar_url ?? null}
+              name={profile?.display_name ?? user?.email ?? 'Profile'}
+              size={28}
+            />
           </Link>
         </div>
       </header>
@@ -708,56 +942,47 @@ export function HomePage() {
                 </p>
               </div>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* Quick actions shortcut bar */}
-      {!isLoading && !hasError && !isEmpty && (
-        <div className="mb-6 grid grid-cols-4 gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/expenses/new')}
-            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.14)] text-[rgb(var(--color-accent-text))]">
-              <Plus size={16} aria-hidden="true" />
-            </span>
-            <span className="text-primary text-[11px] font-semibold">Add bill</span>
-          </button>
-          <Link
-            to="/settlements"
-            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[rgb(var(--color-positive)/0.14)] text-[rgb(var(--color-positive))]">
-              <Handshake size={16} aria-hidden="true" />
-            </span>
-            <span className="text-primary text-[11px] font-semibold">Settle</span>
-          </Link>
-          <Link
-            to="/groups"
-            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
-          >
-            <span className="text-primary flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
-              <Layers size={16} aria-hidden="true" />
-            </span>
-            <span className="text-primary text-[11px] font-semibold">Groups</span>
-          </Link>
-          <Link
-            to="/activity"
-            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
-          >
-            <span className="text-primary flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
-              <Activity size={16} aria-hidden="true" />
-            </span>
-            <span className="text-primary text-[11px] font-semibold">Activity</span>
-          </Link>
+            {/* Embedded Action Pills right inside Hero */}
+            <div className="mt-3.5 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('fs:open-quick-split'))}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2 text-xs font-bold text-[#7c2d12] shadow-xs transition-all hover:opacity-95 active:scale-95"
+              >
+                <Plus size={14} strokeWidth={2.6} aria-hidden="true" />
+                <span>Split</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (settleCandidates.length > 0) {
+                    setSettleTargetId(null);
+                    setSettleOpen(true);
+                  } else {
+                    navigate('/settlements');
+                  }
+                }}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-2.5 py-2 text-xs font-semibold text-white backdrop-blur-xs transition-all hover:bg-white/25 active:scale-95"
+              >
+                <Handshake size={14} aria-hidden="true" />
+                <span>Settle Up</span>
+              </button>
+              <Link
+                to="/people"
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-2.5 py-2 text-xs font-semibold text-white backdrop-blur-xs transition-all hover:bg-white/25 active:scale-95"
+              >
+                <Users size={14} aria-hidden="true" />
+                <span>People</span>
+              </Link>
+            </div>
+          </div>
         </div>
       )}
 
       {/* Requirement E: Pending Actions Area */}
       {!isLoading && !hasError && (
-        <div className="mb-6 space-y-3">
+        <div className="mb-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <p className="section-title text-muted flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
               <Clock size={14} className="text-[rgb(var(--color-pending))]" />
@@ -766,20 +991,21 @@ export function HomePage() {
                 <span className="badge-pending ml-1 text-[10px]">{totalPendingActions}</span>
               )}
             </p>
+            <Link
+              to="/settlements"
+              className="text-xs font-medium text-[rgb(var(--color-accent-text))] hover:underline"
+            >
+              Payments →
+            </Link>
           </div>
 
-          {/* Empty state: nothing pending */}
+          {/* Slim status bar when nothing is pending */}
           {totalPendingActions === 0 ? (
-            <div className="card py-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle2
-                  size={16}
-                  className="flex-shrink-0 text-[rgb(var(--color-positive))]"
-                />
-                <p className="text-secondary text-xs font-medium">
-                  All caught up! No pending approvals or settlements.
-                </p>
-              </div>
+            <div className="card flex items-center gap-2 px-3.5 py-2.5">
+              <CheckCircle2 size={15} className="flex-shrink-0 text-[rgb(var(--color-positive))]" />
+              <p className="text-secondary text-xs font-medium">
+                All caught up! No pending approvals or settlements.
+              </p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -946,111 +1172,309 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Who you need to pay */}
-      {!isLoading && (data?.youOwe.length ?? 0) > 0 && (
-        <div className="mb-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="section-title flex items-center gap-1.5">
-              <ArrowUpRight
-                size={14}
-                className="text-[rgb(var(--color-negative))]"
-                aria-hidden="true"
-              />
-              People to pay
-            </p>
-            {data!.youOwe.length > 5 && (
-              <button
-                type="button"
-                onClick={() => setShowAllYouOwe((prev) => !prev)}
-                className="text-xs font-medium text-[rgb(var(--color-accent))] hover:underline"
-              >
-                {showAllYouOwe ? 'Show less' : `Show all (${data!.youOwe.length})`}
-              </button>
-            )}
+      {/* Home Workspace Switcher (Balances · Groups · Recent) */}
+      {!isLoading && !hasError && !isEmpty && (
+        <div className="space-y-3">
+          <div
+            className="segmented grid-cols-3"
+            role="tablist"
+            aria-label="Home workspace view switcher"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hubTab === 'balances'}
+              onClick={() => setHubTab('balances')}
+              className={`segmented-item ${
+                hubTab === 'balances' ? 'segmented-item-active' : 'text-secondary'
+              }`}
+            >
+              Balances
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hubTab === 'groups'}
+              onClick={() => setHubTab('groups')}
+              className={`segmented-item ${
+                hubTab === 'groups' ? 'segmented-item-active' : 'text-secondary'
+              }`}
+            >
+              Groups
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hubTab === 'recent'}
+              onClick={() => setHubTab('recent')}
+              className={`segmented-item ${
+                hubTab === 'recent' ? 'segmented-item-active' : 'text-secondary'
+              }`}
+            >
+              Recent
+            </button>
           </div>
-          <div className="card overflow-hidden p-0" role="list">
-            {visibleYouOwe.map((b) => {
-              const amountParam = (Math.abs(b.netPaise) / 100).toFixed(2);
-              return (
-                <div key={b.userId} className="list-item gap-2" role="listitem">
-                  <Link
-                    to={`/friends/${b.userId}`}
-                    className="flex min-w-0 flex-1 items-center gap-3"
-                    aria-label={`You need to pay ${b.profile.display_name} ${formatINR(Math.abs(b.netPaise))}`}
-                  >
-                    <Avatar src={b.profile.avatar_url} name={b.profile.display_name} size={36} />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-primary truncate text-sm font-medium">
-                        {b.profile.display_name}
-                      </p>
-                      <p className="text-muted text-xs">You need to pay</p>
-                    </div>
-                    <p className="flex-shrink-0 text-sm font-semibold text-[rgb(var(--color-negative))] tabular-nums">
-                      {formatINR(Math.abs(b.netPaise))}
-                    </p>
-                  </Link>
-                  <Link
-                    to={`/friends/${b.userId}?settle=1&amount=${amountParam}`}
-                    className="chip min-h-8 flex-shrink-0 border-[rgb(var(--color-accent)/0.35)] bg-[rgb(var(--color-accent)/0.1)] px-2.5 py-1 text-xs font-semibold text-[rgb(var(--color-accent))] hover:bg-[rgb(var(--color-accent)/0.18)]"
-                    aria-label={`Settle ${formatINR(Math.abs(b.netPaise))} with ${b.profile.display_name}`}
-                  >
-                    Settle
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
-      {/* People who need to pay you */}
-      {!isLoading && (data?.owedToYou.length ?? 0) > 0 && (
-        <div className="mb-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="section-title flex items-center gap-1.5">
-              <ArrowDownLeft
-                size={14}
-                className="text-[rgb(var(--color-positive))]"
-                aria-hidden="true"
-              />
-              People who need to pay you
-            </p>
-            {data!.owedToYou.length > 5 && (
-              <button
-                type="button"
-                onClick={() => setShowAllOwedToYou((prev) => !prev)}
-                className="text-xs font-medium text-[rgb(var(--color-accent))] hover:underline"
-              >
-                {showAllOwedToYou ? 'Show less' : `Show all (${data!.owedToYou.length})`}
-              </button>
-            )}
-          </div>
-          <div className="card overflow-hidden p-0" role="list">
-            {visibleOwedToYou.map((b) => (
-              <Link
-                key={b.userId}
-                to={`/friends/${b.userId}`}
-                className="list-item"
-                role="listitem"
-                aria-label={`${b.profile.display_name} needs to pay you ${formatINR(b.netPaise)}`}
-              >
-                <Avatar src={b.profile.avatar_url} name={b.profile.display_name} size={36} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary truncate text-sm font-medium">
-                    {b.profile.display_name}
-                  </p>
-                  <p className="text-muted text-xs">Needs to pay you</p>
+          {hubTab === 'balances' && (
+            <div className="space-y-4">
+              {(data?.youOwe.length ?? 0) > 0 && (data?.owedToYou.length ?? 0) > 0 && (
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'pay', label: `To pay (${data!.youOwe.length})` },
+                      { id: 'receive', label: `To receive (${data!.owedToYou.length})` },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setBalanceFilter(chip.id)}
+                      className={`chip cursor-pointer text-[11px] ${
+                        balanceFilter === chip.id
+                          ? 'border-[rgb(var(--color-accent-bright))] bg-[rgb(var(--color-accent-bright)/0.2)] text-[rgb(var(--color-accent-text))]'
+                          : ''
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-semibold text-[rgb(var(--color-positive))] tabular-nums">
-                    {formatINR(b.netPaise)}
-                  </p>
-                  <p className="text-muted text-xs">Review →</p>
+              )}
+
+              {/* Who you need to pay */}
+              {balanceFilter !== 'receive' && (data?.youOwe.length ?? 0) > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="section-title flex items-center gap-1.5">
+                      <ArrowUpRight
+                        size={14}
+                        className="text-[rgb(var(--color-negative))]"
+                        aria-hidden="true"
+                      />
+                      People to pay
+                    </p>
+                    {data!.youOwe.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllYouOwe((prev) => !prev)}
+                        className="text-xs font-medium text-[rgb(var(--color-accent-text))] hover:underline"
+                      >
+                        {showAllYouOwe ? 'Show less' : `Show all (${data!.youOwe.length})`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="card overflow-hidden p-0" role="list">
+                    {visibleYouOwe.map((b) => (
+                      <div key={b.userId} className="list-item gap-2" role="listitem">
+                        <button
+                          type="button"
+                          onClick={() => openPersonDrawer(b)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          aria-label={`You need to pay ${b.profile.display_name} ${formatINR(Math.abs(b.netPaise))}`}
+                        >
+                          <Avatar
+                            src={b.profile.avatar_url}
+                            name={b.profile.display_name}
+                            size={36}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-primary truncate text-sm font-medium">
+                              {b.profile.display_name}
+                            </p>
+                            <p className="text-muted text-xs">You need to pay</p>
+                          </div>
+                          <p className="flex-shrink-0 text-sm font-semibold text-[rgb(var(--color-negative))] tabular-nums">
+                            {formatINR(Math.abs(b.netPaise))}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSettleTargetId(b.userId);
+                            setSettleOpen(true);
+                          }}
+                          className="chip min-h-8 flex-shrink-0 cursor-pointer border-[rgb(var(--color-accent-bright)/0.45)] bg-[rgb(var(--color-accent-bright)/0.16)] px-2.5 py-1 text-xs font-semibold text-[rgb(var(--color-accent-text))] hover:bg-[rgb(var(--color-accent-bright)/0.25)]"
+                          aria-label={`Settle ${formatINR(Math.abs(b.netPaise))} with ${b.profile.display_name}`}
+                        >
+                          Settle
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
-              </Link>
-            ))}
-          </div>
+              )}
+
+              {/* People who need to pay you */}
+              {balanceFilter !== 'pay' && (data?.owedToYou.length ?? 0) > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="section-title flex items-center gap-1.5">
+                      <ArrowDownLeft
+                        size={14}
+                        className="text-[rgb(var(--color-positive))]"
+                        aria-hidden="true"
+                      />
+                      People who need to pay you
+                    </p>
+                    {data!.owedToYou.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllOwedToYou((prev) => !prev)}
+                        className="text-xs font-medium text-[rgb(var(--color-accent-text))] hover:underline"
+                      >
+                        {showAllOwedToYou ? 'Show less' : `Show all (${data!.owedToYou.length})`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="card overflow-hidden p-0" role="list">
+                    {visibleOwedToYou.map((b) => (
+                      <button
+                        key={b.userId}
+                        type="button"
+                        onClick={() => openPersonDrawer(b)}
+                        className="list-item w-full text-left"
+                        role="listitem"
+                        aria-label={`${b.profile.display_name} needs to pay you ${formatINR(b.netPaise)}`}
+                      >
+                        <Avatar
+                          src={b.profile.avatar_url}
+                          name={b.profile.display_name}
+                          size={36}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-primary truncate text-sm font-medium">
+                            {b.profile.display_name}
+                          </p>
+                          <p className="text-muted text-xs">Needs to pay you</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-semibold text-[rgb(var(--color-positive))] tabular-nums">
+                            {formatINR(b.netPaise)}
+                          </p>
+                        </div>
+                        <ChevronRight
+                          size={16}
+                          className="text-muted flex-shrink-0"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {hubTab === 'groups' && (
+            <div>
+              {homeGroupsLoading ? (
+                <div className="flex justify-center py-6">
+                  <Spinner size={22} />
+                </div>
+              ) : !homeGroups || homeGroups.length === 0 ? (
+                <div className="card py-6 text-center">
+                  <p className="text-secondary text-sm font-medium">No active groups yet</p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/groups/new')}
+                    className="btn-secondary mt-3 min-h-9 px-3.5 py-1.5 text-xs"
+                  >
+                    <Plus size={14} /> Create group
+                  </button>
+                </div>
+              ) : (
+                <div className="card overflow-hidden p-0" role="list">
+                  {homeGroups.map(({ group }) => (
+                    <div key={group.id} className="list-item gap-2" role="listitem">
+                      <button
+                        type="button"
+                        onClick={() => openGroupDrawer(group)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
+                          <Layers
+                            size={16}
+                            className="text-[rgb(var(--color-accent-text))]"
+                            aria-hidden="true"
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-primary truncate text-sm font-medium">{group.name}</p>
+                          <p className="text-muted truncate text-xs">
+                            {group.description || group.type}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent('fs:open-quick-split', {
+                              detail: { groupId: group.id },
+                            })
+                          )
+                        }
+                        className="chip min-h-8 flex-shrink-0 cursor-pointer text-[11px] font-semibold text-[rgb(var(--color-accent-text))]"
+                      >
+                        <Plus size={12} /> Split
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {hubTab === 'recent' && (
+            <div>
+              {homeRecentLoading ? (
+                <div className="flex justify-center py-6">
+                  <Spinner size={22} />
+                </div>
+              ) : !homeRecent || homeRecent.length === 0 ? (
+                <div className="card py-6 text-center">
+                  <p className="text-secondary text-sm font-medium">No recent transactions yet</p>
+                </div>
+              ) : (
+                <div className="card overflow-hidden p-0" role="list">
+                  {homeRecent.map((exp) => (
+                    <Link
+                      key={exp.id}
+                      to={`/expenses/${exp.id}`}
+                      className="list-item"
+                      role="listitem"
+                    >
+                      <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)]">
+                        <Receipt
+                          size={15}
+                          className="text-[rgb(var(--color-accent-text))]"
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-primary truncate text-sm font-medium">{exp.title}</p>
+                        <p className="text-muted text-xs">
+                          {format(
+                            parseLocalDate(exp.expense_date) ?? new Date(exp.expense_date),
+                            'MMM d'
+                          )}
+                        </p>
+                      </div>
+                      <p className="text-primary flex-shrink-0 text-sm font-semibold tabular-nums">
+                        {formatINR(exp.amount_paise)}
+                      </p>
+                      <ChevronRight
+                        size={16}
+                        className="text-muted flex-shrink-0"
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1073,62 +1497,58 @@ export function HomePage() {
               </p>
               <div className="flex flex-wrap gap-2.5">
                 <Link
-                  to="/friends"
+                  to="/people"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#7c2d12] shadow-xs transition-all hover:opacity-95 active:scale-95"
                 >
                   <Users size={15} />
                   Add a friend
                 </Link>
                 <button
-                  onClick={() => navigate('/expenses/new')}
+                  onClick={() => window.dispatchEvent(new CustomEvent('fs:open-quick-split'))}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-xs transition-all hover:bg-white/25 active:scale-95"
                 >
                   <Plus size={15} />
-                  Add expense
+                  Quick split
                 </button>
               </div>
             </div>
           </div>
 
-          {/* How it works */}
+          {/* Interactive quick start */}
           <div className="card">
-            <p className="section-title mb-3">How it works</p>
+            <p className="section-title mb-3">Quick start</p>
             <div className="space-y-3">
               {(
                 [
                   {
                     step: '1',
                     icon: '\u{1F44B}',
-                    title: 'Add friends',
+                    title: 'Add friends or scan QR',
                     desc: 'Connect via invite link or search by username.',
-                    to: '/friends' as const,
+                    to: '/people' as const,
+                    action: null,
                   },
                   {
                     step: '2',
                     icon: '\u{1F9FE}',
-                    title: 'Record an expense',
-                    desc: 'Split equally, by amount, percentage, or itemise.',
-                    to: '/expenses/new' as const,
+                    title: 'Quick split a bill',
+                    desc: 'Equal, exact %, itemized with GST/tip, or recurring.',
+                    to: null,
+                    action: () => window.dispatchEvent(new CustomEvent('fs:open-quick-split')),
                   },
                   {
                     step: '3',
-                    icon: '\u2705',
-                    title: 'Everyone approves',
-                    desc: 'Participants confirm the split before it counts.',
-                    to: null,
-                  },
-                  {
-                    step: '4',
-                    icon: '\u{1F91D}',
-                    title: 'Settle up',
-                    desc: 'Mark payments and confirm receipt to clear balances.',
-                    to: '/settlements' as const,
+                    icon: '\u{1F4B3}',
+                    title: 'Save your UPI ID',
+                    desc: 'Friends can pay you in 1 tap with QR.',
+                    to: '/profile' as const,
+                    action: null,
                   },
                 ] as const
-              ).map(({ step, icon, title, desc, to }) => (
+              ).map(({ step, icon, title, desc, to, action }) => (
                 <div key={step} className="flex items-start gap-3">
                   <div
-                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[rgb(var(--color-accent)/0.12)] text-sm"
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[rgb(var(--color-accent-bright)/0.14)] text-sm"
                     aria-hidden="true"
                   >
                     {icon}
@@ -1137,7 +1557,7 @@ export function HomePage() {
                     <p className="text-primary text-sm font-semibold">{title}</p>
                     <p className="text-muted text-xs">{desc}</p>
                   </div>
-                  {to && (
+                  {to ? (
                     <Link
                       to={to}
                       className="flex-shrink-0 text-xs font-medium text-[rgb(var(--color-accent-text))]"
@@ -1145,7 +1565,15 @@ export function HomePage() {
                     >
                       Start &rarr;
                     </Link>
-                  )}
+                  ) : action ? (
+                    <button
+                      type="button"
+                      onClick={action}
+                      className="flex-shrink-0 text-xs font-medium text-[rgb(var(--color-accent-text))]"
+                    >
+                      Try &rarr;
+                    </button>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -1212,14 +1640,243 @@ export function HomePage() {
         </p>
       )}
 
-      {/* Add expense FAB */}
-      <button
-        onClick={() => navigate('/expenses/new')}
-        className="btn-primary btn-fab fixed right-4 bottom-[calc(74px+env(safe-area-inset-bottom))] z-30 rounded-full px-5 py-3"
-        aria-label="Add expense"
-      >
-        <Plus size={20} aria-hidden="true" /> Add expense
-      </button>
+      {/* Quick Settle Drawer */}
+      {settleOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45">
+              <Spinner size={28} />
+            </div>
+          }
+        >
+          <QuickSettleModal
+            candidates={settleCandidates}
+            initialFriendId={settleTargetId ?? undefined}
+            onClose={() => setSettleOpen(false)}
+            onSettled={() => void loadHomeData(true)}
+          />
+        </Suspense>
+      )}
+
+      {/* Interactive Person Quick Drawer */}
+      {selectedPerson && (
+        <SheetDialog
+          title={selectedPerson.profile.display_name}
+          onClose={() => setSelectedPerson(null)}
+        >
+          <div className="space-y-4 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <Avatar
+                  src={selectedPerson.profile.avatar_url}
+                  name={selectedPerson.profile.display_name}
+                  size={44}
+                />
+                <div className="min-w-0">
+                  <h2 className="text-primary truncate text-base font-bold">
+                    {selectedPerson.profile.display_name}
+                  </h2>
+                  <p className="text-muted truncate text-xs">@{selectedPerson.profile.username}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to={`/friends/${selectedPerson.userId}`}
+                  onClick={() => setSelectedPerson(null)}
+                  className="chip text-[11px] font-semibold text-[rgb(var(--color-accent-text))]"
+                >
+                  Full history →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPerson(null)}
+                  className="btn-ghost min-h-9 rounded-full p-1.5"
+                  aria-label="Close friend quick actions"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)] p-3.5 text-center">
+              <p className="text-muted text-[11px] font-medium uppercase">Current Net Balance</p>
+              <p
+                className={`mt-1 text-2xl font-extrabold tabular-nums ${
+                  selectedPerson.netPaise < 0
+                    ? 'text-[rgb(var(--color-negative))]'
+                    : 'text-[rgb(var(--color-positive))]'
+                }`}
+              >
+                {selectedPerson.netPaise < 0
+                  ? `You owe ${formatINR(Math.abs(selectedPerson.netPaise))}`
+                  : `Owes you ${formatINR(selectedPerson.netPaise)}`}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="section-title">Recent shared bills</p>
+              {personRecentLoading ? (
+                <div className="flex justify-center py-3">
+                  <Spinner size={18} />
+                </div>
+              ) : personRecent.length === 0 ? (
+                <p className="text-muted text-xs">No recent itemized bills loaded.</p>
+              ) : (
+                <div className="card overflow-hidden p-0">
+                  {personRecent.map((item) => (
+                    <Link
+                      key={item.id}
+                      to={`/expenses/${item.id}`}
+                      onClick={() => setSelectedPerson(null)}
+                      className="list-item py-2.5"
+                    >
+                      <span className="text-primary min-w-0 flex-1 truncate text-xs font-medium">
+                        {item.title}
+                      </span>
+                      <span className="text-secondary text-xs font-semibold tabular-nums">
+                        {formatINR(item.amount_paise)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {nudgeStatus && (
+              <p className="text-center text-xs font-medium text-[rgb(var(--color-positive))]">
+                {nudgeStatus}
+              </p>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const fId = selectedPerson.userId;
+                  setSelectedPerson(null);
+                  window.dispatchEvent(
+                    new CustomEvent('fs:open-quick-split', { detail: { friendId: fId } })
+                  );
+                }}
+                className="btn-secondary flex-1 text-xs"
+              >
+                <Plus size={14} /> Split with them
+              </button>
+              {selectedPerson.netPaise < 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fId = selectedPerson.userId;
+                    setSelectedPerson(null);
+                    setSettleTargetId(fId);
+                    setSettleOpen(true);
+                  }}
+                  className="btn-primary flex-1 text-xs"
+                >
+                  <Handshake size={14} /> Settle UPI
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={nudgeBusy}
+                  onClick={() => void handleSendNudge(selectedPerson.userId)}
+                  className="btn-primary flex-1 text-xs"
+                >
+                  <Bell size={14} /> {nudgeBusy ? 'Sending…' : 'Send Nudge'}
+                </button>
+              )}
+            </div>
+          </div>
+        </SheetDialog>
+      )}
+
+      {/* Interactive Group Quick Drawer */}
+      {selectedGroup && (
+        <SheetDialog title={selectedGroup.name} onClose={() => setSelectedGroup(null)}>
+          <div className="space-y-4 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-primary truncate text-base font-bold">{selectedGroup.name}</h2>
+                {selectedGroup.description && (
+                  <p className="text-muted truncate text-xs">{selectedGroup.description}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to={`/groups/${selectedGroup.id}`}
+                  onClick={() => setSelectedGroup(null)}
+                  className="chip text-[11px] font-semibold text-[rgb(var(--color-accent-text))]"
+                >
+                  Open group →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroup(null)}
+                  className="btn-ghost min-h-9 rounded-full p-1.5"
+                  aria-label="Close group quick drawer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {groupBalancesLoading ? (
+              <div className="flex justify-center py-4">
+                <Spinner size={20} />
+              </div>
+            ) : groupBalances.length === 0 ? (
+              <div className="rounded-2xl border border-[var(--surface-glass-border)] bg-[var(--surface-control)] p-4 text-center">
+                <p className="text-secondary text-xs">Everyone in this group is settled up!</p>
+              </div>
+            ) : (
+              <div className="card overflow-hidden p-0">
+                {groupBalances.map((gb) => (
+                  <div key={gb.other_user_id} className="list-item py-2.5">
+                    <Avatar src={gb.avatar_url} name={gb.display_name} size={30} />
+                    <span className="text-primary min-w-0 flex-1 truncate text-xs font-medium">
+                      {gb.display_name}
+                    </span>
+                    <span
+                      className={`text-xs font-semibold tabular-nums ${
+                        gb.net_paise < 0
+                          ? 'text-[rgb(var(--color-negative))]'
+                          : 'text-[rgb(var(--color-positive))]'
+                      }`}
+                    >
+                      {gb.net_paise < 0
+                        ? `You owe ${formatINR(Math.abs(gb.net_paise))}`
+                        : `Owes you ${formatINR(gb.net_paise)}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <Link
+                to={`/groups/${selectedGroup.id}`}
+                onClick={() => setSelectedGroup(null)}
+                className="btn-secondary flex-1 text-xs"
+              >
+                View details
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  const gId = selectedGroup.id;
+                  setSelectedGroup(null);
+                  window.dispatchEvent(
+                    new CustomEvent('fs:open-quick-split', { detail: { groupId: gId } })
+                  );
+                }}
+                className="btn-primary flex-1 text-xs"
+              >
+                <Plus size={14} /> Add group bill
+              </button>
+            </div>
+          </div>
+        </SheetDialog>
+      )}
     </div>
   );
 }
