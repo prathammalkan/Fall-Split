@@ -302,13 +302,13 @@ export function AuthCallbackPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
-        <div className="w-full max-w-sm">
+      <div className="flex min-h-[100dvh] items-center justify-center px-4 py-8">
+        <div className="card-elevated w-full max-w-sm rounded-3xl p-6 sm:p-7">
           <ErrorMessage message={error} />
 
           {isExpired && (
-            <div className="bg-secondary border-app mt-4 rounded-lg border p-4">
-              <h2 className="text-secondary mb-1 text-sm font-medium">
+            <div className="mt-4 rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.5)] p-4">
+              <h2 className="text-primary mb-1 text-sm font-semibold">
                 Request a new verification link
               </h2>
               <p className="text-muted mb-3 text-xs">
@@ -328,14 +328,17 @@ export function AuthCallbackPage() {
 
               <form onSubmit={handleResend} className="space-y-3" noValidate>
                 <div className="relative">
-                  <Mail size={16} className="text-muted absolute top-1/2 left-3 -translate-y-1/2" />
+                  <Mail
+                    size={16}
+                    className="text-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
+                  />
                   <input
                     type="email"
                     value={resendEmail}
                     onChange={(e) => setResendEmail(e.target.value)}
                     placeholder="you@example.com"
                     required
-                    className="input pl-9 text-sm"
+                    className="input pl-10 text-sm"
                     aria-label="Email address for verification"
                   />
                 </div>

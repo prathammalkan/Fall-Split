@@ -773,20 +773,20 @@ export function GroupDetailPage() {
           aria-label="Loading group details"
         >
           <div className="card space-y-3">
-            <div className="bg-tertiary h-4 w-32 animate-pulse rounded" />
-            <div className="bg-tertiary h-8 w-44 animate-pulse rounded" />
-            <div className="bg-tertiary h-3 w-28 animate-pulse rounded" />
+            <div className="skeleton h-4 w-32" />
+            <div className="skeleton h-8 w-44" />
+            <div className="skeleton h-3 w-28" />
           </div>
           <div className="card space-y-2">
-            <div className="bg-tertiary h-4 w-24 animate-pulse rounded" />
+            <div className="skeleton h-4 w-24" />
             <div className="flex gap-2">
-              <div className="bg-tertiary h-8 w-24 animate-pulse rounded-full" />
-              <div className="bg-tertiary h-8 w-24 animate-pulse rounded-full" />
+              <div className="skeleton h-8 w-24 rounded-full" />
+              <div className="skeleton h-8 w-24 rounded-full" />
             </div>
           </div>
           <div className="card space-y-3">
-            <div className="bg-tertiary h-10 w-full animate-pulse rounded" />
-            <div className="bg-tertiary h-10 w-full animate-pulse rounded" />
+            <div className="skeleton h-10 w-full" />
+            <div className="skeleton h-10 w-full" />
           </div>
         </div>
       </div>

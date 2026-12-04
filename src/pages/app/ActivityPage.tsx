@@ -818,16 +818,15 @@ export function ActivityPage() {
         {!selectMode && (
           <div className="mb-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-2">
+              <div className="segmented grid-cols-3">
                 {(['all', 'expenses', 'settlements'] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
+                    aria-pressed={filter === f}
                     onClick={() => setFilter(f)}
-                    className={`rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
-                      filter === f
-                        ? 'bg-[rgb(var(--color-accent))] text-white'
-                        : 'bg-tertiary text-secondary'
+                    className={`segmented-item px-3 ${
+                      filter === f ? 'segmented-item-active' : 'text-secondary'
                     }`}
                   >
                     {f.charAt(0).toUpperCase() + f.slice(1)}
@@ -838,10 +837,10 @@ export function ActivityPage() {
                 type="button"
                 onClick={() => setShowInsights((prev) => !prev)}
                 aria-expanded={showInsights}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`chip inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${
                   showInsights
-                    ? 'bg-[rgb(var(--color-accent))] text-white'
-                    : 'bg-tertiary text-secondary'
+                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white'
+                    : ''
                 }`}
               >
                 <BarChart3 size={14} aria-hidden="true" />

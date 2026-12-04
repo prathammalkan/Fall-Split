@@ -61,15 +61,17 @@ export function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
-        <div className="w-full max-w-sm text-center">
-          <CheckCircle size={48} className="mx-auto mb-4 text-[rgb(var(--color-positive))]" />
-          <h1 className="text-primary mb-2 text-xl font-bold">Check your email</h1>
-          <p className="text-secondary mb-6 text-sm">
-            If an account exists for <strong>{getValues('email')}</strong>, you'll receive a
-            password reset link.
+      <div className="flex min-h-[100dvh] items-center justify-center px-4 py-8">
+        <div className="card-elevated w-full max-w-sm rounded-3xl p-6 text-center sm:p-7">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[rgb(var(--color-positive)/0.12)] ring-1 ring-[rgb(var(--color-positive)/0.25)]">
+            <CheckCircle size={28} className="text-[rgb(var(--color-positive))]" />
+          </div>
+          <h1 className="text-primary mb-2 text-xl font-bold tracking-tight">Check your email</h1>
+          <p className="text-secondary mb-6 text-sm leading-relaxed">
+            If an account exists for <strong className="text-primary">{getValues('email')}</strong>,
+            you'll receive a password reset link.
           </p>
-          <Link to="/login" className="btn-primary block w-full text-center">
+          <Link to="/login" className="btn-primary w-full text-center">
             Back to sign in
           </Link>
         </div>
@@ -78,49 +80,64 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <Logo size={36} className="mx-auto mb-4" />
-          <h1 className="text-primary text-xl font-bold">Forgot password</h1>
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-8">
+      <div className="w-full max-w-[390px]">
+        <div className="mb-6 text-center">
+          <Logo size={40} className="mx-auto mb-3 shadow-md" />
+          <h1 className="text-primary text-2xl font-extrabold tracking-tight">Forgot password</h1>
           <p className="text-muted mt-1 text-sm">We'll send a reset link</p>
         </div>
 
-        {error && <ErrorMessage message={error} />}
-
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div>
-            <label htmlFor="email" className="text-secondary mb-1 block text-sm font-medium">
-              Email
-            </label>
-            <div className="relative">
-              <Mail size={16} className="text-muted absolute top-1/2 left-3 -translate-y-1/2" />
-              <input
-                {...register('email')}
-                id="email"
-                type="email"
-                autoComplete="email"
-                className="input pl-9"
-                placeholder="you@example.com"
-              />
+        <div className="card-elevated rounded-3xl p-5 sm:p-6">
+          {error && (
+            <div className="mb-4">
+              <ErrorMessage message={error} />
             </div>
-            {errors.email && (
-              <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
-                {errors.email.message}
-              </p>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="btn-primary w-full"
-            disabled={isSubmitting || cooldown > 0}
-          >
-            {isSubmitting ? <Spinner size={18} /> : null}
-            {cooldown > 0 ? `Wait ${cooldown}s` : 'Send reset link'}
-          </button>
-        </form>
+          )}
 
-        <Link to="/login" className="text-muted mt-6 block text-center text-sm hover:underline">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            <div>
+              <label
+                htmlFor="email"
+                className="text-secondary mb-1 block text-xs font-semibold tracking-wide uppercase"
+              >
+                Email
+              </label>
+              <div className="relative">
+                <Mail
+                  size={16}
+                  className="text-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
+                />
+                <input
+                  {...register('email')}
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  className="input pl-10"
+                  placeholder="you@example.com"
+                />
+              </div>
+              {errors.email && (
+                <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
+                  {errors.email.message}
+                </p>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="btn-primary w-full"
+              disabled={isSubmitting || cooldown > 0}
+            >
+              {isSubmitting ? <Spinner size={18} /> : null}
+              {cooldown > 0 ? `Wait ${cooldown}s` : 'Send reset link'}
+            </button>
+          </form>
+        </div>
+
+        <Link
+          to="/login"
+          className="text-muted mt-6 block text-center text-sm font-medium hover:underline"
+        >
           ← Back to sign in
         </Link>
       </div>

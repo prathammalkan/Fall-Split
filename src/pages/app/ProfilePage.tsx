@@ -340,25 +340,29 @@ export function ProfilePage() {
           />
         )}
 
-        <div className="card mb-6 flex flex-col items-center gap-3">
-          <Avatar
-            src={profile?.avatar_url ?? null}
-            name={
-              deletionBlocked ? 'Deleted User' : (profile?.display_name ?? user?.email ?? 'User')
-            }
-            size={64}
-          />
+        <div className="card-elevated mb-6 flex flex-col items-center gap-3 text-center">
+          <div className="rounded-full p-1 ring-2 ring-[rgb(var(--color-accent)/0.22)]">
+            <Avatar
+              src={profile?.avatar_url ?? null}
+              name={
+                deletionBlocked ? 'Deleted User' : (profile?.display_name ?? user?.email ?? 'User')
+              }
+              size={68}
+            />
+          </div>
           <div className="text-center">
-            <p className="text-primary font-semibold">
+            <p className="text-primary text-lg font-bold tracking-tight">
               {deletionBlocked
                 ? 'Account deactivated'
                 : (profile?.display_name ?? 'Profile unavailable')}
             </p>
             {!deletionBlocked && profile && (
-              <p className="text-muted text-sm">@{profile.username}</p>
+              <p className="text-muted text-sm font-medium">@{profile.username}</p>
             )}
             {!deletionBlocked && profile?.bio && (
-              <p className="text-secondary mt-1 text-sm">{profile.bio}</p>
+              <p className="text-secondary mt-1.5 max-w-xs text-sm leading-relaxed">
+                {profile.bio}
+              </p>
             )}
           </div>
           {!deletionBlocked && profile && (
@@ -370,7 +374,7 @@ export function ProfilePage() {
                   setEditMode(true);
                 }
               }}
-              className="btn-secondary"
+              className="btn-secondary min-h-9 px-4 py-1.5 text-xs font-semibold"
             >
               {editMode ? 'Cancel' : 'Edit profile'}
             </button>

@@ -146,21 +146,15 @@ export function GroupsPage() {
           />
         ) : (
           <div className="space-y-3">
-            {/* On-device Active / Archived filter pills */}
-            <div
-              className="flex items-center gap-2"
-              role="tablist"
-              aria-label="Group status filter"
-            >
+            {/* On-device Active / Archived segmented control */}
+            <div className="segmented grid-cols-2" role="tablist" aria-label="Group status filter">
               <button
                 type="button"
                 role="tab"
                 aria-selected={statusFilter === 'active'}
                 onClick={() => setStatusFilter('active')}
-                className={`chip cursor-pointer transition-colors ${
-                  statusFilter === 'active'
-                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]'
-                    : ''
+                className={`segmented-item flex items-center justify-center gap-1.5 ${
+                  statusFilter === 'active' ? 'segmented-item-active' : 'text-secondary'
                 }`}
               >
                 Active ({activeGroups.length})
@@ -170,10 +164,8 @@ export function GroupsPage() {
                 role="tab"
                 aria-selected={statusFilter === 'archived'}
                 onClick={() => setStatusFilter('archived')}
-                className={`chip cursor-pointer transition-colors ${
-                  statusFilter === 'archived'
-                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]'
-                    : ''
+                className={`segmented-item flex items-center justify-center gap-1.5 ${
+                  statusFilter === 'archived' ? 'segmented-item-active' : 'text-secondary'
                 }`}
               >
                 <Archive size={12} aria-hidden="true" />

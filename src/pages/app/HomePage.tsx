@@ -500,36 +500,36 @@ export function HomePage() {
     : [];
 
   return (
-    <div className="page-content pb-[calc(9rem+env(safe-area-inset-bottom))]">
+    <div className="page-content pb-[calc(9.5rem+env(safe-area-inset-bottom))]">
       {/* Header */}
-      <header className="mb-6 flex items-center justify-between">
+      <header className="mb-5 flex items-center justify-between gap-2">
         <LogoFull />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 rounded-full border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-1 shadow-xs">
           <Link
             to="/settlements"
-            className="btn-ghost rounded-full p-2"
+            className="btn-ghost min-h-9 rounded-full px-2.5 py-1.5"
             aria-label="Paid, received, and pending payments"
             title="Payments"
           >
-            <Handshake size={20} />
+            <Handshake size={18} />
           </Link>
           <button
             onClick={() => void loadHomeData(true)}
-            className="btn-ghost rounded-full p-2"
+            className="btn-ghost min-h-9 rounded-full px-2.5 py-1.5"
             aria-label="Refresh balances"
             disabled={isLoading || refreshing}
           >
-            <RefreshCw size={18} className={isLoading || refreshing ? 'animate-spin' : ''} />
+            <RefreshCw size={17} className={isLoading || refreshing ? 'animate-spin' : ''} />
           </button>
           <Link
             to="/notifications"
-            className="btn-ghost relative rounded-full p-2"
+            className="btn-ghost relative min-h-9 rounded-full px-2.5 py-1.5"
             aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
           >
-            <Bell size={20} aria-hidden="true" />
+            <Bell size={18} aria-hidden="true" />
             {unreadCount > 0 && (
               <span
-                className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[rgb(var(--color-accent))] text-[10px] font-bold text-white"
+                className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[rgb(var(--color-accent))] px-1 text-[10px] font-bold text-white ring-2 ring-[rgb(var(--color-bg-secondary))]"
                 aria-hidden="true"
               >
                 {unreadCount > 9 ? '9+' : unreadCount}
@@ -639,39 +639,110 @@ export function HomePage() {
 
       {/* Balance hero card */}
       {!isLoading && !hasError && data && (data.owedToPaise > 0 || data.owingPaise > 0) && (
-        <div className="balance-hero mb-6" aria-label="Overall balance summary" aria-live="polite">
-          <div
-            className="absolute -top-8 -right-8 h-40 w-40 rounded-full bg-white/10"
-            aria-hidden="true"
-          />
-          <div
-            className="absolute -right-4 -bottom-10 h-28 w-28 rounded-full bg-white/5"
-            aria-hidden="true"
-          />
+        <div className="balance-hero mb-4" aria-label="Overall balance summary" aria-live="polite">
           <div className="relative">
-            <p className="mb-1 text-xs font-semibold tracking-wider text-white/75 uppercase">
-              Net balance
-            </p>
-            <p className="mb-1 text-2xl leading-tight font-bold text-white tabular-nums">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold tracking-[0.12em] text-white/75 uppercase">
+                Net balance
+              </p>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-xs ${
+                  data.netPaise > 0
+                    ? 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-300/30'
+                    : data.netPaise < 0
+                      ? 'bg-rose-400/20 text-rose-100 ring-1 ring-rose-300/30'
+                      : 'bg-white/15 text-white'
+                }`}
+              >
+                {data.netPaise > 0 ? 'In your favor' : data.netPaise < 0 ? 'Net due' : 'Balanced'}
+              </span>
+            </div>
+            <p className="mb-1 text-3xl leading-tight font-extrabold tracking-tight text-white tabular-nums">
               {netHeadline}
             </p>
-            <p className="mb-4 max-w-sm text-sm leading-snug text-white/85">{summaryHeadline}</p>
-            <div className="flex gap-6">
+            <p className="mb-5 max-w-sm text-sm leading-snug text-white/80">{summaryHeadline}</p>
+
+            {/* Proportion visual bar */}
+            <div
+              className="mb-4 flex h-1.5 w-full overflow-hidden rounded-full bg-white/15"
+              aria-hidden="true"
+            >
+              <div
+                className="h-full bg-emerald-400 transition-all duration-300"
+                style={{
+                  width: `${Math.round(
+                    (data.owedToPaise / Math.max(1, data.owedToPaise + data.owingPaise)) * 100
+                  )}%`,
+                }}
+              />
+              <div
+                className="h-full bg-rose-400 transition-all duration-300"
+                style={{
+                  width: `${Math.round(
+                    (data.owingPaise / Math.max(1, data.owedToPaise + data.owingPaise)) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-black/25 p-3 ring-1 ring-white/10 backdrop-blur-xs">
               <div className="stat-item">
-                <p className="mb-0.5 text-xs text-white/60">You need to pay</p>
-                <p className="text-lg font-bold text-white tabular-nums">
+                <p className="mb-0.5 text-[11px] font-medium text-white/65">You need to pay</p>
+                <p className="text-base font-bold text-rose-200 tabular-nums sm:text-lg">
                   {formatINR(data.owingPaise)}
                 </p>
               </div>
-              <div className="w-px bg-white/20" />
-              <div className="stat-item">
-                <p className="mb-0.5 text-xs text-white/60">You should receive</p>
-                <p className="text-lg font-bold text-white tabular-nums">
+              <div className="stat-item border-l border-white/15 pl-3">
+                <p className="mb-0.5 text-[11px] font-medium text-white/65">You should receive</p>
+                <p className="text-base font-bold text-emerald-200 tabular-nums sm:text-lg">
                   {formatINR(data.owedToPaise)}
                 </p>
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Quick actions shortcut bar */}
+      {!isLoading && !hasError && !isEmpty && (
+        <div className="mb-6 grid grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/expenses/new')}
+            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.14)] text-[rgb(var(--color-accent-text))]">
+              <Plus size={16} aria-hidden="true" />
+            </span>
+            <span className="text-primary text-[11px] font-semibold">Add bill</span>
+          </button>
+          <Link
+            to="/settlements"
+            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[rgb(var(--color-positive)/0.14)] text-[rgb(var(--color-positive))]">
+              <Handshake size={16} aria-hidden="true" />
+            </span>
+            <span className="text-primary text-[11px] font-semibold">Settle</span>
+          </Link>
+          <Link
+            to="/groups"
+            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
+          >
+            <span className="bg-tertiary text-primary flex h-8 w-8 items-center justify-center rounded-xl">
+              <Layers size={16} aria-hidden="true" />
+            </span>
+            <span className="text-primary text-[11px] font-semibold">Groups</span>
+          </Link>
+          <Link
+            to="/activity"
+            className="card-interactive flex flex-col items-center gap-1.5 px-2 py-3 text-center"
+          >
+            <span className="bg-tertiary text-primary flex h-8 w-8 items-center justify-center rounded-xl">
+              <Activity size={16} aria-hidden="true" />
+            </span>
+            <span className="text-primary text-[11px] font-semibold">Activity</span>
+          </Link>
         </div>
       )}
 
@@ -978,43 +1049,30 @@ export function HomePage() {
       {!isLoading && isEmpty && !hasError && (
         <div className="space-y-4">
           {/* Hero welcome card */}
-          <div
-            className="relative overflow-hidden rounded-2xl p-6"
-            style={{
-              background:
-                'linear-gradient(135deg, rgb(var(--color-accent)) 0%, rgb(249 115 22 / 0.75) 100%)',
-            }}
-            aria-label="Welcome to Fall Split"
-          >
-            <div
-              className="absolute -top-8 -right-8 h-40 w-40 rounded-full bg-white/10"
-              aria-hidden="true"
-            />
-            <div
-              className="absolute -right-4 -bottom-10 h-28 w-28 rounded-full bg-white/5"
-              aria-hidden="true"
-            />
+          <div className="balance-hero" aria-label="Welcome to Fall Split">
             <div className="relative">
-              <p className="mb-1 text-sm font-semibold text-white/80">Welcome to Fall Split</p>
-              <h2 className="mb-2 text-xl leading-tight font-black text-white">
+              <span className="mb-2 inline-flex items-center rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/90">
+                Welcome to Fall Split
+              </span>
+              <h2 className="mb-2 text-2xl leading-tight font-black tracking-tight text-white">
                 Split bills fairly,
                 <br />
                 settle up fast.
               </h2>
-              <p className="mb-5 max-w-xs text-sm text-white/75">
+              <p className="mb-5 max-w-xs text-sm text-white/80">
                 Add friends, record shared expenses, and track who owes what — all in one place.
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 <Link
                   to="/friends"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-[rgb(var(--color-accent))] transition-opacity hover:opacity-90 active:scale-95"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[rgb(var(--color-accent))] shadow-xs transition-all hover:opacity-95 active:scale-95"
                 >
                   <Users size={15} />
                   Add a friend
                 </Link>
                 <button
                   onClick={() => navigate('/expenses/new')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/20 px-4 py-2 text-sm font-semibold text-white transition-opacity hover:bg-white/30 active:scale-95"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-xs transition-all hover:bg-white/25 active:scale-95"
                 >
                   <Plus size={15} />
                   Add expense
@@ -1144,7 +1202,7 @@ export function HomePage() {
       {/* Add expense FAB */}
       <button
         onClick={() => navigate('/expenses/new')}
-        className="btn-primary fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 rounded-full px-5 py-3 shadow-lg"
+        className="btn-primary btn-fab fixed right-4 bottom-[calc(74px+env(safe-area-inset-bottom))] z-30 rounded-full px-5 py-3"
         aria-label="Add expense"
       >
         <Plus size={20} aria-hidden="true" /> Add expense

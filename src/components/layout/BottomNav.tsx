@@ -72,7 +72,7 @@ export function BottomNav() {
               onPointerDown={warmChunk}
               onTouchStart={warmChunk}
               onMouseEnter={warmChunk}
-              className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 px-3 py-2.5 transition-transform duration-75 active:scale-95 ${
+              className={`group flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-2 py-2 transition-transform duration-100 active:scale-95 ${
                 isActive
                   ? 'text-[rgb(var(--color-accent-text))]'
                   : 'text-muted hover:text-secondary'
@@ -80,8 +80,18 @@ export function BottomNav() {
               aria-label={label}
               aria-current={isActive ? 'page' : undefined}
             >
-              <Icon size={22} strokeWidth={isActive ? 2.5 : 1.75} aria-hidden="true" />
-              <span className={`text-[10px] font-medium ${isActive ? 'font-semibold' : ''}`}>
+              <span
+                className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[rgb(var(--color-accent)/0.14)]'
+                    : 'group-hover:bg-[rgb(var(--color-bg-tertiary)/0.8)]'
+                }`}
+              >
+                <Icon size={20} strokeWidth={isActive ? 2.4 : 1.75} aria-hidden="true" />
+              </span>
+              <span
+                className={`text-[11px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}
+              >
                 {label}
               </span>
             </NavLink>

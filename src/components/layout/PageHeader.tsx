@@ -23,23 +23,23 @@ export function PageHeader({ title, subtitle, back, actions }: PageHeaderProps) 
   };
 
   return (
-    <header className="bg-app border-app sticky top-[env(safe-area-inset-top)] z-30 border-b">
+    <header className="sticky top-[env(safe-area-inset-top)] z-30 border-b border-[rgb(var(--color-border)/0.8)] bg-[rgb(var(--color-bg)/0.85)] backdrop-blur-xl backdrop-saturate-150">
       <div className="flex items-center gap-3 px-4 py-3">
         {back && (
           <button
             type="button"
             onClick={handleBack}
-            className="btn-ghost -ml-2 min-h-10 min-w-10 rounded-full p-2"
+            className="btn-ghost -ml-1.5 min-h-10 min-w-10 rounded-full p-2"
             aria-label="Go back"
           >
             <ArrowLeft size={20} aria-hidden="true" />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-primary truncate text-base font-semibold">{title}</h1>
+          <h1 className="text-primary truncate text-[17px] font-bold tracking-tight">{title}</h1>
           {subtitle && <p className="text-muted truncate text-xs">{subtitle}</p>}
         </div>
-        {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {actions && <div className="flex items-center gap-1.5">{actions}</div>}
       </div>
     </header>
   );

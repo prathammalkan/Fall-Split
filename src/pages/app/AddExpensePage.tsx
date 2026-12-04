@@ -1716,10 +1716,13 @@ export function AddExpensePage() {
             </div>
           )}
 
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label htmlFor="expense-amount" className="text-muted block text-xs">
-                Amount (supports +, -, *, /, %)
+          <div className="card-elevated space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="expense-amount"
+                className="text-muted block text-[11px] font-bold tracking-wider uppercase"
+              >
+                Amount (+ - * / %)
               </label>
               <span aria-live="polite">{renderNetImpactPill(netImpactPaise)}</span>
             </div>
@@ -1727,10 +1730,10 @@ export function AddExpensePage() {
               id="expense-amount"
               value={amountStr}
               onChange={setAmountStr}
-              className="h-14 text-2xl font-bold"
+              className="h-14 text-3xl font-extrabold tracking-tight"
               placeholder="0.00"
             />
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {QUICK_AMOUNTS.map((amt) => (
                 <button
                   key={amt}
@@ -2124,7 +2127,7 @@ export function AddExpensePage() {
 
           {error && <ErrorMessage message={error} />}
 
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="sticky bottom-0 z-20 -mx-4 flex flex-col gap-2 border-t border-[rgb(var(--color-border)/0.85)] bg-[rgb(var(--color-bg)/0.9)] px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-xl sm:flex-row">
             <button
               type="button"
               onClick={() => {
@@ -2208,12 +2211,13 @@ export function AddExpensePage() {
         {contactsError && (
           <ErrorMessage message={contactsError} retry={() => void loadContacts()} />
         )}
-        <div className="card space-y-2 text-center">
-          <p className="text-primary text-2xl font-bold tabular-nums">
+        <div className="card-elevated space-y-2 text-center">
+          <p className="text-muted text-[11px] font-bold tracking-wider uppercase">Total split</p>
+          <p className="text-primary text-3xl font-black tracking-tight tabular-nums">
             {formatINR(effectiveTotalPaise)}
           </p>
-          <p className="text-muted text-sm">{title}</p>
-          <div className="flex justify-center">{renderNetImpactPill(netImpactPaise)}</div>
+          <p className="text-secondary text-sm font-medium">{title}</p>
+          <div className="flex justify-center pt-1">{renderNetImpactPill(netImpactPaise)}</div>
           {splitMethod === 'itemized' &&
             payers.length > 1 &&
             !payerMatchesEffective &&
@@ -2238,7 +2242,11 @@ export function AddExpensePage() {
               type="button"
               aria-pressed={splitMethod === m.value}
               onClick={() => setSplitMethod(m.value)}
-              className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${splitMethod === m.value ? 'bg-[rgb(var(--color-accent))] text-white' : 'bg-tertiary text-secondary'}`}
+              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all duration-150 active:scale-[0.97] ${
+                splitMethod === m.value
+                  ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white shadow-sm'
+                  : 'text-secondary border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] hover:border-[rgb(var(--color-accent)/0.4)]'
+              }`}
             >
               {m.label}
             </button>
@@ -2554,15 +2562,17 @@ export function AddExpensePage() {
 
         {error && <ErrorMessage message={error} />}
 
-        <button
-          type="button"
-          onClick={() => handleOpenConfirmation()}
-          className="btn-primary w-full"
-          disabled={saving || contactsLoading || !!contactsError || !reconciled}
-        >
-          {saving ? <Spinner size={18} /> : null}
-          Save expense
-        </button>
+        <div className="sticky bottom-0 z-20 -mx-4 border-t border-[rgb(var(--color-border)/0.85)] bg-[rgb(var(--color-bg)/0.9)] px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
+          <button
+            type="button"
+            onClick={() => handleOpenConfirmation()}
+            className="btn-primary w-full"
+            disabled={saving || contactsLoading || !!contactsError || !reconciled}
+          >
+            {saving ? <Spinner size={18} /> : null}
+            Save expense
+          </button>
+        </div>
       </div>
       {renderConfirmModal()}
     </div>

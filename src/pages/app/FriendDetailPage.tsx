@@ -591,8 +591,10 @@ export function FriendDetailPage() {
       />
       <div className="page-content space-y-4 pt-4">
         {/* Profile card */}
-        <div className="card flex flex-col items-center gap-3">
-          <Avatar src={friendProfile.avatar_url} name={friendProfile.display_name} size={64} />
+        <div className="card-elevated flex flex-col items-center gap-3 text-center">
+          <div className="rounded-full p-1 ring-2 ring-[rgb(var(--color-accent)/0.22)]">
+            <Avatar src={friendProfile.avatar_url} name={friendProfile.display_name} size={68} />
+          </div>
           <div className="text-center">
             <p className="text-primary font-semibold">{friendProfile.display_name}</p>
             <p className="text-muted text-sm">@{friendProfile.username}</p>

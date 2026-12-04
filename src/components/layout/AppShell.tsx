@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {!isOnline && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
         >
           <span className="inline-flex items-center gap-1.5">
             <WifiOff size={14} aria-hidden="true" />
@@ -64,7 +64,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && syncError && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
         >
           <span className="inline-flex items-center gap-1.5">
             <AlertCircle size={14} aria-hidden="true" />
@@ -92,7 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && !syncError && pendingCount > 0 && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
@@ -119,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && !syncError && conflictCount > 0 && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <Inbox size={13} aria-hidden="true" />

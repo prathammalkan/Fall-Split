@@ -586,24 +586,23 @@ export function ExpenseDetailPage() {
       <div className="page-content space-y-4 pt-4">
         {deleteError && <ErrorMessage message={deleteError} />}
 
-        {/* Expense Header Card */}
-        <div className="card">
+        {/* Expense Header Ticket Card */}
+        <div className="card-elevated relative overflow-hidden">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-primary text-xl font-bold">{expense.title}</h1>
                 {expense.status === 'pending_approval' && (
-                  <span className="badge-pending inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium">
+                  <span className="badge-pending inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
                     <Clock size={12} /> Pending Approval
                   </span>
                 )}
                 {expense.status === 'disputed' && (
-                  <span className="badge-negative inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium">
+                  <span className="badge-negative inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
                     <AlertTriangle size={12} /> Disputed
                   </span>
                 )}
                 {(expense.status === 'confirmed' || expense.status === 'active') && (
-                  <span className="badge-positive inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium">
+                  <span className="badge-positive inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
                     <Check size={12} /> Confirmed
                   </span>
                 )}
@@ -612,30 +611,38 @@ export function ExpenseDetailPage() {
                     Cancelled
                   </span>
                 )}
+                {expense.category && (
+                  <span className="chip px-2.5 py-0.5 text-[11px]">{expense.category}</span>
+                )}
               </div>
+              <h1 className="text-primary mt-2 text-2xl font-extrabold tracking-tight">
+                {expense.title}
+              </h1>
               {expense.description && (
                 <p className="text-muted mt-1 text-sm">{expense.description}</p>
               )}
               {group && (
                 <Link
                   to={`/groups/${group.id}`}
-                  className="text-secondary mt-1 inline-flex items-center gap-1 text-xs hover:underline"
+                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
                 >
                   {group.name} <ChevronRight size={12} />
                 </Link>
               )}
             </div>
             <div className="text-right">
-              <p className="text-primary text-2xl font-bold tabular-nums">
+              <p className="text-primary text-2xl font-black tracking-tight tabular-nums sm:text-3xl">
                 {formatINR(expense.amount_paise)}
               </p>
-              <p className="text-muted text-xs">{expense.currency}</p>
+              <p className="text-muted text-[11px] font-semibold tracking-wider uppercase">
+                {expense.currency}
+              </p>
             </div>
           </div>
-          <div className="divider mt-4 grid grid-cols-2 gap-3 border-t pt-4">
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-dashed border-[rgb(var(--color-border))] pt-4">
             <div>
-              <p className="text-muted text-xs">Date</p>
-              <p className="text-primary text-sm">
+              <p className="text-muted text-[11px] font-semibold tracking-wide uppercase">Date</p>
+              <p className="text-primary mt-0.5 text-sm font-medium">
                 {format(
                   parseLocalDate(expense.expense_date) ?? new Date(expense.expense_date),
                   'MMM d, yyyy'
@@ -643,21 +650,17 @@ export function ExpenseDetailPage() {
               </p>
             </div>
             <div>
-              <p className="text-muted text-xs">Split</p>
-              <p className="text-primary text-sm">
+              <p className="text-muted text-[11px] font-semibold tracking-wide uppercase">Split</p>
+              <p className="text-primary mt-0.5 text-sm font-medium">
                 {splitMethodLabels[expense.split_method] ?? expense.split_method}
               </p>
             </div>
-            {expense.category && (
-              <div>
-                <p className="text-muted text-xs">Category</p>
-                <p className="text-primary text-sm">{expense.category}</p>
-              </div>
-            )}
             {expense.notes && (
               <div className="col-span-2">
-                <p className="text-muted text-xs">Notes</p>
-                <p className="text-primary text-sm">{expense.notes}</p>
+                <p className="text-muted text-[11px] font-semibold tracking-wide uppercase">
+                  Notes
+                </p>
+                <p className="text-secondary mt-0.5 text-sm leading-relaxed">{expense.notes}</p>
               </div>
             )}
           </div>
