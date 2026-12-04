@@ -33,13 +33,98 @@ export interface SubscribePushOptions {
 const PLACEHOLDER_VAPID_KEYS = new Set(['your-vapid-public-key', 'changeme', 'placeholder']);
 const BASE64URL_RE = /^[A-Za-z0-9_-]+=*$/;
 
-function getConfiguredVapidKey(override?: string): string {
-  const raw =
-    override ??
-    ((import.meta.env as Record<string, unknown> | undefined)?.['VITE_VAPID_PUBLIC_KEY'] as
-      string | undefined) ??
-    '';
+let cachedVapidPublicKey: string | null = null;
+let pendingVapidPromise: Promise<string | null> | null = null;
+
+function getEnvString(key: string): string {
+  const raw = (import.meta.env as Record<string, unknown> | undefined)?.[key];
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function isPlaceholderOrEmpty(key: string): boolean {
+  return !key || PLACEHOLDER_VAPID_KEYS.has(key.toLowerCase());
+}
+
+function isValidVapidKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (isPlaceholderOrEmpty(trimmed)) {
+    return false;
+  }
+  try {
+    const decoded = urlBase64ToUint8Array(trimmed);
+    return decoded.byteLength > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clear the in-memory VAPID public key cache (primarily for unit tests).
+ */
+export function resetVapidKeyCache(): void {
+  cachedVapidPublicKey = null;
+  pendingVapidPromise = null;
+}
+
+/**
+ * Resolve the VAPID public key from `VITE_VAPID_PUBLIC_KEY` or dynamically
+ * from `GET ${VITE_SUPABASE_URL}/functions/v1/send-web-push`, caching a valid
+ * resolved key in memory for the current runtime session.
+ */
+export async function resolveVapidPublicKey(): Promise<string | null> {
+  const envKey = getEnvString('VITE_VAPID_PUBLIC_KEY');
+  if (isValidVapidKey(envKey)) {
+    return envKey;
+  }
+  if (!isPlaceholderOrEmpty(envKey)) {
+    return null;
+  }
+  if (cachedVapidPublicKey !== null) {
+    return cachedVapidPublicKey;
+  }
+  if (pendingVapidPromise !== null) {
+    return pendingVapidPromise;
+  }
+
+  const supabaseUrl = getEnvString('VITE_SUPABASE_URL').replace(/\/+$/, '');
+  if (!supabaseUrl || typeof fetch !== 'function') {
+    return null;
+  }
+
+  const anonKey = getEnvString('VITE_SUPABASE_ANON_KEY');
+  const endpoint = `${supabaseUrl}/functions/v1/send-web-push`;
+
+  pendingVapidPromise = (async () => {
+    try {
+      const response = await fetch(endpoint, {
+        method: 'GET',
+        ...(anonKey
+          ? {
+              headers: {
+                apikey: anonKey,
+                Authorization: `Bearer ${anonKey}`,
+              },
+            }
+          : {}),
+      });
+      if (!response?.ok) {
+        return null;
+      }
+      const payload = (await response.json()) as { publicKey?: unknown } | null;
+      const publicKey = typeof payload?.publicKey === 'string' ? payload.publicKey.trim() : '';
+      if (!isValidVapidKey(publicKey)) {
+        return null;
+      }
+      cachedVapidPublicKey = publicKey;
+      return publicKey;
+    } catch {
+      return null;
+    } finally {
+      pendingVapidPromise = null;
+    }
+  })();
+
+  return pendingVapidPromise;
 }
 
 /**
@@ -95,19 +180,21 @@ export function getNotificationPermissionState(): PushPermissionState {
 }
 
 /**
- * Check whether a non-placeholder, valid base64url VAPID public key is configured.
+ * Check whether a non-placeholder, valid base64url VAPID public key is configured
+ * via environment variable, resolved runtime cache, or explicit override.
  */
 export function isWebPushConfigured(vapidPublicKey?: string): boolean {
-  const key = getConfiguredVapidKey(vapidPublicKey);
-  if (!key || PLACEHOLDER_VAPID_KEYS.has(key.toLowerCase())) {
-    return false;
+  if (vapidPublicKey !== undefined) {
+    return isValidVapidKey(vapidPublicKey);
   }
-  try {
-    const decoded = urlBase64ToUint8Array(key);
-    return decoded.byteLength > 0;
-  } catch {
-    return false;
+  const envKey = getEnvString('VITE_VAPID_PUBLIC_KEY');
+  if (isValidVapidKey(envKey)) {
+    return true;
   }
+  if (isPlaceholderOrEmpty(envKey) && cachedVapidPublicKey !== null) {
+    return isValidVapidKey(cachedVapidPublicKey);
+  }
+  return false;
 }
 
 async function resolveAuthenticatedUserId(explicitUserId?: string): Promise<string | null> {
@@ -163,7 +250,10 @@ export async function subscribeBrowserPush(
       };
     }
 
-    const vapidKey = getConfiguredVapidKey(normalizedOptions.vapidPublicKey);
+    const vapidKey =
+      normalizedOptions.vapidPublicKey !== undefined
+        ? normalizedOptions.vapidPublicKey.trim()
+        : ((await resolveVapidPublicKey()) ?? '');
     if (!isWebPushConfigured(vapidKey)) {
       return {
         ok: false,
@@ -336,6 +426,143 @@ export async function unsubscribeBrowserPush(): Promise<PushActionResult> {
       ok: false,
       status: 'error',
       message: err instanceof Error ? err.message : 'Failed to disable push notifications.',
+    };
+  }
+}
+
+function toFriendlyPushTestError(rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('401') ||
+    lower.includes('unauthorized') ||
+    lower.includes('jwt') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('sign in')
+  ) {
+    return 'Please sign in again before sending a test alert.';
+  }
+  if (lower.includes('503') || lower.includes('not configured') || lower.includes('vapid')) {
+    return 'Web push notifications are not configured on the server yet.';
+  }
+  if (
+    lower.includes('404') ||
+    lower.includes('no active') ||
+    lower.includes('no push subscription') ||
+    lower.includes('subscription')
+  ) {
+    return 'No active push subscription found on this device. Enable push first.';
+  }
+  if (
+    lower.includes('failed to send a request') ||
+    lower.includes('network') ||
+    lower.includes('fetch') ||
+    lower.includes('abort')
+  ) {
+    return 'Could not reach the push notification service. Check your connection and try again.';
+  }
+  return rawMessage.trim() || 'Could not send a test notification. Please try again.';
+}
+
+async function extractInvokeErrorMessage(error: unknown): Promise<string> {
+  let message =
+    error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : '';
+
+  const context =
+    error && typeof error === 'object' && 'context' in error
+      ? (error as { context?: unknown }).context
+      : undefined;
+
+  if (
+    context &&
+    typeof context === 'object' &&
+    'json' in context &&
+    typeof context.json === 'function'
+  ) {
+    try {
+      const body = (await (context as { json: () => Promise<unknown> }).json()) as Record<
+        string,
+        unknown
+      > | null;
+      const bodyMsg =
+        typeof body?.['error'] === 'string'
+          ? body['error']
+          : typeof body?.['message'] === 'string'
+            ? body['message']
+            : '';
+      if (bodyMsg.trim()) {
+        message = bodyMsg.trim();
+      }
+    } catch {
+      // Ignore non-JSON error responses
+    }
+  }
+
+  return toFriendlyPushTestError(message);
+}
+
+/**
+ * Trigger a test push notification for the signed-in user via the `send-web-push`
+ * Supabase Edge Function. Never throws; always returns `{ ok, message }`.
+ */
+export async function sendTestPushNotification(): Promise<{ ok: boolean; message: string }> {
+  try {
+    const functionsClient = supabase?.functions ?? db?.functions;
+    if (!functionsClient || typeof functionsClient.invoke !== 'function') {
+      return {
+        ok: false,
+        message: 'Push notification service is unavailable right now.',
+      };
+    }
+
+    const { data, error } = await functionsClient.invoke('send-web-push', {
+      method: 'POST',
+      body: { mode: 'test' },
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        message: await extractInvokeErrorMessage(error),
+      };
+    }
+
+    if (data && typeof data === 'object') {
+      const payload = data as Record<string, unknown>;
+      if (payload['ok'] === false || typeof payload['error'] === 'string') {
+        const errText =
+          typeof payload['error'] === 'string'
+            ? payload['error']
+            : typeof payload['message'] === 'string'
+              ? payload['message']
+              : 'Test notification could not be delivered.';
+        return {
+          ok: false,
+          message: toFriendlyPushTestError(errText),
+        };
+      }
+      if (typeof payload['sent'] === 'number' && payload['sent'] === 0) {
+        const noSubMsg =
+          typeof payload['message'] === 'string' && payload['message'].trim()
+            ? payload['message'].trim()
+            : 'No active push subscription found for your account.';
+        return { ok: false, message: noSubMsg };
+      }
+      if (typeof payload['message'] === 'string' && payload['message'].trim()) {
+        return { ok: true, message: payload['message'].trim() };
+      }
+    }
+
+    return {
+      ok: true,
+      message: 'Test alert sent! Check your device notifications.',
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      message: toFriendlyPushTestError(raw),
     };
   }
 }

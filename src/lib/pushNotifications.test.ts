@@ -8,6 +8,7 @@ const mockFrom = vi.fn(() => ({
   delete: mockDelete,
 }));
 const mockGetUser = vi.fn();
+const mockFunctionsInvoke = vi.fn();
 
 vi.mock('./supabase', () => ({
   db: {
@@ -17,6 +18,9 @@ vi.mock('./supabase', () => ({
     auth: {
       getUser: (...args: unknown[]) => mockGetUser(...(args as [])),
     },
+    functions: {
+      invoke: (...args: unknown[]) => mockFunctionsInvoke(...(args as [])),
+    },
   },
 }));
 
@@ -24,6 +28,9 @@ import {
   getNotificationPermissionState,
   isPushSupported,
   isWebPushConfigured,
+  resetVapidKeyCache,
+  resolveVapidPublicKey,
+  sendTestPushNotification,
   subscribeBrowserPush,
   unsubscribeBrowserPush,
   urlBase64ToUint8Array,
@@ -85,13 +92,20 @@ describe('pushNotifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    resetVapidKeyCache();
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
     mockUpsert.mockResolvedValue({ error: null });
     mockDeleteEq.mockResolvedValue({ error: null });
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user-123' } }, error: null });
+    mockFunctionsInvoke.mockResolvedValue({ data: { ok: true, sent: 1 }, error: null });
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    resetVapidKeyCache();
     Object.defineProperty(globalThis, 'Notification', {
       configurable: true,
       writable: true,
@@ -273,5 +287,112 @@ describe('pushNotifications', () => {
       status: 'not-subscribed',
     });
     expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it('dynamically resolves VAPID key via GET send-web-push, caches it, and auto-subscribes', async () => {
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo-project.supabase.co/');
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ publicKey: VALID_VAPID_KEY }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(isWebPushConfigured()).toBe(false);
+
+    const firstKey = await resolveVapidPublicKey();
+    const secondKey = await resolveVapidPublicKey();
+
+    expect(firstKey).toBe(VALID_VAPID_KEY);
+    expect(secondKey).toBe(VALID_VAPID_KEY);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://demo-project.supabase.co/functions/v1/send-web-push',
+      { method: 'GET' }
+    );
+    expect(isWebPushConfigured()).toBe(true);
+
+    const mockSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/dynamic-sub',
+      toJSON: () => ({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/dynamic-sub',
+        keys: { p256dh: 'p256dh-dyn', auth: 'auth-dyn' },
+      }),
+    } as unknown as PushSubscription;
+
+    setupPushBrowser({
+      permission: 'granted',
+      existingSubscription: null,
+      newSubscription: mockSub,
+    });
+
+    const subResult = await subscribeBrowserPush('user-999');
+    expect(subResult).toMatchObject({
+      ok: true,
+      status: 'subscribed',
+      endpoint: 'https://fcm.googleapis.com/fcm/send/dynamic-sub',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: 'user-999',
+        endpoint: 'https://fcm.googleapis.com/fcm/send/dynamic-sub',
+      }),
+      { onConflict: 'endpoint' }
+    );
+  });
+
+  it('returns null from resolveVapidPublicKey safely when fallback fetch fails', async () => {
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo-project.supabase.co');
+
+    const fetchMock = vi.fn().mockRejectedValue(new Error('Network down'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(resolveVapidPublicKey()).resolves.toBeNull();
+    expect(isWebPushConfigured()).toBe(false);
+  });
+
+  it('sends test push notification via send-web-push and maps errors cleanly', async () => {
+    mockFunctionsInvoke.mockResolvedValueOnce({
+      data: { ok: true, sent: 1, message: 'Test push delivered.' },
+      error: null,
+    });
+
+    const okResult = await sendTestPushNotification();
+    expect(okResult).toEqual({
+      ok: true,
+      message: 'Test push delivered.',
+    });
+    expect(mockFunctionsInvoke).toHaveBeenCalledWith('send-web-push', {
+      method: 'POST',
+      body: { mode: 'test' },
+    });
+
+    mockFunctionsInvoke.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Edge Function returned a non-2xx status code: 401 Unauthorized' },
+    });
+    await expect(sendTestPushNotification()).resolves.toEqual({
+      ok: false,
+      message: 'Please sign in again before sending a test alert.',
+    });
+
+    mockFunctionsInvoke.mockResolvedValueOnce({
+      data: { sent: 0 },
+      error: null,
+    });
+    await expect(sendTestPushNotification()).resolves.toEqual({
+      ok: false,
+      message: 'No active push subscription found for your account.',
+    });
+
+    mockFunctionsInvoke.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await expect(sendTestPushNotification()).resolves.toEqual({
+      ok: false,
+      message:
+        'Could not reach the push notification service. Check your connection and try again.',
+    });
   });
 });

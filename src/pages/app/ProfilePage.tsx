@@ -26,6 +26,8 @@ import {
   isPushSupported,
   getNotificationPermissionState,
   isWebPushConfigured,
+  resolveVapidPublicKey,
+  sendTestPushNotification,
   subscribeBrowserPush,
   unsubscribeBrowserPush,
   type PushPermissionState,
@@ -98,13 +100,24 @@ export function ProfilePage() {
   const { isOnline, pendingCount, syncError, retrySync } = useOnlineStatus();
 
   const pushSupported = isPushSupported();
-  const pushConfigured = isWebPushConfigured();
+  const [pushConfigured, setPushConfigured] = useState(() => {
+    try {
+      return isWebPushConfigured();
+    } catch {
+      return false;
+    }
+  });
   const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
     safeGetPermissionState()
   );
   const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushJustSubscribed, setPushJustSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [testPushFeedback, setTestPushFeedback] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefsState>(DEFAULT_NOTIFICATION_PREFS);
   const [savingPrefKey, setSavingPrefKey] = useState<keyof NotificationPrefsState | null>(null);
   const [prefFeedback, setPrefFeedback] = useState<string | null>(null);
@@ -114,6 +127,15 @@ export function ProfilePage() {
     setPermissionState(safeGetPermissionState());
     if (!pushSupported) return;
     void (async () => {
+      try {
+        const resolvedKey = await resolveVapidPublicKey();
+        if (!cancelled) {
+          setPushConfigured(Boolean(resolvedKey) || isWebPushConfigured());
+        }
+      } catch {
+        // Keep current configured state if dynamic key discovery fails
+      }
+
       try {
         const registration = await navigator.serviceWorker.ready;
         const existingSub = await registration?.pushManager?.getSubscription();
@@ -161,16 +183,22 @@ export function ProfilePage() {
   }, [user?.id]);
 
   const handleTogglePush = async () => {
-    if (!user || pushBusy) return;
+    if (!user || pushBusy || sendingTestPush) return;
     setPushBusy(true);
     setPushFeedback(null);
+    setTestPushFeedback(null);
     try {
       const result = pushSubscribed
         ? await unsubscribeBrowserPush()
         : await subscribeBrowserPush({ userId: user.id });
       setPermissionState(safeGetPermissionState());
       if (result.ok) {
-        setPushSubscribed(result.status === 'subscribed');
+        const isNowSubscribed = result.status === 'subscribed';
+        setPushSubscribed(isNowSubscribed);
+        setPushJustSubscribed(isNowSubscribed);
+        if (isNowSubscribed) {
+          setPushConfigured(true);
+        }
       }
       setPushFeedback(result.message);
     } catch {
@@ -179,6 +207,29 @@ export function ProfilePage() {
       setPushBusy(false);
     }
   };
+
+  const handleSendTestPush = async () => {
+    if (!user || sendingTestPush || pushBusy) return;
+    setSendingTestPush(true);
+    setTestPushFeedback(null);
+    try {
+      const result = await sendTestPushNotification();
+      setTestPushFeedback(result);
+    } catch {
+      setTestPushFeedback({
+        ok: false,
+        message: 'Could not send a test alert right now. Please try again.',
+      });
+    } finally {
+      setSendingTestPush(false);
+    }
+  };
+
+  const canSendTestPush =
+    pushSupported &&
+    pushConfigured &&
+    permissionState !== 'denied' &&
+    (pushJustSubscribed || (permissionState === 'granted' && pushSubscribed));
 
   const handleTogglePref = async (key: keyof NotificationPrefsState) => {
     if (!user || savingPrefKey) return;
@@ -637,11 +688,11 @@ export function ProfilePage() {
             </div>
 
             {pushSupported && pushConfigured && permissionState !== 'denied' && (
-              <div>
+              <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => void handleTogglePush()}
-                  disabled={pushBusy}
+                  disabled={pushBusy || sendingTestPush}
                   className={
                     pushSubscribed ? 'btn-secondary w-full text-xs' : 'btn-primary w-full text-xs'
                   }
@@ -653,10 +704,34 @@ export function ProfilePage() {
                       ? 'Disable push on this device'
                       : 'Enable push on this device'}
                 </button>
+
+                {canSendTestPush && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSendTestPush()}
+                    disabled={sendingTestPush || pushBusy}
+                    className="btn-secondary w-full text-xs"
+                  >
+                    {sendingTestPush ? <Spinner size={15} /> : null}
+                    {sendingTestPush ? 'Sending test alert…' : 'Send test alert'}
+                  </button>
+                )}
               </div>
             )}
 
             {pushFeedback && <p className="text-secondary text-xs">{pushFeedback}</p>}
+            {testPushFeedback && (
+              <p
+                role="status"
+                className={`text-xs ${
+                  testPushFeedback.ok
+                    ? 'text-[rgb(var(--color-positive))]'
+                    : 'text-[rgb(var(--color-negative))]'
+                }`}
+              >
+                {testPushFeedback.message}
+              </p>
+            )}
 
             <div className="divide-y divide-[rgb(var(--color-border))] border-t border-[rgb(var(--color-border))] pt-2">
               {(

@@ -13,6 +13,13 @@ describe('PWA manifest, Workbox, and mobile shell config', () => {
     expect(viteConfigSource).toContain("purpose: 'any'");
   });
 
+  it('configures VitePWA injectManifest strategy targeting src/sw.ts', () => {
+    expect(viteConfigSource).toContain("strategies: 'injectManifest'");
+    expect(viteConfigSource).toContain("srcDir: 'src'");
+    expect(viteConfigSource).toContain("filename: 'sw.ts'");
+    expect(viteConfigSource).toContain('injectManifest:');
+  });
+
   it('configures mobile viewport cover and iOS web-app capability meta tags', () => {
     expect(indexHtmlSource).toContain('viewport-fit=cover');
     expect(indexHtmlSource).toContain('apple-mobile-web-app-capable');

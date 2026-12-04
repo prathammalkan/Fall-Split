@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetVapidKeyCache } from '../../lib/pushNotifications';
 import { db } from '../../lib/supabase';
 import { ProfilePage } from './ProfilePage';
 
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(),
   deleteAccount: vi.fn(),
   updateSpy: vi.fn(),
+  functionsInvoke: vi.fn(),
 }));
 
 vi.mock('../../context/AuthContext', () => ({
@@ -36,6 +38,11 @@ vi.mock('../../lib/supabase', () => ({
       update: mocks.updateSpy,
     })),
   },
+  supabase: {
+    functions: {
+      invoke: (...args: unknown[]) => mocks.functionsInvoke(...(args as [])),
+    },
+  },
 }));
 
 const VALID_VAPID_KEY =
@@ -49,12 +56,17 @@ describe('ProfilePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    resetVapidKeyCache();
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
     vi.mocked(db.from).mockImplementation(
       () =>
         ({
           update: mocks.updateSpy,
         }) as never
     );
+    mocks.functionsInvoke.mockResolvedValue({ data: { ok: true, sent: 1 }, error: null });
     mocks.profile = {
       id: 'current-user',
       username: 'karmamusic4462',
@@ -70,6 +82,8 @@ describe('ProfilePage', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    resetVapidKeyCache();
     if (originalNotification === undefined) {
       delete (globalThis as Record<string, unknown>)['Notification'];
     } else {
@@ -456,5 +470,78 @@ describe('ProfilePage', () => {
     expect(await screen.findByText('Push notifications disabled on this device.')).toBeTruthy();
     expect(deleteEqPushSpy).toHaveBeenCalledWith('endpoint', 'https://push.example/device-1');
     expect(unsubscribeSpy).toHaveBeenCalledOnce();
+  });
+
+  it('10. Discovers VAPID key dynamically on mount and sends test push alert when enabled', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo-project.supabase.co');
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ publicKey: VALID_VAPID_KEY }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const mockSub = {
+      endpoint: 'https://push.example/dynamic-device',
+      toJSON: () => ({
+        endpoint: 'https://push.example/dynamic-device',
+        keys: { p256dh: 'p256dh-val', auth: 'auth-val' },
+      }),
+      unsubscribe: vi.fn().mockResolvedValue(true),
+    } as unknown as PushSubscription;
+
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: {
+        permission: 'granted' as NotificationPermission,
+        requestPermission: vi.fn().mockResolvedValue('granted'),
+      },
+    });
+    Object.defineProperty(globalThis, 'PushManager', {
+      configurable: true,
+      writable: true,
+      value: function PushManager() {},
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve({
+          pushManager: {
+            getSubscription: vi.fn().mockResolvedValue(mockSub),
+            subscribe: vi.fn(),
+          },
+        }),
+      },
+    });
+
+    mocks.functionsInvoke.mockResolvedValueOnce({
+      data: { ok: true, sent: 1, message: 'Test alert sent to 1 device.' },
+      error: null,
+    });
+
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>
+    );
+
+    const testAlertBtn = await screen.findByRole('button', { name: 'Send test alert' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://demo-project.supabase.co/functions/v1/send-web-push',
+      { method: 'GET' }
+    );
+    expect(screen.getByText('Active')).toBeTruthy();
+
+    await user.click(testAlertBtn);
+
+    expect(mocks.functionsInvoke).toHaveBeenCalledWith('send-web-push', {
+      method: 'POST',
+      body: { mode: 'test' },
+    });
+    expect(await screen.findByText('Test alert sent to 1 device.')).toBeTruthy();
   });
 });
