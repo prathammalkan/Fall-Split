@@ -262,13 +262,6 @@ export default function App() {
     }
     try {
       if (sessionStorage.getItem('fs_intro_shown') === '1') return true;
-      // Returning users with an active local session skip the splash completely.
-      for (let i = 0; i < window.localStorage.length; i += 1) {
-        const key = window.localStorage.key(i);
-        if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
-          return true;
-        }
-      }
       return false;
     } catch {
       return false;
@@ -289,7 +282,7 @@ export default function App() {
         }
         setIntroDone(true);
       },
-      prefersReducedMotion ? 0 : 350
+      prefersReducedMotion ? 0 : 1500
     );
     return () => clearTimeout(timer);
   }, [introDone]);

@@ -21,5 +21,5 @@
 ## Contact & Privacy
 
 - **Developer & Grievance Officer**: Pratham Malkan
-- **Support Email**: support@fallsplit.in
+- **Support Email**: karmamusic4462@gmail.com
 - **Authenticated App Routes**: Private user ledger screens (`/friends`, `/groups`, `/activity`, `/settlements`, `/expenses/*`, `/profile`) require authentication and are disallowed from indexing.

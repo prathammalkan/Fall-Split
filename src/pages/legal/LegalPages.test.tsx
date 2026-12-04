@@ -20,7 +20,7 @@ describe('legal and support routes', () => {
 
     expect(await screen.findByRole('heading', { name: title }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByText(/private-use expense-sharing application/i)).toBeTruthy();
-    expect(screen.getByText(/Effective date: December 2, 2026/i)).toBeTruthy();
+    expect(screen.getByText(/Effective date: December 4, 2026/i)).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Legal and support' })).toBeTruthy();
   });
 
@@ -36,7 +36,7 @@ describe('legal and support routes', () => {
     expect(
       await screen.findByRole('heading', { name: /DPDP Act/i }, { timeout: 5000 })
     ).toBeTruthy();
-    expect(screen.getByText('Pratham Malkan')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'support@fallsplit.in' })).toBeTruthy();
+    expect(screen.getAllByText('Pratham Malkan').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('link', { name: 'karmamusic4462@gmail.com' })).toBeTruthy();
   });
 });
