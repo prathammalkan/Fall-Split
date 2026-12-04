@@ -173,3 +173,79 @@ export interface PaginatedResult<T> {
   hasMore: boolean;
   nextCursor?: string;
 }
+
+// Splitwise parity types (recurring expenses, comments, guest contacts/expenses, audit history)
+export type RecurringFrequency = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+
+export interface RecurringPayerInput {
+  userId: string;
+  amountPaise: number;
+}
+
+export interface RecurringShareInput {
+  userId: string;
+  amountPaise: number;
+  percentage?: number | null;
+  shareWeight?: number | null;
+}
+
+export interface RecurringExpense {
+  id: string;
+  creator_id: string;
+  group_id: string | null;
+  title: string;
+  amount_paise: number;
+  category: string | null;
+  notes: string | null;
+  split_method: Expense['split_method'];
+  payers_json: RecurringPayerInput[];
+  shares_json: RecurringShareInput[];
+  frequency: RecurringFrequency;
+  next_run_date: string;
+  last_run_at: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExpenseComment {
+  id: string;
+  expense_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ExpenseCommentWithAuthor extends ExpenseComment {
+  author?: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> | null;
+}
+
+export interface ExpenseHistoryWithActor extends ExpenseHistory {
+  actor?: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> | null;
+}
+
+export interface GuestContact {
+  id: string;
+  owner_id: string;
+  display_name: string;
+  contact_hint: string | null;
+  created_at: string;
+}
+
+export interface GuestExpense {
+  id: string;
+  owner_id: string;
+  guest_id: string;
+  title: string;
+  total_paise: number;
+  guest_share_paise: number;
+  paid_by_owner: boolean;
+  expense_date: string;
+  settled_at: string | null;
+  created_at: string;
+}
+
+export interface GuestContactWithExpenses extends GuestContact {
+  expenses: GuestExpense[];
+  netBalancePaise: number; // positive = guest owes owner, negative = owner owes guest
+}

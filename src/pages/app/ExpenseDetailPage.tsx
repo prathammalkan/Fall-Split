@@ -4,10 +4,14 @@ import {
   Edit3,
   Trash2,
   ChevronRight,
+  ChevronDown,
   Check,
   Clock,
   AlertTriangle,
   CheckCircle2,
+  MessageSquare,
+  History,
+  Send,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -20,6 +24,7 @@ import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
+import type { ExpenseCommentWithAuthor, ExpenseHistoryWithActor } from '../../types';
 import { format } from 'date-fns';
 
 interface PayerRow {
@@ -58,6 +63,7 @@ interface ExpenseData {
   created_at: string;
   category: string | null;
   notes: string | null;
+  receipt_url?: string | null;
   status: string;
   creator_id: string;
   creator: { display_name: string } | null;
@@ -65,6 +71,22 @@ interface ExpenseData {
   expense_payers: PayerRow[];
   expense_shares: ShareRow[];
   expense_approvals?: ApprovalRow[];
+  expense_comments?: ExpenseCommentWithAuthor[];
+  expense_history?: ExpenseHistoryWithActor[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function readHistoryField(
+  data: Record<string, unknown> | null,
+  primaryKey: string,
+  fallbackKey: string
+): unknown {
+  if (!data) return undefined;
+  return data[primaryKey] !== undefined ? data[primaryKey] : data[fallbackKey];
 }
 
 const DISPUTE_CATEGORIES = [
@@ -96,6 +118,21 @@ export function ExpenseDetailPage() {
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [showConfirmedModal, setShowConfirmedModal] = useState(false);
 
+  // Receipt photo state
+  const [receiptSignedUrl, setReceiptSignedUrl] = useState<string | null>(null);
+  const [showReceiptZoom, setShowReceiptZoom] = useState(false);
+
+  // Comments thread state
+  const [comments, setComments] = useState<ExpenseCommentWithAuthor[]>([]);
+  const [commentBody, setCommentBody] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  // Collapsible edit & approval history state
+  const [history, setHistory] = useState<ExpenseHistoryWithActor[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
   const load = useCallback(
     async (forceRefresh = false) => {
       if (!expenseId) return;
@@ -105,6 +142,8 @@ export function ExpenseDetailPage() {
         : { data: null, isStale: true };
       if (cached.data !== null) {
         setExpense(cached.data);
+        setComments(cached.data.expense_comments ?? []);
+        setHistory(cached.data.expense_history ?? []);
         setLoading(false);
         if (!cached.isStale && !forceRefresh) {
           return;
@@ -138,18 +177,84 @@ export function ExpenseDetailPage() {
               'id, user_id, status, dispute_reason, dispute_category, created_at, responded_at, profile:user_id (id, display_name, avatar_url, username)'
             )
             .eq('expense_id', expenseId);
-          if (!approvalErr && approvalData) {
+          if (!approvalErr && Array.isArray(approvalData)) {
             approvals = approvalData as unknown as ApprovalRow[];
           }
         } catch {
           // Table not present yet in unmigrated database
         }
 
+        let loadedComments: ExpenseCommentWithAuthor[] = [];
+        try {
+          const { data: commentData, error: commentErr } = await supabase
+            .from('expense_comments')
+            .select(
+              'id, expense_id, author_id, body, created_at, author:author_id (id, username, display_name, avatar_url)'
+            )
+            .eq('expense_id', expenseId);
+          if (!commentErr && Array.isArray(commentData)) {
+            loadedComments = [...(commentData as unknown as ExpenseCommentWithAuthor[])].sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+          }
+        } catch {
+          // Table not present yet or minimal test mock
+        }
+
+        let loadedHistory: ExpenseHistoryWithActor[] = [];
+        try {
+          const { data: historyData, error: historyErr } = await supabase
+            .from('expense_history')
+            .select(
+              'id, expense_id, changed_by, change_type, previous_data, new_data, changed_at, actor:changed_by (id, username, display_name, avatar_url)'
+            )
+            .eq('expense_id', expenseId);
+          if (!historyErr && Array.isArray(historyData)) {
+            loadedHistory = [...(historyData as unknown as ExpenseHistoryWithActor[])].sort(
+              (a, b) => new Date(b.changed_at).getTime() - new Date(a.changed_at).getTime()
+            );
+          }
+        } catch {
+          // Table not accessible or minimal test mock
+        }
+
+        let nextReceiptSignedUrl: string | null = null;
+        const receiptPath = (data as unknown as ExpenseData).receipt_url;
+        const storageClient = (
+          supabase as unknown as {
+            storage?: {
+              from: (bucket: string) => {
+                createSignedUrl: (
+                  path: string,
+                  expiresIn: number
+                ) => Promise<{ data: { signedUrl: string } | null; error: unknown }>;
+              };
+            };
+          }
+        ).storage;
+        if (receiptPath && typeof storageClient?.from === 'function') {
+          try {
+            const { data: signedData, error: signedErr } = await storageClient
+              .from('receipts')
+              .createSignedUrl(receiptPath, 300);
+            if (!signedErr && signedData?.signedUrl) {
+              nextReceiptSignedUrl = signedData.signedUrl;
+            }
+          } catch {
+            // Storage unavailable or signed URL failed
+          }
+        }
+
         const fullExpense: ExpenseData = {
           ...(data as unknown as ExpenseData),
           expense_approvals: approvals,
+          expense_comments: loadedComments,
+          expense_history: loadedHistory,
         };
         setExpense(fullExpense);
+        setComments(loadedComments);
+        setHistory(loadedHistory);
+        setReceiptSignedUrl(nextReceiptSignedUrl);
         if (cacheUserId) {
           writeCache(cacheUserId, CacheKey.expenseDetail(expenseId), fullExpense);
         }
@@ -228,6 +333,52 @@ export function ExpenseDetailPage() {
     }
   };
 
+  const handleAddComment = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!expense || !user) return;
+    const trimmed = commentBody.trim();
+    if (!trimmed) return;
+    setPostingComment(true);
+    setCommentError(null);
+    try {
+      const { error: err } = await db.rpc('add_expense_comment', {
+        p_expense_id: expense.id,
+        p_body: trimmed,
+      });
+      if (err) {
+        setCommentError(toSafeErrorMessage(err, 'Could not post comment.'));
+        return;
+      }
+      setCommentBody('');
+      await load(true);
+    } catch (e) {
+      setCommentError(toSafeErrorMessage(e, 'Could not post comment.'));
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!user) return;
+    setDeletingCommentId(commentId);
+    setCommentError(null);
+    try {
+      const { error: err } = await db.rpc('delete_expense_comment', {
+        p_comment_id: commentId,
+      });
+      if (err) {
+        setCommentError(toSafeErrorMessage(err, 'Could not delete comment.'));
+        return;
+      }
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      await load(true);
+    } catch (e) {
+      setCommentError(toSafeErrorMessage(e, 'Could not delete comment.'));
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
   const handleDelete = async () => {
     if (!expense || !user) return;
     setDeleting(true);
@@ -285,6 +436,15 @@ export function ExpenseDetailPage() {
   const userShare = shares.find((s) => s.user_id === user?.id);
   const myApproval = approvals.find((a) => a.user_id === user?.id);
   const canApproveOrDispute = myApproval && myApproval.status === 'pending';
+
+  const participantNameById = new Map<string, string>();
+  if (creator?.display_name) participantNameById.set(expense.creator_id, creator.display_name);
+  for (const p of payers) {
+    if (p.profile?.display_name) participantNameById.set(p.user_id, p.profile.display_name);
+  }
+  for (const s of shares) {
+    if (s.profile?.display_name) participantNameById.set(s.user_id, s.profile.display_name);
+  }
 
   const splitMethodLabels: Record<string, string> = {
     equal: 'Equal split',
@@ -548,6 +708,196 @@ export function ExpenseDetailPage() {
           Added by {creator?.display_name ?? 'Unknown'} ·{' '}
           {format(new Date(expense.created_at), 'MMM d, yyyy')}
         </p>
+
+        {/* Attached Receipt Photo */}
+        {receiptSignedUrl && (
+          <div>
+            <p className="section-title mb-2">Receipt</p>
+            <button
+              type="button"
+              onClick={() => setShowReceiptZoom(true)}
+              className="card block w-full overflow-hidden p-2 text-left transition-opacity hover:opacity-90"
+              aria-label="View receipt photo"
+            >
+              <img
+                src={receiptSignedUrl}
+                alt="Expense receipt"
+                className="max-h-48 w-full rounded-lg object-cover"
+              />
+              <p className="text-muted mt-1.5 text-center text-xs">Tap to zoom receipt</p>
+            </button>
+          </div>
+        )}
+
+        {/* Comments Thread */}
+        <div className="space-y-2">
+          <p className="section-title flex items-center gap-1.5">
+            <MessageSquare size={14} />
+            Comments {comments.length > 0 ? `(${comments.length})` : ''}
+          </p>
+          <div className="card space-y-3">
+            {comments.length === 0 ? (
+              <p className="text-muted text-xs">No comments yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {comments.map((comment) => {
+                  const authorName =
+                    comment.author?.display_name ??
+                    participantNameById.get(comment.author_id) ??
+                    'Participant';
+                  const isOwnComment = user?.id === comment.author_id;
+                  return (
+                    <div
+                      key={comment.id}
+                      className="border-app flex items-start gap-2.5 border-b pb-2.5 last:border-0 last:pb-0"
+                    >
+                      <Avatar
+                        src={comment.author?.avatar_url ?? null}
+                        name={authorName}
+                        size={28}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-primary text-xs font-semibold">{authorName}</span>
+                          <span className="text-muted text-[11px]">
+                            {format(new Date(comment.created_at), 'MMM d, h:mm a')}
+                          </span>
+                        </div>
+                        <p className="text-secondary mt-0.5 text-sm break-words">{comment.body}</p>
+                      </div>
+                      {isOwnComment && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteComment(comment.id)}
+                          disabled={deletingCommentId === comment.id}
+                          className="text-muted p-1 hover:text-[rgb(var(--color-negative))]"
+                          aria-label="Delete comment"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {commentError && <ErrorMessage message={commentError} />}
+
+            {user && (
+              <form onSubmit={(e) => void handleAddComment(e)} className="flex gap-2">
+                <input
+                  type="text"
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder="Add a comment…"
+                  aria-label="Add a comment"
+                  maxLength={500}
+                  className="input flex-1 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={postingComment || !commentBody.trim()}
+                  className="btn-primary inline-flex items-center gap-1 px-3 py-2 text-xs"
+                  aria-label="Post comment"
+                >
+                  {postingComment ? <Spinner size={14} /> : <Send size={14} />}
+                  Post
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Edit & Approval History Timeline */}
+        <div className="card p-3">
+          <button
+            type="button"
+            onClick={() => setShowHistory((v) => !v)}
+            className="text-primary flex w-full items-center justify-between text-xs font-semibold"
+          >
+            <span className="flex items-center gap-1.5">
+              <History size={14} />
+              Edit & Approval History {history.length > 0 ? `(${history.length})` : ''}
+            </span>
+            <ChevronDown
+              size={14}
+              className={`transition-transform ${showHistory ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {showHistory && (
+            <div className="mt-3 space-y-2.5">
+              {history.length === 0 ? (
+                <p className="text-muted text-xs">No edit history recorded yet.</p>
+              ) : (
+                history.map((entry) => {
+                  const prev = asRecord(entry.previous_data);
+                  const next = asRecord(entry.new_data);
+                  const prevAmount = readHistoryField(
+                    prev,
+                    'previous_amount_paise',
+                    'amount_paise'
+                  );
+                  const newAmount = readHistoryField(next, 'new_amount_paise', 'amount_paise');
+                  const prevTitle = readHistoryField(prev, 'previous_title', 'title');
+                  const newTitle = readHistoryField(next, 'new_title', 'title');
+                  const actorName =
+                    entry.actor?.display_name ??
+                    participantNameById.get(entry.changed_by) ??
+                    'Participant';
+
+                  return (
+                    <div key={entry.id} className="border-app space-y-1 border-l-2 pl-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-primary font-semibold">{actorName}</span>
+                        <span className="text-muted text-[11px]">
+                          {format(new Date(entry.changed_at), 'MMM d, yyyy · h:mm a')}
+                        </span>
+                      </div>
+                      <p className="text-secondary font-mono text-[11px]">{entry.change_type}</p>
+                      {typeof prevAmount === 'number' && typeof newAmount === 'number' && (
+                        <p className="text-secondary tabular-nums">
+                          {formatINR(prevAmount)} → {formatINR(newAmount)}
+                        </p>
+                      )}
+                      {typeof prevTitle === 'string' &&
+                        typeof newTitle === 'string' &&
+                        prevTitle !== newTitle && (
+                          <p className="text-secondary">
+                            {prevTitle} → {newTitle}
+                          </p>
+                        )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Receipt Zoom Modal */}
+        {showReceiptZoom && receiptSignedUrl && (
+          <SheetDialog title="Receipt photo" onClose={() => setShowReceiptZoom(false)}>
+            <div className="space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-primary text-base font-bold">Receipt photo</h2>
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptZoom(false)}
+                  className="btn-secondary px-3 py-1 text-xs"
+                >
+                  Close
+                </button>
+              </div>
+              <img
+                src={receiptSignedUrl}
+                alt="Expense receipt full size"
+                className="max-h-[75dvh] w-full rounded-xl object-contain"
+              />
+            </div>
+          </SheetDialog>
+        )}
 
         {/* Delete Confirmation Card */}
         {showDeleteConfirm && (

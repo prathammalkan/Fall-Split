@@ -540,6 +540,84 @@ export function calculateItemizedWithExtras(
   };
 }
 
+export interface AdjustmentParticipant {
+  userId: string;
+  adjustmentPaise: number;
+}
+
+/**
+ * G. Adjustment split (Equal +/- extra)
+ * Each participant gets an equal share of (totalPaise - sum(adjustmentPaise)),
+ * plus their signed adjustmentPaise. Remainder of basePool is distributed 1 paise
+ * at a time to the first (basePool % n) participants.
+ */
+export function adjustmentSplit(
+  totalPaise: number,
+  participants: AdjustmentParticipant[]
+): SplitResult {
+  if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
+    throw new Error(`adjustmentSplit: totalPaise must be a positive integer, got ${totalPaise}`);
+  }
+  if (!Array.isArray(participants) || participants.length === 0) {
+    throw new Error('adjustmentSplit: at least one participant required');
+  }
+
+  const seen = new Set<string>();
+  for (const p of participants) {
+    if (typeof p.userId !== 'string' || p.userId.trim() === '' || seen.has(p.userId)) {
+      throw new Error('adjustmentSplit: userId must be unique and non-empty');
+    }
+    seen.add(p.userId);
+    if (!Number.isSafeInteger(p.adjustmentPaise)) {
+      throw new Error(
+        `adjustmentSplit: adjustmentPaise must be a safe integer for ${p.userId}, got ${p.adjustmentPaise}`
+      );
+    }
+  }
+
+  const sumAdjustments = sumSafePaise(participants, (p) => p.adjustmentPaise, 'adjustmentSplit');
+  const basePoolDecimal = new CalculationDecimal(totalPaise).minus(sumAdjustments);
+  if (basePoolDecimal.lt(0)) {
+    throw new Error('adjustmentSplit: Adjustments exceed total expense');
+  }
+  if (!basePoolDecimal.isFinite() || basePoolDecimal.gt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('adjustmentSplit: base pool exceeds the safe integer paise range');
+  }
+
+  const basePool = basePoolDecimal.isZero() ? 0 : basePoolDecimal.toNumber();
+  const n = participants.length;
+  const base = Math.floor(basePool / n);
+  const remainder = basePool % n;
+
+  const allocations = participants.map((p, i) => {
+    const baseShare = base + (i < remainder ? 1 : 0);
+    const amountDecimal = new CalculationDecimal(baseShare).plus(p.adjustmentPaise);
+    if (amountDecimal.lt(0)) {
+      throw new Error(`adjustmentSplit: negative adjustment for ${p.userId} exceeds base share`);
+    }
+    if (!amountDecimal.isFinite() || amountDecimal.gt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(
+        `adjustmentSplit: allocation for ${p.userId} exceeds the safe integer paise range`
+      );
+    }
+    const amountPaise = amountDecimal.isZero() ? 0 : amountDecimal.toNumber();
+    if (!isSafePaise(amountPaise)) {
+      throw new Error(`adjustmentSplit: invalid allocation for ${p.userId}`);
+    }
+    return {
+      userId: p.userId,
+      amountPaise,
+    };
+  });
+
+  const sum = sumSafePaise(allocations, (a) => a.amountPaise, 'adjustmentSplit');
+  if (sum !== totalPaise) {
+    throw new Error(`adjustmentSplit: allocation sum ${sum} !== total ${totalPaise}`);
+  }
+
+  return { allocations, reconciled: true };
+}
+
 /**
  * Validate multiple payer contributions
  */

@@ -13,6 +13,7 @@ import {
   Copy,
   QrCode,
   Receipt,
+  Bell,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
@@ -74,6 +75,11 @@ export function FriendDetailPage() {
 
   // Requirement D2: Reported payment notice state
   const [reportedNotice, setReportedNotice] = useState<string | null>(null);
+
+  // Payment reminder state
+  const [sendingReminder, setSendingReminder] = useState(false);
+  const [reminderSent, setReminderSent] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   // Requirement D & F: Pending items & shared expenses
   const [pendingSettlements, setPendingSettlements] = useState<PendingSettlementItem[]>([]);
@@ -215,6 +221,11 @@ export function FriendDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setReminderSent(false);
+    setReminderError(null);
+  }, [friendId]);
 
   const resolveInitialSettleAmount = useCallback(() => {
     const rawAmount = searchParams.get('amount');
@@ -366,6 +377,43 @@ export function FriendDetailPage() {
     }
     invalidateLedgerCaches(user.id);
     await load(true);
+  };
+
+  const handleSendReminder = async () => {
+    if (!friendId || sendingReminder || reminderSent) return;
+    if (typeof db?.rpc !== 'function') return;
+    setSendingReminder(true);
+    setReminderError(null);
+    try {
+      const { error: rpcErr } = await db.rpc('send_payment_reminder', {
+        p_friend_id: friendId,
+        p_group_id: null,
+      });
+      if (rpcErr) {
+        const rawMsg =
+          typeof rpcErr === 'object' && rpcErr !== null && 'message' in rpcErr
+            ? String((rpcErr as { message: unknown }).message ?? '')
+            : typeof rpcErr === 'string'
+              ? rpcErr
+              : '';
+        if (/reminder already sent|recently|cooldown|12 hour/i.test(rawMsg)) {
+          setReminderError('Reminder already sent recently. You can send another in 12 hours.');
+          setReminderSent(true);
+        } else {
+          setReminderError(
+            toSafeErrorMessage(rpcErr, 'Could not send payment reminder. Please try again.')
+          );
+        }
+        return;
+      }
+      setReminderSent(true);
+    } catch (err) {
+      setReminderError(
+        toSafeErrorMessage(err, 'Could not send payment reminder. Please try again.')
+      );
+    } finally {
+      setSendingReminder(false);
+    }
   };
 
   if (loading)
@@ -640,10 +688,32 @@ export function FriendDetailPage() {
                 </a>
               )}
               {netPaise > 0 && (
-                <div className="flex-1 rounded-lg border border-[rgb(var(--color-positive)/0.2)] bg-[rgb(var(--color-positive)/0.08)] p-3 text-center">
-                  <p className="text-muted text-xs">
-                    Ask {friendProfile.display_name} to pay you back
-                  </p>
+                <div className="flex-1 space-y-2">
+                  <div className="flex flex-col gap-2 rounded-lg border border-[rgb(var(--color-positive)/0.2)] bg-[rgb(var(--color-positive)/0.08)] p-3 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
+                    <p className="text-muted text-xs">
+                      Ask {friendProfile.display_name} to pay you back
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendReminder()}
+                      disabled={sendingReminder || reminderSent}
+                      className="btn-primary min-h-9 px-3 py-1.5 text-xs"
+                    >
+                      {sendingReminder ? (
+                        <Spinner size={14} />
+                      ) : reminderSent ? (
+                        <Check size={14} aria-hidden="true" />
+                      ) : (
+                        <Bell size={14} aria-hidden="true" />
+                      )}
+                      {sendingReminder
+                        ? 'Sending…'
+                        : reminderSent
+                          ? 'Reminder sent'
+                          : 'Send reminder'}
+                    </button>
+                  </div>
+                  {reminderError && <ErrorMessage message={reminderError} />}
                 </div>
               )}
             </div>

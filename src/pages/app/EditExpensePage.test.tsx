@@ -184,4 +184,123 @@ describe('EditExpensePage atomic updates', () => {
     ).toBeGreaterThanOrEqual(1);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+
+  it('edits multi-payer contributions and unequal shares when Edit payers & split is modified', async () => {
+    const profileExpense = {
+      ...expense,
+      expense_payers: [
+        {
+          user_id: 'owner-user',
+          amount_paise: 1000,
+          profile: { id: 'owner-user', display_name: 'Owner Alice', avatar_url: null },
+        },
+      ],
+      expense_shares: [
+        {
+          user_id: 'owner-user',
+          amount_paise: 500,
+          percentage: null,
+          share_weight: null,
+          profile: { id: 'owner-user', display_name: 'Owner Alice', avatar_url: null },
+        },
+        {
+          user_id: 'friend-user',
+          amount_paise: 500,
+          percentage: null,
+          share_weight: null,
+          profile: { id: 'friend-user', display_name: 'Friend Bob', avatar_url: null },
+        },
+      ],
+    };
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: profileExpense, error: null });
+      return builder;
+    });
+    mocks.rpc.mockResolvedValue({ data: 'expense-1', error: null });
+
+    renderPage();
+
+    fireEvent.change(await screen.findByDisplayValue('10.00'), { target: { value: '20.00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Edit payers & split/i }));
+
+    // Add Friend Bob as second payer (₹15.00 + ₹5.00 = ₹20.00)
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle payer Friend Bob' }));
+    fireEvent.change(screen.getByLabelText('Payer amount for Owner Alice'), {
+      target: { value: '15.00' },
+    });
+    fireEvent.change(screen.getByLabelText('Payer amount for Friend Bob'), {
+      target: { value: '5.00' },
+    });
+
+    // Switch split method to Custom (unequal) and set ₹12.00 / ₹8.00
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    fireEvent.change(screen.getByLabelText('Share amount for Owner Alice'), {
+      target: { value: '12.00' },
+    });
+    fireEvent.change(screen.getByLabelText('Share amount for Friend Bob'), {
+      target: { value: '8.00' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('update_expense_with_records', {
+        p_expense_id: 'expense-1',
+        p_expected_updated_at: profileExpense.updated_at,
+        p_title: 'Dinner',
+        p_amount_paise: 2000,
+        p_expense_date: '2026-10-20',
+        p_notes: null,
+        p_category: null,
+        p_split_method: 'unequal',
+        p_payers: [
+          { userId: 'owner-user', amountPaise: 1500 },
+          { userId: 'friend-user', amountPaise: 500 },
+        ],
+        p_shares: [
+          { userId: 'owner-user', amountPaise: 1200, percentage: null, shareWeight: null },
+          { userId: 'friend-user', amountPaise: 800, percentage: null, shareWeight: null },
+        ],
+      })
+    );
+    expect(await screen.findByText('Expense saved')).toBeTruthy();
+  });
+
+  it('validates percentage share sums and saves percentage metadata when split is edited', async () => {
+    mocks.rpc.mockResolvedValue({ data: 'expense-1', error: null });
+    renderPage();
+
+    await screen.findByDisplayValue('10.00');
+    fireEvent.click(screen.getByRole('button', { name: /Edit payers & split/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Percentages' }));
+
+    const saveBtn = screen.getByRole('button', { name: 'Save changes' });
+    // Percentages initially undefined -> invalid, Save disabled
+    expect(saveBtn.hasAttribute('disabled')).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Percentage for You'), { target: { value: '60' } });
+    fireEvent.change(screen.getByLabelText('Percentage for friend-user'), {
+      target: { value: '40' },
+    });
+
+    expect(saveBtn.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'update_expense_with_records',
+        expect.objectContaining({
+          p_split_method: 'percentage',
+          p_shares: [
+            { userId: 'owner-user', amountPaise: 600, percentage: 60, shareWeight: null },
+            { userId: 'friend-user', amountPaise: 400, percentage: 40, shareWeight: null },
+          ],
+        })
+      )
+    );
+  });
 });

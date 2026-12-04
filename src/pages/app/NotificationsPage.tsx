@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Check, ChevronRight } from 'lucide-react';
+import { Bell, BellRing, Check, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateCache, CacheKey } from '../../lib/pageCache';
@@ -17,7 +17,16 @@ function getNotificationDestination(n: Notification): string | null {
   const expenseId = (data?.expense_id ?? data?.expenseId) as string | undefined;
   const settlementId = (data?.settlement_id ?? data?.settlementId) as string | undefined;
   const groupId = (data?.group_id ?? data?.groupId) as string | undefined;
-  const friendId = (data?.friend_id ?? data?.friendId ?? data?.user_id) as string | undefined;
+  const friendId = (data?.friend_id ??
+    data?.friendId ??
+    data?.sender_id ??
+    data?.senderId ??
+    data?.user_id) as string | undefined;
+
+  const typeStr = String(n.type);
+  if (typeStr === 'debt_reminder') {
+    return friendId ? `/friends/${friendId}` : '/friends';
+  }
 
   if (expenseId) return `/expenses/${expenseId}`;
   if (settlementId) return `/settlements`;
@@ -25,7 +34,6 @@ function getNotificationDestination(n: Notification): string | null {
   if (friendId) return `/friends/${friendId}`;
 
   // Fallback by notification type
-  const typeStr = String(n.type);
   if (typeStr.startsWith('expense_')) {
     return expenseId ? `/expenses/${expenseId}` : '/activity';
   }
@@ -168,16 +176,29 @@ export function NotificationsPage() {
           <div className="card overflow-hidden p-0">
             {notifications.map((n) => {
               const dest = getNotificationDestination(n);
+              const isDebtReminder = String(n.type) === 'debt_reminder';
               return (
                 <button
                   key={n.id}
                   onClick={() => void handleNotificationClick(n)}
-                  className={`flex list-item w-full items-center gap-3 text-left ${!n.read_at ? 'bg-[rgb(var(--color-accent)/0.05)]' : ''}`}
+                  className={`flex list-item w-full items-center gap-3 text-left ${!n.read_at ? 'bg-[rgb(var(--color-accent)/0.05)]' : ''} ${isDebtReminder ? 'border-l-2 border-l-[rgb(var(--color-pending))]' : ''}`}
                 >
                   {!n.read_at && (
-                    <div className="h-2 w-2 flex-shrink-0 rounded-full bg-[rgb(var(--color-accent))]" />
+                    <div
+                      className={`h-2 w-2 flex-shrink-0 rounded-full ${
+                        isDebtReminder
+                          ? 'bg-[rgb(var(--color-pending))]'
+                          : 'bg-[rgb(var(--color-accent))]'
+                      }`}
+                    />
                   )}
                   <div className="min-w-0 flex-1">
+                    {isDebtReminder && (
+                      <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgb(var(--color-pending)/0.14)] px-2 py-0.5 text-[11px] font-medium text-[rgb(var(--color-pending))]">
+                        <BellRing size={11} aria-hidden="true" />
+                        Payment nudge
+                      </span>
+                    )}
                     <p className="text-primary text-sm font-medium">{n.title}</p>
                     <p className="text-secondary text-xs">{n.body}</p>
                     <p className="text-muted mt-0.5 text-xs">

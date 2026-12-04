@@ -14,6 +14,9 @@ import {
   Search,
   Sparkles,
   WifiOff,
+  Camera,
+  Repeat,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -22,11 +25,14 @@ import {
   unequalSplit,
   percentageSplit,
   sharesSplit,
+  adjustmentSplit,
   itemizedSplit,
   calculateItemizedWithExtras,
   validateMultiplePayers,
 } from '../../lib/splits';
 import { evaluateAmountExpression, formatINR } from '../../lib/money';
+import { validateReceiptFile, compressReceiptImage } from '../../lib/receiptImage';
+import { parseReceiptText } from '../../lib/receiptParser';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
@@ -37,10 +43,10 @@ import { checkQueueWarning, queueOfflineOperation } from '../../lib/offlineQueue
 import { CacheKey, invalidateLedgerCaches, readCache } from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
-import type { Profile, Group, GroupMember } from '../../types';
-import { format } from 'date-fns';
+import type { Profile, Group, GroupMember, RecurringFrequency } from '../../types';
+import { addDays, addMonths, addYears, format, parseISO } from 'date-fns';
 
-type SplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'itemized';
+type SplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'adjustment' | 'itemized';
 
 const ExpenseDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
 const AllocDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_FLOOR });
@@ -51,7 +57,15 @@ const SPLIT_METHODS: { value: SplitMethod; label: string }[] = [
   { value: 'unequal', label: 'Custom' },
   { value: 'percentage', label: 'Percentages' },
   { value: 'shares', label: 'Shares' },
+  { value: 'adjustment', label: '+/- Adjust' },
   { value: 'itemized', label: 'By items' },
+];
+
+const RECURRING_FREQUENCIES: { value: RecurringFrequency; label: string }[] = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
 ];
 
 const CATEGORIES = [
@@ -85,6 +99,8 @@ interface Participant {
   amountStr?: string;
   percentage?: number;
   shares?: number;
+  adjustmentStr?: string;
+  adjustmentPaise?: number;
 }
 
 interface LineItem {
@@ -122,6 +138,39 @@ function computeLineItemTotalPaise(unitPricePaise: number, quantity: number): nu
 function formatPaiseForInput(paise: number): string {
   if (paise <= 0) return '';
   return paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2);
+}
+
+/** Parse signed rupee adjustment string (e.g. "+50", "-20", "15.50") into integer paise. */
+function parseSignedAdjustmentPaise(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 0;
+  let sign = 1;
+  let rest = trimmed;
+  if (rest.startsWith('-')) {
+    sign = -1;
+    rest = rest.slice(1).trim();
+  } else if (rest.startsWith('+')) {
+    rest = rest.slice(1).trim();
+  }
+  if (rest === '') return null;
+  const { paise } = evaluateAmountExpression(rest);
+  if (paise === null) return null;
+  return sign * paise;
+}
+
+/** Compute the next recurring execution date from the initial bill date. */
+function computeNextRunDate(baseDateStr: string, frequency: RecurringFrequency): string {
+  const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr) ? parseISO(baseDateStr) : new Date();
+  switch (frequency) {
+    case 'weekly':
+      return format(addDays(baseDate, 7), 'yyyy-MM-dd');
+    case 'biweekly':
+      return format(addDays(baseDate, 14), 'yyyy-MM-dd');
+    case 'monthly':
+      return format(addMonths(baseDate, 1), 'yyyy-MM-dd');
+    case 'yearly':
+      return format(addYears(baseDate, 1), 'yyyy-MM-dd');
+  }
 }
 
 function allocateProportionallyLocal(totalPaise: number, weights: number[]): number[] {
@@ -442,6 +491,21 @@ export function AddExpensePage() {
   const [notes, setNotes] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+
+  // Smart receipt text paste state
+  const [showReceiptPaste, setShowReceiptPaste] = useState(false);
+  const [receiptPasteText, setReceiptPasteText] = useState('');
+  const [receiptParseFeedback, setReceiptParseFeedback] = useState<string | null>(null);
+
+  // Receipt photo attachment state
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  // Recurring bill state
+  const [repeatEnabled, setRepeatEnabled] = useState(false);
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
+
   const submissionKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const [queueWarning, setQueueWarning] = useState<string | null>(null);
   const [submissionSuccess, setSubmissionSuccess] = useState<{
@@ -451,7 +515,25 @@ export function AddExpensePage() {
     userSharePaise: number;
     isPendingApproval: boolean;
     isOfflineQueued?: boolean;
+    receiptUploaded?: boolean;
+    receiptWarning?: string;
+    recurringScheduled?: { frequency: RecurringFrequency; nextRunDate: string };
+    recurringWarning?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!receiptFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(url);
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [receiptFile]);
 
   useEffect(() => {
     setSelectedGroupId(groupIdParam);
@@ -854,6 +936,19 @@ export function AddExpensePage() {
             }));
             return sharesSplit(targetTotalPaise, assignments).allocations;
           }
+          case 'adjustment': {
+            const assignments = participants.map((p) => {
+              const adj =
+                p.adjustmentStr !== undefined
+                  ? parseSignedAdjustmentPaise(p.adjustmentStr)
+                  : (p.adjustmentPaise ?? 0);
+              return {
+                userId: p.userId,
+                adjustmentPaise: adj === null ? Number.NaN : adj,
+              };
+            });
+            return adjustmentSplit(targetTotalPaise, assignments).allocations;
+          }
           case 'itemized': {
             if (!itemizedComputation.result) return null;
             return participants.map((p) => ({
@@ -995,6 +1090,115 @@ export function AddExpensePage() {
     );
   };
 
+  const adjustmentValidationError = useMemo(() => {
+    if (splitMethod !== 'adjustment' || effectiveTotalPaise <= 0 || participants.length === 0) {
+      return null;
+    }
+    try {
+      const assignments = participants.map((p) => {
+        const adj =
+          p.adjustmentStr !== undefined
+            ? parseSignedAdjustmentPaise(p.adjustmentStr)
+            : (p.adjustmentPaise ?? 0);
+        if (adj === null) {
+          throw new Error(`Enter a valid adjustment amount for ${p.profile.display_name}.`);
+        }
+        return { userId: p.userId, adjustmentPaise: adj };
+      });
+      adjustmentSplit(effectiveTotalPaise, assignments);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Check adjustment amounts.';
+    }
+  }, [splitMethod, effectiveTotalPaise, participants]);
+
+  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setReceiptError(null);
+    if (!file) {
+      setReceiptFile(null);
+      return;
+    }
+    const validation = validateReceiptFile(file);
+    if (!validation.valid) {
+      setReceiptFile(null);
+      setReceiptError(validation.error ?? 'Invalid receipt image.');
+      return;
+    }
+    setReceiptFile(file);
+  };
+
+  const handleParseReceiptPaste = () => {
+    setReceiptParseFeedback(null);
+    const parsed = parseReceiptText(receiptPasteText);
+    const hasExtras =
+      (parsed.discountPaise ?? 0) > 0 ||
+      (parsed.taxPercent ?? 0) > 0 ||
+      (parsed.taxPaise ?? 0) > 0 ||
+      (parsed.tipPercent ?? 0) > 0 ||
+      (parsed.tipPaise ?? 0) > 0;
+
+    if (parsed.items.length === 0 && !hasExtras) {
+      setReceiptParseFeedback('No line items or bill totals detected. Check the pasted text.');
+      return;
+    }
+
+    const participantIds = participants.map((p) => p.userId);
+    if (parsed.items.length > 0) {
+      const importedItems: LineItem[] = parsed.items.map((pi) => {
+        const exactMatch =
+          computeLineItemTotalPaise(pi.unitPricePaise, pi.quantity) === pi.totalPaise;
+        const quantity = exactMatch ? pi.quantity : 1;
+        const unitPricePaise = exactMatch ? pi.unitPricePaise : pi.totalPaise;
+        const itemTotal = computeLineItemTotalPaise(unitPricePaise, quantity);
+        const itemParticipants =
+          itemTotal > 0 && participantIds.length > 0
+            ? equalSplit(itemTotal, participantIds).allocations
+            : [];
+        return {
+          id: crypto.randomUUID(),
+          name: pi.name,
+          quantity,
+          quantityStr: String(quantity),
+          unitPriceStr: formatPaiseForInput(unitPricePaise),
+          participants: itemParticipants,
+        };
+      });
+      setLineItems(importedItems);
+    }
+
+    setDiscountStr(
+      parsed.discountPaise !== null && parsed.discountPaise > 0
+        ? formatPaiseForInput(parsed.discountPaise)
+        : ''
+    );
+
+    if (parsed.taxPercent !== null && parsed.taxPercent > 0) {
+      setTaxMode('percent');
+      setTaxStr(String(parsed.taxPercent));
+    } else if (parsed.taxPaise !== null && parsed.taxPaise > 0) {
+      setTaxMode('paise');
+      setTaxStr(formatPaiseForInput(parsed.taxPaise));
+    } else {
+      setTaxStr('');
+    }
+
+    if (parsed.tipPercent !== null && parsed.tipPercent > 0) {
+      setTipMode('percent');
+      setTipStr(String(parsed.tipPercent));
+    } else if (parsed.tipPaise !== null && parsed.tipPaise > 0) {
+      setTipMode('paise');
+      setTipStr(formatPaiseForInput(parsed.tipPaise));
+    } else {
+      setTipStr('');
+    }
+
+    setReceiptParseFeedback(
+      `Imported ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'} from receipt text.`
+    );
+    setShowReceiptPaste(false);
+  };
+
   const handleSave = async (methodOverride?: SplitMethod): Promise<boolean> => {
     if (!user || contactsLoading || contactsError) return false;
     const activeMethod = methodOverride ?? splitMethod;
@@ -1045,11 +1249,13 @@ export function AddExpensePage() {
         activeMethod === 'shares' ? (participantMap.get(allocation.userId)?.shares ?? null) : null,
     }));
 
+    const persistedSplitMethod = activeMethod === 'adjustment' ? 'manual' : activeMethod;
+
     const expenseInput = {
       title: title.trim(),
       amount_paise: targetTotalPaise,
       currency: 'INR',
-      split_method: activeMethod,
+      split_method: persistedSplitMethod,
       group_id: selectedGroupId,
       creator_id: user.id,
       expense_date: expenseDate,
@@ -1124,6 +1330,72 @@ export function AddExpensePage() {
         return false;
       }
 
+      let receiptUploaded = false;
+      let receiptWarning: string | undefined;
+      if (receiptFile) {
+        try {
+          const compressed = await compressReceiptImage(receiptFile);
+          const receiptPath = `${user.id}/${expenseId}.${compressed.extension}`;
+          const storageClient = (
+            supabase as unknown as {
+              storage?: {
+                from: (bucket: string) => {
+                  upload: (
+                    path: string,
+                    blob: Blob,
+                    options: { contentType: string }
+                  ) => Promise<{ error: unknown }>;
+                };
+              };
+            }
+          ).storage;
+          if (storageClient) {
+            const { error: uploadError } = await storageClient
+              .from('receipts')
+              .upload(receiptPath, compressed.blob, { contentType: compressed.contentType });
+            if (uploadError) {
+              throw uploadError;
+            }
+            const { error: attachError } = await db.rpc('attach_expense_receipt', {
+              p_expense_id: expenseId,
+              p_receipt_path: receiptPath,
+            });
+            if (attachError) {
+              throw attachError;
+            }
+            receiptUploaded = true;
+          }
+        } catch {
+          receiptWarning = 'Expense saved, but receipt photo upload failed.';
+        }
+      }
+
+      let recurringScheduled: { frequency: RecurringFrequency; nextRunDate: string } | undefined;
+      let recurringWarning: string | undefined;
+      if (repeatEnabled && activeMethod !== 'itemized') {
+        try {
+          const nextRunDate = computeNextRunDate(expenseDate, repeatFrequency);
+          const { error: recurringErr } = await db.rpc('create_recurring_expense', {
+            p_title: title.trim(),
+            p_amount_paise: targetTotalPaise,
+            p_frequency: repeatFrequency,
+            p_next_run_date: nextRunDate,
+            p_group_id: selectedGroupId,
+            p_category: category || null,
+            p_notes: notes || null,
+            p_split_method: persistedSplitMethod,
+            p_payers: payerAmounts,
+            p_shares: expenseShares,
+          });
+          if (recurringErr) {
+            throw recurringErr;
+          }
+          recurringScheduled = { frequency: repeatFrequency, nextRunDate };
+        } catch {
+          recurringWarning = 'Expense saved, but recurring schedule could not be created.';
+        }
+      }
+
       invalidateLedgerCaches(user.id);
       setSubmissionSuccess({
         id: expenseId,
@@ -1131,6 +1403,10 @@ export function AddExpensePage() {
         totalPaise: targetTotalPaise,
         userSharePaise: userShare,
         isPendingApproval: otherParticipants.length > 0,
+        receiptUploaded,
+        receiptWarning,
+        recurringScheduled,
+        recurringWarning,
       });
       return true;
     } catch (saveError) {
@@ -1292,6 +1568,107 @@ export function AddExpensePage() {
               : 'You are the sole participant. This expense will be confirmed immediately.'}
           </p>
 
+          {/* Receipt Photo Attachment */}
+          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="expense-receipt-input"
+                className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
+              >
+                <Camera size={16} className="text-[rgb(var(--color-accent))]" />
+                <span>Attach receipt</span>
+              </label>
+              <input
+                id="expense-receipt-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleReceiptFileChange}
+                className="sr-only"
+              />
+              {receiptFile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptFile(null);
+                    setReceiptError(null);
+                  }}
+                  className="text-muted text-xs hover:underline"
+                >
+                  Remove
+                </button>
+              ) : (
+                <label
+                  htmlFor="expense-receipt-input"
+                  className="chip cursor-pointer text-xs font-medium"
+                >
+                  Choose image
+                </label>
+              )}
+            </div>
+            {receiptFile && (
+              <div className="mt-2 flex items-center gap-2.5">
+                {receiptPreviewUrl && (
+                  <img
+                    src={receiptPreviewUrl}
+                    alt="Receipt preview"
+                    className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
+                  <p className="text-muted text-[11px]">
+                    {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Compressed on save
+                  </p>
+                </div>
+                <span className="badge-positive rounded-full px-2 py-0.5 text-[11px] font-medium">
+                  Ready
+                </span>
+              </div>
+            )}
+            {receiptError && (
+              <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+            )}
+          </div>
+
+          {/* Recurring Expense Toggle */}
+          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+            <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span className="text-primary flex items-center gap-2 text-sm font-medium">
+                <Repeat size={16} className="text-[rgb(var(--color-accent))]" />
+                Repeat bill
+              </span>
+              <input
+                type="checkbox"
+                checked={repeatEnabled}
+                onChange={(e) => setRepeatEnabled(e.target.checked)}
+                aria-label="Repeat bill"
+              />
+            </label>
+            {repeatEnabled && (
+              <div className="mt-3 space-y-2">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {RECURRING_FREQUENCIES.map((freq) => (
+                    <button
+                      key={freq.value}
+                      type="button"
+                      onClick={() => setRepeatFrequency(freq.value)}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                        repeatFrequency === freq.value
+                          ? 'bg-[rgb(var(--color-accent))] text-white'
+                          : 'bg-tertiary text-secondary'
+                      }`}
+                    >
+                      {freq.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-muted text-[11px]">
+                  Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
+                </p>
+              </div>
+            )}
+          </div>
+
           {error && <ErrorMessage message={error} />}
 
           <div className="flex gap-2 pt-2">
@@ -1352,6 +1729,27 @@ export function AddExpensePage() {
                 ? 'Waiting for the other required participants to approve.'
                 : 'All required participants have approved this expense.'}
           </p>
+          {submissionSuccess.receiptUploaded && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-positive))]">
+              ✓ Receipt photo attached
+            </p>
+          )}
+          {submissionSuccess.receiptWarning && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-pending))]">
+              {submissionSuccess.receiptWarning}
+            </p>
+          )}
+          {submissionSuccess.recurringScheduled && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-positive))]">
+              ✓ Repeats {submissionSuccess.recurringScheduled.frequency} (next:{' '}
+              {submissionSuccess.recurringScheduled.nextRunDate})
+            </p>
+          )}
+          {submissionSuccess.recurringWarning && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-pending))]">
+              {submissionSuccess.recurringWarning}
+            </p>
+          )}
           <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
             {!submissionSuccess.isOfflineQueued && (
               <button
@@ -1691,6 +2089,107 @@ export function AddExpensePage() {
             )}
           </div>
 
+          {/* Receipt Photo Attachment */}
+          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="expense-receipt-input"
+                className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
+              >
+                <Camera size={16} className="text-[rgb(var(--color-accent))]" />
+                <span>Attach receipt</span>
+              </label>
+              <input
+                id="expense-receipt-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleReceiptFileChange}
+                className="sr-only"
+              />
+              {receiptFile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptFile(null);
+                    setReceiptError(null);
+                  }}
+                  className="text-muted text-xs hover:underline"
+                >
+                  Remove
+                </button>
+              ) : (
+                <label
+                  htmlFor="expense-receipt-input"
+                  className="chip cursor-pointer text-xs font-medium"
+                >
+                  Choose image
+                </label>
+              )}
+            </div>
+            {receiptFile && (
+              <div className="mt-2 flex items-center gap-2.5">
+                {receiptPreviewUrl && (
+                  <img
+                    src={receiptPreviewUrl}
+                    alt="Receipt preview"
+                    className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
+                  <p className="text-muted text-[11px]">
+                    {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Compressed on save
+                  </p>
+                </div>
+                <span className="badge-positive rounded-full px-2 py-0.5 text-[11px] font-medium">
+                  Ready
+                </span>
+              </div>
+            )}
+            {receiptError && (
+              <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+            )}
+          </div>
+
+          {/* Recurring Expense Toggle */}
+          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+            <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span className="text-primary flex items-center gap-2 text-sm font-medium">
+                <Repeat size={16} className="text-[rgb(var(--color-accent))]" />
+                Repeat bill
+              </span>
+              <input
+                type="checkbox"
+                checked={repeatEnabled}
+                onChange={(e) => setRepeatEnabled(e.target.checked)}
+                aria-label="Repeat bill"
+              />
+            </label>
+            {repeatEnabled && (
+              <div className="mt-3 space-y-2">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {RECURRING_FREQUENCIES.map((freq) => (
+                    <button
+                      key={freq.value}
+                      type="button"
+                      onClick={() => setRepeatFrequency(freq.value)}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                        repeatFrequency === freq.value
+                          ? 'bg-[rgb(var(--color-accent))] text-white'
+                          : 'bg-tertiary text-secondary'
+                      }`}
+                    >
+                      {freq.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-muted text-[11px]">
+                  Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
+                </p>
+              </div>
+            )}
+          </div>
+
           {error && <ErrorMessage message={error} />}
 
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -1801,7 +2300,7 @@ export function AddExpensePage() {
             )}
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
           {SPLIT_METHODS.map((m) => (
             <button
               key={m.value}
@@ -1973,8 +2472,145 @@ export function AddExpensePage() {
           </div>
         )}
 
+        {splitMethod === 'adjustment' && (
+          <div className="space-y-2">
+            <p className="text-muted text-xs">
+              Equal split baseline with extra (+₹) or discount (-₹) per person.
+            </p>
+            {participants.map((p) => {
+              const previewAmount = allocations?.find((a) => a.userId === p.userId)?.amountPaise;
+              const currentRaw = p.adjustmentStr ?? '';
+              const isNegative = currentRaw.trim().startsWith('-');
+              return (
+                <div key={p.userId} className="flex items-center gap-2">
+                  <Avatar src={p.profile.avatar_url} name={p.profile.display_name} size={28} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary truncate text-sm">{p.profile.display_name}</p>
+                    {previewAmount !== undefined && (
+                      <p className="text-muted text-xs tabular-nums">
+                        Share: {formatINR(previewAmount)}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Toggle sign for ${p.profile.display_name}`}
+                      onClick={() => {
+                        const stripped = currentRaw.trim().replace(/^[+-]\s*/, '');
+                        const nextStr = stripped
+                          ? `${isNegative ? '+' : '-'}${stripped}`
+                          : isNegative
+                            ? ''
+                            : '-';
+                        const parsed = parseSignedAdjustmentPaise(nextStr);
+                        setParticipants((prev) =>
+                          prev.map((x) =>
+                            x.userId === p.userId
+                              ? {
+                                  ...x,
+                                  adjustmentStr: nextStr,
+                                  adjustmentPaise: parsed === null ? Number.NaN : parsed,
+                                }
+                              : x
+                          )
+                        );
+                      }}
+                      className="bg-tertiary text-secondary h-9 w-8 rounded-lg text-xs font-bold"
+                    >
+                      {isNegative ? '-' : '+'}
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="text"
+                      aria-label={`Adjustment for ${p.profile.display_name}`}
+                      value={currentRaw}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed = parseSignedAdjustmentPaise(raw);
+                        setParticipants((prev) =>
+                          prev.map((x) =>
+                            x.userId === p.userId
+                              ? {
+                                  ...x,
+                                  adjustmentStr: raw,
+                                  adjustmentPaise: parsed === null ? Number.NaN : parsed,
+                                }
+                              : x
+                          )
+                        );
+                      }}
+                      className="input w-28 text-sm"
+                      placeholder="+0 / -0"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            {adjustmentValidationError && (
+              <p className="text-xs text-[rgb(var(--color-negative))]">
+                {adjustmentValidationError}
+              </p>
+            )}
+          </div>
+        )}
+
         {splitMethod === 'itemized' && (
           <div className="space-y-3">
+            {/* Collapsible Smart Receipt Text Paste */}
+            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+              <button
+                type="button"
+                onClick={() => setShowReceiptPaste((v) => !v)}
+                className="text-primary flex w-full items-center justify-between text-xs font-semibold"
+              >
+                <span className="flex items-center gap-1.5">
+                  <FileText size={14} className="text-[rgb(var(--color-accent))]" />
+                  Paste bill text
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`transition-transform ${showReceiptPaste ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {receiptParseFeedback && (
+                <p className="mt-1.5 text-xs text-[rgb(var(--color-positive))]">
+                  {receiptParseFeedback}
+                </p>
+              )}
+              {showReceiptPaste && (
+                <div className="mt-2.5 space-y-2">
+                  <textarea
+                    aria-label="Paste bill text"
+                    value={receiptPasteText}
+                    onChange={(e) => setReceiptPasteText(e.target.value)}
+                    rows={4}
+                    className="input text-xs"
+                    placeholder={'2x Paneer Tikka 480\nNaan 120\nDiscount 50\nGST 5%\nTip 40'}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptPasteText('');
+                        setReceiptParseFeedback(null);
+                      }}
+                      className="btn-secondary px-3 py-1.5 text-xs"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleParseReceiptPaste}
+                      disabled={!receiptPasteText.trim()}
+                      className="btn-primary px-3 py-1.5 text-xs"
+                    >
+                      Parse bill
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             {lineItems.map((item, idx) => {
               const unitPaise = evaluateAmountExpression(item.unitPriceStr).paise ?? 0;
               const itemTotalPaise = computeLineItemTotalPaise(unitPaise, item.quantity);

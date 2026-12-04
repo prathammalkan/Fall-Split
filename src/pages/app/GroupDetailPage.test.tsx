@@ -6,6 +6,7 @@ import { GroupDetailPage } from './GroupDetailPage';
 const mocks = vi.hoisted(() => ({
   user: { id: 'admin-user-id' },
   from: vi.fn(),
+  rpc: vi.fn(),
 }));
 
 vi.mock('../../context/AuthContext', () => ({
@@ -18,6 +19,7 @@ vi.mock('../../lib/supabase', () => ({
   },
   db: {
     from: mocks.from,
+    rpc: mocks.rpc,
   },
 }));
 
@@ -42,6 +44,7 @@ function renderPage(groupId = 'group-100') {
     <MemoryRouter initialEntries={[`/groups/${groupId}`]}>
       <Routes>
         <Route path="/groups/:groupId" element={<GroupDetailPage />} />
+        <Route path="/groups" element={<p>Groups screen</p>} />
       </Routes>
     </MemoryRouter>
   );
@@ -100,6 +103,7 @@ describe('GroupDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.user = { id: 'admin-user-id' };
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
 
     mocks.from.mockImplementation((table: string) => {
       if (table === 'groups') {
@@ -197,5 +201,66 @@ describe('GroupDetailPage', () => {
     renderPage();
 
     expect(await screen.findByText(/Group details could not be loaded/)).toBeTruthy();
+  });
+
+  it('allows admin to archive and unarchive the group while hiding archive from non-admins', async () => {
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'archive_group') return Promise.resolve({ data: true, error: null });
+      return Promise.resolve({ data: [], error: null });
+    });
+
+    const { unmount } = renderPage();
+
+    const archiveBtn = await screen.findByRole('button', { name: 'Archive group' });
+    fireEvent.click(archiveBtn);
+
+    await waitFor(() => {
+      expect(mocks.rpc).toHaveBeenCalledWith('archive_group', {
+        p_group_id: 'group-100',
+        p_archived: true,
+      });
+    });
+
+    unmount();
+
+    // Non-admin member should not see Archive group button
+    mocks.user = { id: 'member-user-id' };
+    renderPage();
+    await screen.findByText('Trip to Manali');
+    expect(screen.queryByRole('button', { name: /Archive group/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Leave group' })).toBeTruthy();
+  });
+
+  it('confirms and leaves the group, or displays a clear error if unsettled balances block leaving', async () => {
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'leave_group') {
+        return Promise.resolve({
+          data: null,
+          error: { message: 'Cannot leave group with unsettled balances' },
+        });
+      }
+      return Promise.resolve({ data: [], error: null });
+    });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave group' }));
+    expect(await screen.findByText('Leave Trip to Manali?')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm leave' }));
+
+    await waitFor(() => {
+      expect(mocks.rpc).toHaveBeenCalledWith('leave_group', { p_group_id: 'group-100' });
+    });
+    expect(await screen.findByText('Cannot leave group with unsettled balances')).toBeTruthy();
+
+    // Now succeed on retry
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'leave_group') return Promise.resolve({ data: null, error: null });
+      return Promise.resolve({ data: [], error: null });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm leave' }));
+    expect(await screen.findByText('Groups screen')).toBeTruthy();
   });
 });

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   dbFrom: vi.fn(),
+  storageFrom: vi.fn(),
   user: { id: 'owner-user' } as { id: string } | null,
   removeOperationsForExpense: vi.fn(),
 }));
@@ -16,7 +17,7 @@ vi.mock('../../context/AuthContext', () => ({
 }));
 
 vi.mock('../../lib/supabase', () => ({
-  supabase: { from: mocks.from },
+  supabase: { from: mocks.from, storage: { from: mocks.storageFrom } },
   db: { rpc: mocks.rpc, from: mocks.dbFrom },
 }));
 
@@ -300,5 +301,163 @@ describe('ExpenseDetailPage owner-only deletion', () => {
         p_dispute_reason: 'Amount is incorrect for my share',
       });
     });
+  });
+
+  it('renders attached receipt photo with signed URL and click-to-zoom SheetDialog', async () => {
+    const createSignedUrl = vi.fn().mockResolvedValue({
+      data: { signedUrl: 'https://example.supabase.co/signed/receipt.webp' },
+      error: null,
+    });
+    mocks.storageFrom.mockReturnValue({ createSignedUrl });
+
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.neq = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({
+        data: { ...expenseData, receipt_url: 'owner-user/expense-1.webp' },
+        error: null,
+      });
+      return builder;
+    });
+
+    renderPage();
+
+    const thumbBtn = await screen.findByRole('button', { name: 'View receipt photo' });
+    expect(createSignedUrl).toHaveBeenCalledWith('owner-user/expense-1.webp', 300);
+    expect(screen.getByAltText('Expense receipt').getAttribute('src')).toBe(
+      'https://example.supabase.co/signed/receipt.webp'
+    );
+
+    fireEvent.click(thumbBtn);
+    expect(await screen.findByRole('dialog', { name: 'Receipt photo' })).toBeTruthy();
+    expect(screen.getByAltText('Expense receipt full size')).toBeTruthy();
+  });
+
+  it('renders comments thread and supports adding and deleting own comments', async () => {
+    const initialComments = [
+      {
+        id: 'comment-1',
+        expense_id: 'expense-1',
+        author_id: 'owner-user',
+        body: 'Included service charge',
+        created_at: '2026-10-22T12:05:00.000Z',
+        author: {
+          id: 'owner-user',
+          username: 'alice',
+          display_name: 'Owner Alice',
+          avatar_url: null,
+        },
+      },
+      {
+        id: 'comment-2',
+        expense_id: 'expense-1',
+        author_id: 'friend-bob',
+        body: 'Looks good!',
+        created_at: '2026-10-22T12:10:00.000Z',
+        author: {
+          id: 'friend-bob',
+          username: 'bob',
+          display_name: 'Friend Bob',
+          avatar_url: null,
+        },
+      },
+    ];
+
+    mocks.from.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.neq = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: expenseData, error: null });
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'expense_comments') {
+          return Promise.resolve({ data: initialComments, error: null }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
+
+    renderPage();
+
+    expect(await screen.findByText('Included service charge')).toBeTruthy();
+    expect(screen.getByText('Looks good!')).toBeTruthy();
+
+    // Only own comment has a Delete comment button
+    const deleteButtons = screen.getAllByRole('button', { name: 'Delete comment' });
+    expect(deleteButtons).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('Add a comment'), {
+      target: { value: 'Thanks for paying!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post comment' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('add_expense_comment', {
+        p_expense_id: 'expense-1',
+        p_body: 'Thanks for paying!',
+      })
+    );
+
+    fireEvent.click(deleteButtons[0]!);
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('delete_expense_comment', {
+        p_comment_id: 'comment-1',
+      })
+    );
+  });
+
+  it('renders collapsible Edit & Approval History timeline with previous to new diffs', async () => {
+    const historyEntries = [
+      {
+        id: 'hist-1',
+        expense_id: 'expense-1',
+        changed_by: 'owner-user',
+        change_type: 'update_with_approval_invalidation',
+        previous_data: {
+          previous_amount_paise: 200000,
+          previous_title: 'Dinner',
+        },
+        new_data: {
+          new_amount_paise: 250000,
+          new_title: 'Dinner at Taj',
+        },
+        changed_at: '2026-10-22T13:00:00.000Z',
+        actor: {
+          id: 'owner-user',
+          username: 'alice',
+          display_name: 'Owner Alice',
+          avatar_url: null,
+        },
+      },
+    ];
+
+    mocks.from.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.neq = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: expenseData, error: null });
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'expense_history') {
+          return Promise.resolve({ data: historyEntries, error: null }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+
+    renderPage();
+
+    const toggleBtn = await screen.findByRole('button', { name: /Edit & Approval History \(1\)/i });
+    expect(screen.queryByText('update_with_approval_invalidation')).toBeNull();
+
+    fireEvent.click(toggleBtn);
+    expect(await screen.findByText('update_with_approval_invalidation')).toBeTruthy();
+    expect(screen.getByText('₹2,000.00 → ₹2,500.00')).toBeTruthy();
+    expect(screen.getByText('Dinner → Dinner at Taj')).toBeTruthy();
   });
 });

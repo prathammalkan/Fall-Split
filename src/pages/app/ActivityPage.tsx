@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -10,6 +10,13 @@ import {
   Square,
   Search,
   X,
+  BarChart3,
+  Repeat,
+  Pause,
+  Play,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -22,6 +29,27 @@ import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
 import { SheetDialog } from '../../components/ui/SheetDialog';
 import { format } from 'date-fns';
+import type { RecurringExpense } from '../../types';
+
+const SpendingInsights = lazy(() =>
+  import('../../components/ui/SpendingInsights').then((m) => ({
+    default: m.SpendingInsights,
+  }))
+);
+
+type DateRangeFilter = 'all' | 'this_month' | 'last_30_days';
+
+const DEFAULT_CATEGORIES = [
+  'Food & Drink',
+  'Transport',
+  'Accommodation',
+  'Entertainment',
+  'Shopping',
+  'Utilities',
+  'Healthcare',
+  'Travel',
+  'Other',
+] as const;
 
 interface ActivityItem {
   id: string;
@@ -30,6 +58,7 @@ interface ActivityItem {
   amountPaise: number;
   date: string;
   isPositive: boolean;
+  category?: string | null;
   link?: string;
   isOwned?: boolean; // true if the current user is the creator of this expense
 }
@@ -44,6 +73,7 @@ interface ExpenseJoinRow {
     expense_date: string;
     status: string;
     creator_id: string;
+    category?: string | null;
   } | null;
 }
 
@@ -59,9 +89,60 @@ interface SettlementRow {
 
 const PAGE_SIZE = 50;
 
+function getDbClient() {
+  try {
+    return db ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function hasDbRpc(): boolean {
+  const client = getDbClient();
+  return Boolean(client && typeof client.rpc === 'function');
+}
+
 function toTimestampMs(dateStr: string): number {
   const ms = Date.parse(dateStr);
   return Number.isNaN(ms) ? 0 : ms;
+}
+
+function parseLocalActivityDate(dateStr: string): Date | null {
+  const trimmed = dateStr.trim();
+  const dateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const d = new Date(year, month - 1, day);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function matchesDateRange(dateStr: string, range: DateRangeFilter, now: Date): boolean {
+  if (range === 'all') return true;
+  const parsed = parseLocalActivityDate(dateStr);
+  if (!parsed) return false;
+  if (range === 'this_month') {
+    return parsed.getFullYear() === now.getFullYear() && parsed.getMonth() === now.getMonth();
+  }
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+  return parsed.getTime() >= cutoff.getTime();
+}
+
+function formatFrequencyLabel(freq: RecurringExpense['frequency']): string {
+  switch (freq) {
+    case 'weekly':
+      return 'Weekly';
+    case 'biweekly':
+      return 'Every 2 weeks';
+    case 'monthly':
+      return 'Monthly';
+    case 'yearly':
+      return 'Yearly';
+  }
 }
 
 export function ActivityPage() {
@@ -72,9 +153,23 @@ export function ActivityPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'expenses' | 'settlements'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
+  const [showInsights, setShowInsights] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [hasMore, setHasMore] = useState(false);
+
+  // Recurring bills state
+  const [recurringBills, setRecurringBills] = useState<RecurringExpense[]>([]);
+  const [showRecurring, setShowRecurring] = useState(false);
+  const [recurringLoading, setRecurringLoading] = useState(false);
+  const [recurringError, setRecurringError] = useState<string | null>(null);
+  const [recurringStatus, setRecurringStatus] = useState<string | null>(null);
+  const [processingDue, setProcessingDue] = useState(false);
+  const [togglingRecurringId, setTogglingRecurringId] = useState<string | null>(null);
+  const [deletingRecurringId, setDeletingRecurringId] = useState<string | null>(null);
+  const processedDueOnMountRef = useRef(false);
 
   // Bulk delete state
   const [selectMode, setSelectMode] = useState(false);
@@ -120,7 +215,7 @@ export function ActivityPage() {
           supabase
             .from('expense_payers')
             .select(
-              'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id)'
+              'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id, category)'
             )
             .eq('user_id', user.id)
             .order('expense_id', { ascending: false })
@@ -128,7 +223,7 @@ export function ActivityPage() {
           supabase
             .from('expense_shares')
             .select(
-              'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id)'
+              'expense_id, amount_paise, expenses (id, title, amount_paise, expense_date, status, creator_id, category)'
             )
             .eq('user_id', user.id)
             .order('expense_id', { ascending: false })
@@ -196,6 +291,7 @@ export function ActivityPage() {
             // Positive (green) = user paid for this expense (covered costs for others)
             // Negative (red) = user only owes a share but didn't pay
             isPositive: paidExpenseIds.has(exp.id),
+            category: exp.category ?? null,
             link: `/expenses/${exp.id}`,
             isOwned: exp.creator_id === user.id,
           });
@@ -244,14 +340,168 @@ export function ActivityPage() {
     [user]
   );
 
+  const loadRecurring = useCallback(async () => {
+    if (!user) return;
+    const client = getDbClient();
+    if (!client || typeof client.from !== 'function') return;
+    setRecurringLoading(true);
+    setRecurringError(null);
+    try {
+      const query = client.from('recurring_expenses');
+      if (!query || typeof query.select !== 'function') return;
+      const { data, error: fetchError } = await query
+        .select('*')
+        .eq('creator_id', user.id)
+        .order('active', { ascending: false })
+        .order('next_run_date', { ascending: true });
+      if (fetchError) {
+        setRecurringError(toSafeErrorMessage(fetchError, 'Could not load recurring bills.'));
+        return;
+      }
+      setRecurringBills((data ?? []) as RecurringExpense[]);
+    } catch (err) {
+      setRecurringError(toSafeErrorMessage(err, 'Could not load recurring bills.'));
+    } finally {
+      setRecurringLoading(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     void load(PAGE_SIZE);
-  }, [load]);
+    void loadRecurring();
+  }, [load, loadRecurring]);
+
+  useEffect(() => {
+    if (!user || processedDueOnMountRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const client = getDbClient();
+    if (!client || typeof client.rpc !== 'function') return;
+    processedDueOnMountRef.current = true;
+
+    void (async () => {
+      try {
+        const { data } = await client.rpc('process_due_recurring_expenses');
+        if (typeof data === 'number' && data > 0) {
+          invalidateLedgerCaches(user.id);
+          void load(PAGE_SIZE, true);
+          void loadRecurring();
+        }
+      } catch {
+        // Non-critical background trigger; user can manually process from Recurring Bills
+      }
+    })();
+  }, [user, load, loadRecurring]);
+
+  const handleProcessDueNow = async () => {
+    const client = getDbClient();
+    if (!user || processingDue || !client || typeof client.rpc !== 'function') return;
+    setProcessingDue(true);
+    setRecurringError(null);
+    setRecurringStatus(null);
+    try {
+      const { data, error: rpcError } = await client.rpc('process_due_recurring_expenses');
+      if (rpcError) {
+        setRecurringError(toSafeErrorMessage(rpcError, 'Could not process due recurring bills.'));
+        return;
+      }
+      const createdCount = typeof data === 'number' ? data : 0;
+      if (createdCount > 0) {
+        setRecurringStatus(
+          `Processed ${createdCount} due recurring expense${createdCount === 1 ? '' : 's'}.`
+        );
+        invalidateLedgerCaches(user.id);
+        setLimit(PAGE_SIZE);
+        void load(PAGE_SIZE, true);
+      } else {
+        setRecurringStatus('No due recurring bills right now.');
+      }
+      void loadRecurring();
+    } catch (err) {
+      setRecurringError(toSafeErrorMessage(err, 'Could not process due recurring bills.'));
+    } finally {
+      setProcessingDue(false);
+    }
+  };
+
+  const handleToggleRecurringActive = async (bill: RecurringExpense) => {
+    const client = getDbClient();
+    if (!user || togglingRecurringId || !client || typeof client.rpc !== 'function') return;
+    setTogglingRecurringId(bill.id);
+    setRecurringError(null);
+    setRecurringStatus(null);
+    const nextActive = !bill.active;
+    try {
+      const { error: rpcError } = await client.rpc('set_recurring_expense_active', {
+        p_id: bill.id,
+        p_active: nextActive,
+      });
+      if (rpcError) {
+        setRecurringError(toSafeErrorMessage(rpcError, 'Could not update recurring bill status.'));
+        return;
+      }
+      setRecurringBills((prev) =>
+        prev.map((r) => (r.id === bill.id ? { ...r, active: nextActive } : r))
+      );
+    } catch (err) {
+      setRecurringError(toSafeErrorMessage(err, 'Could not update recurring bill status.'));
+    } finally {
+      setTogglingRecurringId(null);
+    }
+  };
+
+  const handleDeleteRecurring = async (bill: RecurringExpense) => {
+    const client = getDbClient();
+    if (!user || deletingRecurringId || !client || typeof client.rpc !== 'function') return;
+    setDeletingRecurringId(bill.id);
+    setRecurringError(null);
+    setRecurringStatus(null);
+    try {
+      const { error: rpcError } = await client.rpc('delete_recurring_expense', {
+        p_id: bill.id,
+      });
+      if (rpcError) {
+        setRecurringError(toSafeErrorMessage(rpcError, 'Could not delete recurring bill.'));
+        return;
+      }
+      setRecurringBills((prev) => prev.filter((r) => r.id !== bill.id));
+    } catch (err) {
+      setRecurringError(toSafeErrorMessage(err, 'Could not delete recurring bill.'));
+    } finally {
+      setDeletingRecurringId(null);
+    }
+  };
+
+  const availableCategories = useMemo(() => {
+    const seen = new Set<string>(DEFAULT_CATEGORIES);
+    const extras: string[] = [];
+    for (const item of items) {
+      const cat = item.category?.trim();
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        extras.push(cat);
+      }
+    }
+    extras.sort((a, b) => a.localeCompare(b));
+    return [...DEFAULT_CATEGORIES, ...extras];
+  }, [items]);
 
   const filtered = useMemo(() => {
     const q = localSearch.trim().toLowerCase();
+    const now = new Date();
     return items.filter((i) => {
       if (filter !== 'all' && i.type !== (filter === 'expenses' ? 'expense' : 'settlement')) {
+        return false;
+      }
+      if (categoryFilter === 'uncategorized') {
+        if (i.type !== 'expense' || Boolean(i.category?.trim())) {
+          return false;
+        }
+      } else if (categoryFilter !== 'all') {
+        if (i.type !== 'expense' || (i.category?.trim() ?? '') !== categoryFilter) {
+          return false;
+        }
+      }
+      if (!matchesDateRange(i.date, dateRange, now)) {
         return false;
       }
       if (q && !i.title.toLowerCase().includes(q)) {
@@ -259,7 +509,7 @@ export function ActivityPage() {
       }
       return true;
     });
-  }, [items, filter, localSearch]);
+  }, [items, filter, categoryFilter, dateRange, localSearch]);
 
   // On-device financial summary computed from loaded items (zero server cost)
   const localSummary = useMemo(() => {
@@ -347,11 +597,12 @@ export function ActivityPage() {
   };
 
   const exportCSV = () => {
-    const headers = ['Date', 'Type', 'Title', 'Amount (INR)'];
+    const headers = ['Date', 'Type', 'Title', 'Category', 'Amount (INR)'];
     const rows = filtered.map((i) => [
       sanitizeCsvCell(i.date.substring(0, 10)),
       sanitizeCsvCell(i.type),
       sanitizeCsvCell(i.title),
+      sanitizeCsvCell(i.category ?? ''),
       (i.amountPaise / 100).toFixed(2),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -465,23 +716,96 @@ export function ActivityPage() {
         {/* Filter tabs & on-device search */}
         {!selectMode && (
           <div className="mb-4 space-y-3">
-            <div className="flex gap-2">
-              {(['all', 'expenses', 'settlements'] as const).map((f) => (
-                <button
-                  key={f}
-                  onClick={() => setFilter(f)}
-                  className={`rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
-                    filter === f
-                      ? 'bg-[rgb(var(--color-accent))] text-white'
-                      : 'bg-tertiary text-secondary'
-                  }`}
-                >
-                  {f.charAt(0).toUpperCase() + f.slice(1)}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2">
+                {(['all', 'expenses', 'settlements'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFilter(f)}
+                    className={`rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                      filter === f
+                        ? 'bg-[rgb(var(--color-accent))] text-white'
+                        : 'bg-tertiary text-secondary'
+                    }`}
+                  >
+                    {f.charAt(0).toUpperCase() + f.slice(1)}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInsights((prev) => !prev)}
+                aria-expanded={showInsights}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                  showInsights
+                    ? 'bg-[rgb(var(--color-accent))] text-white'
+                    : 'bg-tertiary text-secondary'
+                }`}
+              >
+                <BarChart3 size={14} aria-hidden="true" />
+                {showInsights ? 'Hide insights' : 'Spending insights'}
+              </button>
             </div>
+
+            {showInsights && (
+              <Suspense
+                fallback={
+                  <div className="card flex items-center justify-center py-8">
+                    <Spinner size={22} />
+                  </div>
+                }
+              >
+                <SpendingInsights items={items} />
+              </Suspense>
+            )}
+
             {items.length > 0 && (
               <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label="Date range filter"
+                  >
+                    {(
+                      [
+                        { value: 'all', label: 'All time' },
+                        { value: 'this_month', label: 'This month' },
+                        { value: 'last_30_days', label: 'Last 30 days' },
+                      ] as const
+                    ).map(({ value, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setDateRange(value)}
+                        aria-pressed={dateRange === value}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                          dateRange === value
+                            ? 'bg-[rgb(var(--color-accent)/0.15)] text-[rgb(var(--color-accent))]'
+                            : 'bg-tertiary text-secondary'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    aria-label="Filter by category"
+                    className="input ml-auto h-8 w-auto min-w-[140px] py-1 text-xs"
+                  >
+                    <option value="all">All categories</option>
+                    <option value="uncategorized">Uncategorized</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="relative">
                   <Search
                     size={15}
@@ -517,6 +841,138 @@ export function ActivityPage() {
                 </div>
               </>
             )}
+
+            {/* Collapsible Recurring Bills section */}
+            <div className="card overflow-hidden p-0">
+              <button
+                type="button"
+                onClick={() => setShowRecurring((prev) => !prev)}
+                aria-expanded={showRecurring}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Repeat
+                    size={16}
+                    className="text-[rgb(var(--color-accent))]"
+                    aria-hidden="true"
+                  />
+                  <span className="text-primary text-sm font-semibold">Recurring Bills</span>
+                  {recurringBills.length > 0 && (
+                    <span className="bg-tertiary text-secondary rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                      {recurringBills.length}
+                    </span>
+                  )}
+                </div>
+                {showRecurring ? (
+                  <ChevronUp size={16} className="text-muted" aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={16} className="text-muted" aria-hidden="true" />
+                )}
+              </button>
+
+              {showRecurring && (
+                <div className="space-y-3 border-t border-[rgb(var(--color-border))] px-4 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-muted text-xs">
+                      Scheduled expenses created automatically when due.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleProcessDueNow()}
+                      disabled={processingDue || !hasDbRpc()}
+                      className="btn-secondary min-h-8 flex-shrink-0 px-2.5 py-1 text-xs"
+                    >
+                      <RefreshCw
+                        size={13}
+                        className={processingDue ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                      {processingDue ? 'Processing…' : 'Process due now'}
+                    </button>
+                  </div>
+
+                  {recurringStatus && (
+                    <p className="text-xs font-medium text-[rgb(var(--color-positive))]">
+                      {recurringStatus}
+                    </p>
+                  )}
+                  {recurringError && (
+                    <p className="text-xs text-[rgb(var(--color-negative))]">{recurringError}</p>
+                  )}
+
+                  {recurringLoading ? (
+                    <div className="flex justify-center py-3">
+                      <Spinner size={18} />
+                    </div>
+                  ) : recurringBills.length === 0 ? (
+                    <p className="text-muted py-1 text-xs">No recurring bills scheduled yet.</p>
+                  ) : (
+                    <ul className="divide-y divide-[rgb(var(--color-border))]">
+                      {recurringBills.map((bill) => {
+                        const isToggling = togglingRecurringId === bill.id;
+                        const isDeleting = deletingRecurringId === bill.id;
+                        return (
+                          <li
+                            key={bill.id}
+                            className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-primary truncate text-sm font-medium">
+                                  {bill.title}
+                                </p>
+                                {!bill.active && (
+                                  <span className="bg-tertiary text-muted rounded px-1.5 py-0.5 text-[10px] font-medium">
+                                    Paused
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-muted text-xs">
+                                {formatFrequencyLabel(bill.frequency)}
+                                {bill.category ? ` · ${bill.category}` : ''}
+                                {' · Next '}
+                                {format(new Date(bill.next_run_date), 'MMM d, yyyy')}
+                              </p>
+                            </div>
+                            <div className="flex flex-shrink-0 items-center gap-1.5">
+                              <span className="text-primary mr-1 text-sm font-semibold tabular-nums">
+                                {formatINR(bill.amount_paise)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleRecurringActive(bill)}
+                                disabled={isToggling || isDeleting}
+                                className="btn-ghost rounded-lg p-1.5"
+                                aria-label={
+                                  bill.active ? `Pause ${bill.title}` : `Resume ${bill.title}`
+                                }
+                                title={bill.active ? 'Pause' : 'Resume'}
+                              >
+                                {bill.active ? (
+                                  <Pause size={15} aria-hidden="true" />
+                                ) : (
+                                  <Play size={15} aria-hidden="true" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteRecurring(bill)}
+                                disabled={isToggling || isDeleting}
+                                className="btn-ghost rounded-lg p-1.5 text-[rgb(var(--color-negative))]"
+                                aria-label={`Delete ${bill.title}`}
+                                title="Delete"
+                              >
+                                <Trash2 size={15} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -527,11 +983,32 @@ export function ActivityPage() {
         ) : error ? (
           <ErrorMessage message={error} retry={() => void load(limit, true)} />
         ) : filtered.length === 0 ? (
-          <EmptyState
-            icon={Activity}
-            title="No activity yet"
-            description="Add an expense to get started"
-          />
+          items.length === 0 ? (
+            <EmptyState
+              icon={Activity}
+              title="No activity yet"
+              description="Add an expense to get started"
+            />
+          ) : (
+            <div className="card py-6 text-center">
+              <p className="text-primary text-sm font-medium">No matching activity</p>
+              <p className="text-muted mt-1 text-xs">
+                Try adjusting your search, category, or date range filter.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('all');
+                  setCategoryFilter('all');
+                  setDateRange('all');
+                  setLocalSearch('');
+                }}
+                className="btn-secondary mt-3 px-3 py-1.5 text-xs"
+              >
+                Reset filters
+              </button>
+            </div>
+          )
         ) : (
           <div>
             <div className="card overflow-hidden p-0">
@@ -607,6 +1084,7 @@ export function ActivityPage() {
                       <p className="text-primary truncate text-sm font-medium">{item.title}</p>
                       <p className="text-muted text-xs">
                         {format(new Date(item.date), 'MMM d, yyyy')}
+                        {item.type === 'expense' && item.category ? ` · ${item.category}` : ''}
                       </p>
                     </div>
                     <p

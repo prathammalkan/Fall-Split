@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Layers, Search } from 'lucide-react';
+import { Plus, Layers, Search, Archive } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { readCache, writeCache, CacheKey } from '../../lib/pageCache';
@@ -25,6 +25,7 @@ export function GroupsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filterQuery, setFilterQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active');
 
   const load = useCallback(
     async (forceRefresh = false) => {
@@ -76,16 +77,27 @@ export function GroupsPage() {
     void load();
   }, [load]);
 
+  const activeGroups = useMemo(
+    () => groups.filter((g) => g.archived_at === null || g.archived_at === undefined),
+    [groups]
+  );
+
+  const archivedGroups = useMemo(
+    () => groups.filter((g) => g.archived_at !== null && g.archived_at !== undefined),
+    [groups]
+  );
+
   const filteredGroups = useMemo(() => {
+    const scoped = statusFilter === 'archived' ? archivedGroups : activeGroups;
     const q = filterQuery.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter(
+    if (!q) return scoped;
+    return scoped.filter(
       (g) =>
         g.name.toLowerCase().includes(q) ||
         (g.description?.toLowerCase().includes(q) ?? false) ||
         g.type.toLowerCase().includes(q)
     );
-  }, [groups, filterQuery]);
+  }, [activeGroups, archivedGroups, statusFilter, filterQuery]);
 
   return (
     <div>
@@ -122,6 +134,41 @@ export function GroupsPage() {
           />
         ) : (
           <div className="space-y-3">
+            {/* On-device Active / Archived filter pills */}
+            <div
+              className="flex items-center gap-2"
+              role="tablist"
+              aria-label="Group status filter"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === 'active'}
+                onClick={() => setStatusFilter('active')}
+                className={`chip cursor-pointer transition-colors ${
+                  statusFilter === 'active'
+                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]'
+                    : ''
+                }`}
+              >
+                Active ({activeGroups.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === 'archived'}
+                onClick={() => setStatusFilter('archived')}
+                className={`chip cursor-pointer transition-colors ${
+                  statusFilter === 'archived'
+                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]'
+                    : ''
+                }`}
+              >
+                <Archive size={12} aria-hidden="true" />
+                Archived ({archivedGroups.length})
+              </button>
+            </div>
+
             {groups.length >= 4 && (
               <div className="relative">
                 <Search
@@ -140,9 +187,25 @@ export function GroupsPage() {
               </div>
             )}
             {filteredGroups.length === 0 ? (
-              <p className="text-muted py-6 text-center text-sm">
-                No groups match &ldquo;{filterQuery}&rdquo;
-              </p>
+              <div className="card py-8 text-center">
+                <p className="text-secondary text-sm font-medium">
+                  {filterQuery.trim()
+                    ? `No ${statusFilter} groups match "${filterQuery}"`
+                    : statusFilter === 'archived'
+                      ? 'No archived groups'
+                      : 'No active groups'}
+                </p>
+                {!filterQuery.trim() && statusFilter === 'active' && archivedGroups.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('archived')}
+                    className="mt-2 text-xs font-semibold text-[rgb(var(--color-accent))] hover:underline"
+                  >
+                    View {archivedGroups.length} archived group
+                    {archivedGroups.length !== 1 ? 's' : ''}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="card overflow-hidden p-0">
                 {filteredGroups.map((g) => (
@@ -151,7 +214,12 @@ export function GroupsPage() {
                       {GROUP_ICONS[g.type] ?? '⚡'}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-primary truncate text-sm font-medium">{g.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-primary truncate text-sm font-medium">{g.name}</p>
+                        {g.archived_at && (
+                          <span className="badge-neutral flex-shrink-0 text-[10px]">Archived</span>
+                        )}
+                      </div>
                       {g.description && (
                         <p className="text-muted truncate text-xs">{g.description}</p>
                       )}

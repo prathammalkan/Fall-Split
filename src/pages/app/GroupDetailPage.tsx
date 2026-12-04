@@ -1,6 +1,18 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Plus, Receipt, UserPlus, CheckSquare, Square, Trash2, X, ArrowRight } from 'lucide-react';
+import {
+  Plus,
+  Receipt,
+  UserPlus,
+  CheckSquare,
+  Square,
+  Trash2,
+  X,
+  ArrowRight,
+  Archive,
+  ArchiveRestore,
+  LogOut,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
@@ -16,6 +28,22 @@ import { SheetDialog } from '../../components/ui/SheetDialog';
 import { ShareInviteModal } from '../../components/ui/ShareInviteModal';
 import { format } from 'date-fns';
 import type { Group, GroupMember, Profile, Expense } from '../../types';
+
+function toGroupActionErrorMessage(error: unknown, fallback: string): string {
+  const rawMessage =
+    typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as { message: unknown }).message ?? '')
+      : typeof error === 'string'
+        ? error
+        : '';
+  if (
+    /unsettled|balance|settle/i.test(rawMessage) &&
+    !/select |insert |update |delete |pg_/i.test(rawMessage)
+  ) {
+    return rawMessage;
+  }
+  return toSafeErrorMessage(error, fallback);
+}
 
 export function GroupDetailPage() {
   const { groupId } = useParams<{ groupId: string }>();
@@ -42,6 +70,13 @@ export function GroupDetailPage() {
   const [deleteResult, setDeleteResult] = useState<{ deleted: number; skipped: number } | null>(
     null
   );
+
+  // Group lifecycle controls
+  const [archiving, setArchiving] = useState(false);
+  const [controlError, setControlError] = useState<string | null>(null);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   const load = useCallback(
     async (forceRefresh = false) => {
@@ -235,6 +270,58 @@ export function GroupDetailPage() {
     }
   };
 
+  const handleToggleArchive = async () => {
+    if (!group || archiving || typeof db?.rpc !== 'function') return;
+    setArchiving(true);
+    setControlError(null);
+    const nextArchived = !group.archived_at;
+    try {
+      const { error: rpcError } = await db.rpc('archive_group', {
+        p_group_id: group.id,
+        p_archived: nextArchived,
+      });
+      if (rpcError) throw rpcError;
+      setGroup((prev) =>
+        prev ? { ...prev, archived_at: nextArchived ? new Date().toISOString() : null } : prev
+      );
+      if (user?.id) invalidateLedgerCaches(user.id);
+      await load(true);
+    } catch (err) {
+      setControlError(
+        toGroupActionErrorMessage(
+          err,
+          nextArchived ? 'Could not archive group.' : 'Could not unarchive group.'
+        )
+      );
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    if (!group || leaving || typeof db?.rpc !== 'function') return;
+    setLeaving(true);
+    setLeaveError(null);
+    try {
+      const { error: rpcError } = await db.rpc('leave_group', {
+        p_group_id: group.id,
+      });
+      if (rpcError) throw rpcError;
+      setShowLeaveConfirm(false);
+      if (user?.id) invalidateLedgerCaches(user.id);
+      navigate('/groups');
+    } catch (err) {
+      setLeaveError(
+        toGroupActionErrorMessage(
+          err,
+          'Could not leave this group. Please settle any open balances and try again.'
+        )
+      );
+    } finally {
+      setLeaving(false);
+    }
+  };
+
   if (loading)
     return (
       <div className="flex justify-center py-16">
@@ -266,6 +353,7 @@ export function GroupDetailPage() {
   const isAdmin =
     members.some((m) => m.user_id === user?.id && m.role === 'admin') ||
     group.creator_id === user?.id;
+  const isArchived = Boolean(group.archived_at);
 
   return (
     <div>
@@ -297,6 +385,50 @@ export function GroupDetailPage() {
         }
       />
       <div className="page-content space-y-4 pt-4">
+        {isArchived && (
+          <div className="flex items-center gap-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary))] px-3 py-2 text-xs">
+            <Archive size={14} className="text-muted flex-shrink-0" aria-hidden="true" />
+            <span className="text-secondary font-medium">This group is archived.</span>
+          </div>
+        )}
+
+        {/* Group Controls */}
+        <div className="flex flex-wrap items-center gap-2" aria-label="Group controls">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleToggleArchive()}
+              disabled={archiving}
+              className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
+            >
+              {isArchived ? (
+                <ArchiveRestore size={14} aria-hidden="true" />
+              ) : (
+                <Archive size={14} aria-hidden="true" />
+              )}
+              {archiving
+                ? isArchived
+                  ? 'Unarchiving…'
+                  : 'Archiving…'
+                : isArchived
+                  ? 'Unarchive group'
+                  : 'Archive group'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setLeaveError(null);
+              setShowLeaveConfirm(true);
+            }}
+            className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs text-[rgb(var(--color-negative))]"
+          >
+            <LogOut size={14} aria-hidden="true" />
+            Leave group
+          </button>
+        </div>
+        {controlError && <ErrorMessage message={controlError} />}
+
         {group.description && <p className="text-secondary text-sm">{group.description}</p>}
 
         {/* Delete result banner */}
@@ -582,6 +714,58 @@ export function GroupDetailPage() {
           groupId={group.id}
           onClose={() => setShowInviteModal(false)}
         />
+      )}
+
+      {/* Leave group confirmation dialog */}
+      {showLeaveConfirm && (
+        <SheetDialog title="Leave group" onClose={() => !leaving && setShowLeaveConfirm(false)}>
+          <div className="space-y-4 p-6">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[rgb(var(--color-negative)/0.1)]">
+                <LogOut size={20} className="text-[rgb(var(--color-negative))]" />
+              </div>
+              <div>
+                <h2 className="text-primary text-base font-semibold">Leave {group.name}?</h2>
+                <p className="text-muted text-sm">
+                  You will lose access to this group unless invited back.
+                </p>
+              </div>
+            </div>
+
+            {myNetPaise !== 0 && (
+              <div className="rounded-xl border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] p-3 text-xs text-[rgb(var(--color-pending))]">
+                You currently have an unsettled balance of{' '}
+                <span className="font-semibold tabular-nums">
+                  {myNetPaise > 0
+                    ? `+${formatINR(myNetPaise)}`
+                    : `-${formatINR(Math.abs(myNetPaise))}`}
+                </span>{' '}
+                in this group.
+              </div>
+            )}
+
+            {leaveError && <ErrorMessage message={leaveError} />}
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowLeaveConfirm(false)}
+                disabled={leaving}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeaveGroup()}
+                disabled={leaving}
+                className="btn-danger flex-1"
+              >
+                {leaving ? 'Leaving…' : 'Confirm leave'}
+              </button>
+            </div>
+          </div>
+        </SheetDialog>
       )}
 
       {/* Bulk delete confirmation dialog */}

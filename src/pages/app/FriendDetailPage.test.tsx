@@ -236,4 +236,67 @@ describe('FriendDetailPage Settlement & Balance Breakdown', () => {
       )
     ).toBeTruthy();
   });
+
+  it('sends payment reminder when friend owes you and disables cleanly after sending or cooldown', async () => {
+    mocks.rpc.mockImplementation((rpcName: string) => {
+      if (rpcName === 'get_friend_balances') {
+        return Promise.resolve({
+          data: [{ other_user_id: 'friend-user-2', net_paise: 45000 }], // friend owes user 450
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: [], error: null });
+    });
+    mocks.dbRpc.mockImplementation((rpcName: string) => {
+      if (rpcName === 'get_profile_for_user') {
+        return Promise.resolve({ data: [mockFriendProfile], error: null });
+      }
+      if (rpcName === 'send_payment_reminder') {
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const { unmount } = renderFriendDetail();
+
+    const reminderBtn = await screen.findByRole('button', { name: /Send reminder/i });
+    fireEvent.click(reminderBtn);
+
+    await waitFor(() => {
+      expect(mocks.dbRpc).toHaveBeenCalledWith('send_payment_reminder', {
+        p_friend_id: 'friend-user-2',
+        p_group_id: null,
+      });
+    });
+
+    const sentBtn = await screen.findByRole('button', { name: /Reminder sent/i });
+    expect((sentBtn as HTMLButtonElement).disabled).toBe(true);
+
+    unmount();
+
+    // Cooldown error case
+    mocks.dbRpc.mockImplementation((rpcName: string) => {
+      if (rpcName === 'get_profile_for_user') {
+        return Promise.resolve({ data: [mockFriendProfile], error: null });
+      }
+      if (rpcName === 'send_payment_reminder') {
+        return Promise.resolve({
+          data: null,
+          error: { message: 'Reminder already sent recently' },
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    renderFriendDetail();
+    fireEvent.click(await screen.findByRole('button', { name: /Send reminder/i }));
+
+    expect(
+      await screen.findByText(
+        /Reminder already sent recently\. You can send another in 12 hours\./i
+      )
+    ).toBeTruthy();
+    const cooldownBtn = screen.getByRole('button', { name: /Reminder sent/i });
+    expect((cooldownBtn as HTMLButtonElement).disabled).toBe(true);
+  });
 });

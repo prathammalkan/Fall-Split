@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../lib/supabase';
 import { ProfilePage } from './ProfilePage';
 
@@ -38,9 +38,23 @@ vi.mock('../../lib/supabase', () => ({
   },
 }));
 
+const VALID_VAPID_KEY =
+  'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+
 describe('ProfilePage', () => {
+  const originalNotification = globalThis.Notification;
+  const originalPushManager = (globalThis as Record<string, unknown>)['PushManager'];
+  const originalServiceWorker = navigator.serviceWorker;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    vi.mocked(db.from).mockImplementation(
+      () =>
+        ({
+          update: mocks.updateSpy,
+        }) as never
+    );
     mocks.profile = {
       id: 'current-user',
       username: 'karmamusic4462',
@@ -51,6 +65,32 @@ describe('ProfilePage', () => {
     };
     mocks.updateSpy.mockReturnValue({
       eq: vi.fn().mockResolvedValue({ error: null }),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (originalNotification === undefined) {
+      delete (globalThis as Record<string, unknown>)['Notification'];
+    } else {
+      Object.defineProperty(globalThis, 'Notification', {
+        configurable: true,
+        writable: true,
+        value: originalNotification,
+      });
+    }
+    if (originalPushManager === undefined) {
+      delete (globalThis as Record<string, unknown>)['PushManager'];
+    } else {
+      Object.defineProperty(globalThis, 'PushManager', {
+        configurable: true,
+        writable: true,
+        value: originalPushManager,
+      });
+    }
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: originalServiceWorker,
     });
   });
 
@@ -265,5 +305,156 @@ describe('ProfilePage', () => {
     // Re-enter edit mode: original value restored
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('karmamusic4462');
+  });
+
+  it('7. Renders Notifications & Web Push card safely even with minimal db.from mock', () => {
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('region', { name: 'Notifications and Web Push' })).toBeTruthy();
+    expect(screen.getByText('Unsupported')).toBeTruthy();
+    expect(
+      screen.getByRole('switch', { name: 'Expense alerts' }).getAttribute('aria-checked')
+    ).toBe('true');
+    expect(
+      screen.getByRole('switch', { name: 'Settlement alerts' }).getAttribute('aria-checked')
+    ).toBe('true');
+    expect(
+      screen.getByRole('switch', { name: 'Payment reminders' }).getAttribute('aria-checked')
+    ).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('8. Toggles notification preferences and persists via notification_preferences upsert', async () => {
+    const user = userEvent.setup();
+    const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+    const maybeSingleSpy = vi.fn().mockResolvedValue({
+      data: {
+        expense_notifications: true,
+        settlement_notifications: false,
+        reminder_enabled: true,
+      },
+      error: null,
+    });
+
+    vi.mocked(db.from).mockImplementation((table: string) => {
+      if (table === 'notification_preferences') {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({ maybeSingle: maybeSingleSpy })),
+          })),
+          upsert: upsertSpy,
+        } as never;
+      }
+      return { update: mocks.updateSpy } as never;
+    });
+
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>
+    );
+
+    const settlementSwitch = screen.getByRole('switch', { name: 'Settlement alerts' });
+    await waitFor(() => {
+      expect(settlementSwitch.getAttribute('aria-checked')).toBe('false');
+    });
+
+    const expenseSwitch = screen.getByRole('switch', { name: 'Expense alerts' });
+    await user.click(expenseSwitch);
+
+    await waitFor(() => {
+      expect(upsertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'current-user',
+          expense_notifications: false,
+          settlement_notifications: false,
+          reminder_enabled: true,
+        }),
+        { onConflict: 'user_id' }
+      );
+    });
+    expect(expenseSwitch.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('9. Subscribes and unsubscribes browser Web Push when supported and configured', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VALID_VAPID_KEY);
+
+    const unsubscribeSpy = vi.fn().mockResolvedValue(true);
+    const mockSub = {
+      endpoint: 'https://push.example/device-1',
+      toJSON: () => ({
+        endpoint: 'https://push.example/device-1',
+        keys: { p256dh: 'p256dh-val', auth: 'auth-val' },
+      }),
+      unsubscribe: unsubscribeSpy,
+    } as unknown as PushSubscription;
+
+    const getSubscription = vi.fn().mockResolvedValue(null);
+    const subscribe = vi.fn().mockResolvedValue(mockSub);
+
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: {
+        permission: 'default' as NotificationPermission,
+        requestPermission: vi.fn().mockResolvedValue('granted'),
+      },
+    });
+    Object.defineProperty(globalThis, 'PushManager', {
+      configurable: true,
+      writable: true,
+      value: function PushManager() {},
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve({
+          pushManager: { getSubscription, subscribe },
+        }),
+      },
+    });
+
+    const upsertPushSpy = vi.fn().mockResolvedValue({ error: null });
+    const deleteEqPushSpy = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(db.from).mockImplementation((table: string) => {
+      if (table === 'push_subscriptions') {
+        return {
+          upsert: upsertPushSpy,
+          delete: vi.fn(() => ({ eq: deleteEqPushSpy })),
+        } as never;
+      }
+      return { update: mocks.updateSpy } as never;
+    });
+
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>
+    );
+
+    const enableBtn = await screen.findByRole('button', { name: 'Enable push on this device' });
+    await user.click(enableBtn);
+
+    expect(await screen.findByText('Push notifications enabled on this device.')).toBeTruthy();
+    expect(upsertPushSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: 'current-user',
+        endpoint: 'https://push.example/device-1',
+      }),
+      { onConflict: 'endpoint' }
+    );
+
+    getSubscription.mockResolvedValue(mockSub);
+    const disableBtn = screen.getByRole('button', { name: 'Disable push on this device' });
+    await user.click(disableBtn);
+
+    expect(await screen.findByText('Push notifications disabled on this device.')).toBeTruthy();
+    expect(deleteEqPushSpy).toHaveBeenCalledWith('endpoint', 'https://push.example/device-1');
+    expect(unsubscribeSpy).toHaveBeenCalledOnce();
   });
 });

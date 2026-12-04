@@ -6,6 +6,7 @@ import {
   sharesSplit,
   itemizedSplit,
   calculateItemizedWithExtras,
+  adjustmentSplit,
   validateMultiplePayers,
 } from './splits';
 
@@ -646,6 +647,208 @@ describe('calculateItemizedWithExtras', () => {
         expect(share).toBeGreaterThanOrEqual(0);
       }
       expect(sumMap(res.allocations)).toBe(res.grandTotalPaise);
+    }
+  });
+});
+
+describe('adjustmentSplit', () => {
+  it('handles positive extras (+20000) accurately', () => {
+    // total = 50000, a has +20000 extra -> basePool = 30000 -> 15000 each -> a: 35000, b: 15000
+    const result = adjustmentSplit(50000, [
+      { userId: 'a', adjustmentPaise: 20000 },
+      { userId: 'b', adjustmentPaise: 0 },
+    ]);
+    assertReconciled(result, 50000);
+    expect(result.allocations).toEqual([
+      { userId: 'a', amountPaise: 35000 },
+      { userId: 'b', amountPaise: 15000 },
+    ]);
+  });
+
+  it('handles negative credits (-5000) accurately', () => {
+    // total = 25000, a has -5000 credit -> basePool = 30000 -> 15000 each -> a: 10000, b: 15000
+    const result = adjustmentSplit(25000, [
+      { userId: 'a', adjustmentPaise: -5000 },
+      { userId: 'b', adjustmentPaise: 0 },
+    ]);
+    assertReconciled(result, 25000);
+    expect(result.allocations).toEqual([
+      { userId: 'a', amountPaise: 10000 },
+      { userId: 'b', amountPaise: 15000 },
+    ]);
+  });
+
+  it('handles mixed positive extras and negative credits', () => {
+    // total = 50000, a: +20000, b: -5000, c: 0 -> sumAdj = 15000 -> basePool = 35000
+    // 35000 / 3 = 11666 rem 2 -> base shares: 11667, 11667, 11666
+    const result = adjustmentSplit(50000, [
+      { userId: 'a', adjustmentPaise: 20000 },
+      { userId: 'b', adjustmentPaise: -5000 },
+      { userId: 'c', adjustmentPaise: 0 },
+    ]);
+    assertReconciled(result, 50000);
+    expect(result.allocations).toEqual([
+      { userId: 'a', amountPaise: 31667 },
+      { userId: 'b', amountPaise: 6667 },
+      { userId: 'c', amountPaise: 11666 },
+    ]);
+  });
+
+  it('distributes remainder across 3 participants with adjustments (1000 paise)', () => {
+    // total = 1000, adjustments: +200, -50, 0 -> sumAdj = 150 -> basePool = 850
+    // 850 / 3 = 283 rem 1 -> base shares: 284, 283, 283
+    const result = adjustmentSplit(1000, [
+      { userId: 'a', adjustmentPaise: 200 },
+      { userId: 'b', adjustmentPaise: -50 },
+      { userId: 'c', adjustmentPaise: 0 },
+    ]);
+    assertReconciled(result, 1000);
+    expect(result.allocations).toEqual([
+      { userId: 'a', amountPaise: 484 },
+      { userId: 'b', amountPaise: 233 },
+      { userId: 'c', amountPaise: 283 },
+    ]);
+
+    // Also test 1000 across 3 with zero adjustments (matches equalSplit)
+    const zeroAdj = adjustmentSplit(1000, [
+      { userId: 'a', adjustmentPaise: 0 },
+      { userId: 'b', adjustmentPaise: 0 },
+      { userId: 'c', adjustmentPaise: 0 },
+    ]);
+    assertReconciled(zeroAdj, 1000);
+    expect(zeroAdj.allocations).toEqual([
+      { userId: 'a', amountPaise: 334 },
+      { userId: 'b', amountPaise: 333 },
+      { userId: 'c', amountPaise: 333 },
+    ]);
+  });
+
+  it('allows basePool === 0 when adjustments equal totalPaise and individual shares === 0', () => {
+    const exactPoolZero = adjustmentSplit(10000, [
+      { userId: 'a', adjustmentPaise: 6000 },
+      { userId: 'b', adjustmentPaise: 4000 },
+    ]);
+    assertReconciled(exactPoolZero, 10000);
+    expect(exactPoolZero.allocations).toEqual([
+      { userId: 'a', amountPaise: 6000 },
+      { userId: 'b', amountPaise: 4000 },
+    ]);
+
+    const shareZero = adjustmentSplit(1000, [
+      { userId: 'a', adjustmentPaise: 900 },
+      { userId: 'b', adjustmentPaise: -100 },
+    ]);
+    assertReconciled(shareZero, 1000);
+    expect(shareZero.allocations).toEqual([
+      { userId: 'a', amountPaise: 1000 },
+      { userId: 'b', amountPaise: 0 },
+    ]);
+  });
+
+  it('throws when adjustments exceed total expense', () => {
+    expect(() =>
+      adjustmentSplit(10000, [
+        { userId: 'a', adjustmentPaise: 7000 },
+        { userId: 'b', adjustmentPaise: 4000 },
+      ])
+    ).toThrow(/Adjustments exceed total expense/);
+  });
+
+  it('throws when a negative adjustment exceeds participant base share', () => {
+    // basePool = 1000 - (900 - 150) = 250 -> base = 125 -> b = 125 - 150 = -25 < 0
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: 900 },
+        { userId: 'b', adjustmentPaise: -150 },
+      ])
+    ).toThrow(/negative adjustment/i);
+  });
+
+  it('throws for duplicate, empty, or whitespace userId and empty participants', () => {
+    expect(() => adjustmentSplit(1000, [])).toThrow();
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: 100 },
+        { userId: 'a', adjustmentPaise: 200 },
+      ])
+    ).toThrow();
+    expect(() => adjustmentSplit(1000, [{ userId: '  ', adjustmentPaise: 0 }])).toThrow();
+  });
+
+  it('throws for non-integer, non-positive totalPaise, and non-integer adjustments', () => {
+    expect(() => adjustmentSplit(0, [{ userId: 'a', adjustmentPaise: 0 }])).toThrow();
+    expect(() => adjustmentSplit(-100, [{ userId: 'a', adjustmentPaise: 0 }])).toThrow();
+    expect(() => adjustmentSplit(100.5, [{ userId: 'a', adjustmentPaise: 0 }])).toThrow();
+    expect(() =>
+      adjustmentSplit(Number.MAX_SAFE_INTEGER + 1, [{ userId: 'a', adjustmentPaise: 0 }])
+    ).toThrow();
+
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: 12.5 },
+        { userId: 'b', adjustmentPaise: 0 },
+      ])
+    ).toThrow();
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: Number.NaN },
+        { userId: 'b', adjustmentPaise: 0 },
+      ])
+    ).toThrow();
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: Number.POSITIVE_INFINITY },
+        { userId: 'b', adjustmentPaise: 0 },
+      ])
+    ).toThrow();
+  });
+
+  it('guards against safe integer overflow in adjustments and basePool', () => {
+    expect(() =>
+      adjustmentSplit(1000, [
+        { userId: 'a', adjustmentPaise: Number.MAX_SAFE_INTEGER },
+        { userId: 'b', adjustmentPaise: 1 },
+      ])
+    ).toThrow();
+
+    expect(() =>
+      adjustmentSplit(Number.MAX_SAFE_INTEGER, [
+        { userId: 'a', adjustmentPaise: -100 },
+        { userId: 'b', adjustmentPaise: 0 },
+      ])
+    ).toThrow();
+  });
+
+  it('conserves totals across deterministic randomized valid adjustment inputs', () => {
+    let seed = 0x9e3779b9;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let sample = 0; sample < 200; sample++) {
+      const n = 2 + Math.floor(random() * 7);
+      const basePerPerson = 100 + Math.floor(random() * 50000);
+      const remainder = Math.floor(random() * n);
+      const basePool = basePerPerson * n + remainder;
+      const participants = Array.from({ length: n }, (_, i) => {
+        const baseShare = basePerPerson + (i < remainder ? 1 : 0);
+        // Choose signed adjustment in [-baseShare, 20000] so every final share >= 0
+        const minAdj = -baseShare;
+        const maxAdj = 20000;
+        const adjustmentPaise = minAdj + Math.floor(random() * (maxAdj - minAdj + 1));
+        return { userId: `u${i}`, adjustmentPaise };
+      });
+      const sumAdj = participants.reduce((acc, p) => acc + p.adjustmentPaise, 0);
+      const totalPaise = basePool + sumAdj;
+      if (totalPaise <= 0) continue;
+
+      const result = adjustmentSplit(totalPaise, participants);
+      assertReconciled(result, totalPaise);
+      for (const allocation of result.allocations) {
+        expect(Number.isSafeInteger(allocation.amountPaise)).toBe(true);
+        expect(allocation.amountPaise).toBeGreaterThanOrEqual(0);
+      }
     }
   });
 });

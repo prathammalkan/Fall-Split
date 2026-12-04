@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   LogOut,
   Bell,
+  BellRing,
   ChevronRight,
   Sun,
   Moon,
@@ -21,6 +22,14 @@ import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
 import { getThemePreference, setThemePreference, type ThemePreference } from '../../lib/theme';
 import { isValidUpiId } from '../../lib/errorMessages';
+import {
+  isPushSupported,
+  getNotificationPermissionState,
+  isWebPushConfigured,
+  subscribeBrowserPush,
+  unsubscribeBrowserPush,
+  type PushPermissionState,
+} from '../../lib/pushNotifications';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
@@ -52,6 +61,26 @@ const profileSchema = z.object({
 
 type ProfileForm = z.infer<typeof profileSchema>;
 
+interface NotificationPrefsState {
+  expense_notifications: boolean;
+  settlement_notifications: boolean;
+  reminder_enabled: boolean;
+}
+
+const DEFAULT_NOTIFICATION_PREFS: NotificationPrefsState = {
+  expense_notifications: true,
+  settlement_notifications: true,
+  reminder_enabled: true,
+};
+
+function safeGetPermissionState(): PushPermissionState {
+  try {
+    return getNotificationPermissionState();
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export function ProfilePage() {
   const { user, profile, refreshProfile, signOut, deleteAccount } = useAuth();
   const navigate = useNavigate();
@@ -67,6 +96,124 @@ export function ProfilePage() {
   const [showUpiQr, setShowUpiQr] = useState(false);
   const [syncingOffline, setSyncingOffline] = useState(false);
   const { isOnline, pendingCount, syncError, retrySync } = useOnlineStatus();
+
+  const pushSupported = isPushSupported();
+  const pushConfigured = isWebPushConfigured();
+  const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
+    safeGetPermissionState()
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefsState>(DEFAULT_NOTIFICATION_PREFS);
+  const [savingPrefKey, setSavingPrefKey] = useState<keyof NotificationPrefsState | null>(null);
+  const [prefFeedback, setPrefFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPermissionState(safeGetPermissionState());
+    if (!pushSupported) return;
+    void (async () => {
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const existingSub = await registration?.pushManager?.getSubscription();
+        if (!cancelled) {
+          setPushSubscribed(Boolean(existingSub));
+        }
+      } catch {
+        if (!cancelled) {
+          setPushSubscribed(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pushSupported]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!db || typeof db.from !== 'function') return;
+        const query = db.from('notification_preferences');
+        if (!query || typeof query.select !== 'function') return;
+        const { data, error: prefError } = await query
+          .select('expense_notifications, settlement_notifications, reminder_enabled')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (!prefError && data && !cancelled) {
+          const row = data as Partial<NotificationPrefsState>;
+          setNotifPrefs({
+            expense_notifications: row.expense_notifications ?? true,
+            settlement_notifications: row.settlement_notifications ?? true,
+            reminder_enabled: row.reminder_enabled ?? true,
+          });
+        }
+      } catch {
+        // Keep safe defaults when table or mock is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const handleTogglePush = async () => {
+    if (!user || pushBusy) return;
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const result = pushSubscribed
+        ? await unsubscribeBrowserPush()
+        : await subscribeBrowserPush({ userId: user.id });
+      setPermissionState(safeGetPermissionState());
+      if (result.ok) {
+        setPushSubscribed(result.status === 'subscribed');
+      }
+      setPushFeedback(result.message);
+    } catch {
+      setPushFeedback('Could not update push notification settings on this device.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTogglePref = async (key: keyof NotificationPrefsState) => {
+    if (!user || savingPrefKey) return;
+    const prev = notifPrefs;
+    const next: NotificationPrefsState = { ...prev, [key]: !prev[key] };
+    setNotifPrefs(next);
+    setSavingPrefKey(key);
+    setPrefFeedback(null);
+    try {
+      if (!db || typeof db.from !== 'function') {
+        throw new Error('Notification preferences unavailable');
+      }
+      const query = db.from('notification_preferences');
+      if (!query || typeof query.upsert !== 'function') {
+        throw new Error('Notification preferences update unavailable');
+      }
+      const { error: upsertError } = await query.upsert(
+        {
+          user_id: user.id,
+          ...next,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      );
+      if (upsertError) {
+        setNotifPrefs(prev);
+        setPrefFeedback('Could not save notification preferences. Please try again.');
+      }
+    } catch {
+      setNotifPrefs(prev);
+      setPrefFeedback('Could not save notification preferences. Please try again.');
+    } finally {
+      setSavingPrefKey(null);
+    }
+  };
 
   const handleCopyUpi = async () => {
     if (!profile?.upi_id) return;
@@ -442,6 +589,131 @@ export function ProfilePage() {
               <ChevronRight size={16} className="text-muted" />
             </Link>
           </div>
+        )}
+
+        {!deletionBlocked && user && (
+          <section className="card mb-4 space-y-4" aria-label="Notifications and Web Push">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
+                  <BellRing
+                    size={17}
+                    className="text-[rgb(var(--color-accent))]"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div>
+                  <p className="text-primary text-sm font-semibold">Notifications &amp; Web Push</p>
+                  <p className="text-muted text-xs">
+                    {!pushSupported
+                      ? 'Browser push is unavailable here'
+                      : !pushConfigured
+                        ? 'Web push key not configured'
+                        : permissionState === 'denied'
+                          ? 'Blocked in browser settings'
+                          : pushSubscribed
+                            ? 'Push alerts active on this device'
+                            : 'Enable device alerts for expenses and settlements'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  pushSubscribed && pushSupported && pushConfigured
+                    ? 'bg-[rgb(var(--color-positive)/0.12)] text-[rgb(var(--color-positive))]'
+                    : 'bg-tertiary text-secondary'
+                }`}
+              >
+                {!pushSupported
+                  ? 'Unsupported'
+                  : !pushConfigured
+                    ? 'Unconfigured'
+                    : permissionState === 'denied'
+                      ? 'Blocked'
+                      : pushSubscribed
+                        ? 'Active'
+                        : 'Off'}
+              </span>
+            </div>
+
+            {pushSupported && pushConfigured && permissionState !== 'denied' && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePush()}
+                  disabled={pushBusy}
+                  className={
+                    pushSubscribed ? 'btn-secondary w-full text-xs' : 'btn-primary w-full text-xs'
+                  }
+                >
+                  {pushBusy ? <Spinner size={15} /> : null}
+                  {pushBusy
+                    ? 'Updating push settings…'
+                    : pushSubscribed
+                      ? 'Disable push on this device'
+                      : 'Enable push on this device'}
+                </button>
+              </div>
+            )}
+
+            {pushFeedback && <p className="text-secondary text-xs">{pushFeedback}</p>}
+
+            <div className="divide-y divide-[rgb(var(--color-border))] border-t border-[rgb(var(--color-border))] pt-2">
+              {(
+                [
+                  {
+                    key: 'expense_notifications',
+                    label: 'Expense alerts',
+                    description: 'New expenses, edits, and dispute updates',
+                  },
+                  {
+                    key: 'settlement_notifications',
+                    label: 'Settlement alerts',
+                    description: 'Payment proposals and confirmations',
+                  },
+                  {
+                    key: 'reminder_enabled',
+                    label: 'Payment reminders',
+                    description: 'Friendly nudges from friends to settle up',
+                  },
+                ] as const
+              ).map(({ key, label, description }) => {
+                const enabled = notifPrefs[key];
+                const isSaving = savingPrefKey === key;
+                return (
+                  <div key={key} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-primary text-sm font-medium">{label}</p>
+                      <p className="text-muted text-xs">{description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={label}
+                      disabled={isSaving}
+                      onClick={() => void handleTogglePref(key)}
+                      className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
+                        enabled
+                          ? 'bg-[rgb(var(--color-accent))]'
+                          : 'bg-[rgb(var(--color-bg-tertiary))]'
+                      } ${isSaving ? 'opacity-60' : ''}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          enabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {prefFeedback && (
+              <p className="text-xs text-[rgb(var(--color-negative))]">{prefFeedback}</p>
+            )}
+          </section>
         )}
 
         <div className="card mb-4">

@@ -3,10 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddExpensePage } from './AddExpensePage';
 import { CacheKey, clearAllCaches, writeCache } from '../../lib/pageCache';
+import * as receiptImage from '../../lib/receiptImage';
 
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
+  storageFrom: vi.fn(),
   user: { id: 'current-user' },
   profile: {
     id: 'current-user',
@@ -26,7 +28,7 @@ vi.mock('../../context/AuthContext', () => ({
 }));
 
 vi.mock('../../lib/supabase', () => ({
-  supabase: { from: mocks.from },
+  supabase: { from: mocks.from, storage: { from: mocks.storageFrom } },
   db: { rpc: mocks.rpc },
 }));
 
@@ -273,5 +275,180 @@ describe('AddExpensePage participant loading', () => {
         })
       )
     );
+  });
+
+  it('supports +/- Adjust split mode backed by adjustmentSplit and persists as manual', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    mocks.rpc.mockResolvedValue({ data: 'adj-exp-1', error: null });
+    const userEvent = (await import('@testing-library/user-event')).default.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const amountInput = await screen.findByPlaceholderText('0.00');
+    await userEvent.type(amountInput, '100');
+    await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Snack Split');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+
+    await userEvent.click(screen.getByRole('button', { name: '+/- Adjust' }));
+
+    fireEvent.change(screen.getByLabelText('Adjustment for Current User'), {
+      target: { value: '+20' },
+    });
+    fireEvent.change(screen.getByLabelText('Adjustment for Friend 1'), {
+      target: { value: '-10' },
+    });
+
+    expect(await screen.findByText('Share: ₹65.00')).toBeTruthy();
+    expect(screen.getByText('Share: ₹35.00')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'create_expense_with_records',
+        expect.objectContaining({
+          p_expense: expect.objectContaining({
+            amount_paise: 10000,
+            split_method: 'manual',
+          }),
+          p_shares: expect.arrayContaining([
+            expect.objectContaining({ userId: 'current-user', amountPaise: 6500 }),
+            expect.objectContaining({ userId: 'friend-1', amountPaise: 3500 }),
+          ]),
+        })
+      )
+    );
+  });
+
+  it('parses pasted receipt text on-device inside Itemized mode via parseReceiptText', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    const userEvent = (await import('@testing-library/user-event')).default.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const amountInput = await screen.findByPlaceholderText('0.00');
+    await userEvent.type(amountInput, '500');
+    await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Cafe Bill');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'By items' }));
+
+    await userEvent.click(screen.getByRole('button', { name: /Paste bill text/i }));
+    fireEvent.change(screen.getByLabelText('Paste bill text'), {
+      target: {
+        value: '2x Paneer Tikka 400\nNaan 100\nDiscount 50\nGST 5%\nTip 30',
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Parse bill' }));
+
+    expect(await screen.findByText(/Imported 2 items from receipt text/i)).toBeTruthy();
+    expect(screen.getByDisplayValue('Paneer Tikka')).toBeTruthy();
+    expect(screen.getByDisplayValue('Naan')).toBeTruthy();
+    expect((await screen.findAllByText('₹502.50')).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('validates and uploads receipt photo best-effort without losing saved expense', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    const uploadMock = vi.fn().mockResolvedValue({ error: null });
+    mocks.storageFrom.mockReturnValue({ upload: uploadMock });
+    mocks.rpc
+      .mockResolvedValueOnce({ data: 'exp-with-receipt', error: null })
+      .mockResolvedValueOnce({ data: true, error: null });
+    vi.spyOn(receiptImage, 'compressReceiptImage').mockResolvedValue({
+      blob: new Blob(['webp-data'], { type: 'image/webp' }),
+      contentType: 'image/webp',
+      extension: 'webp',
+    });
+
+    const userEvent = (await import('@testing-library/user-event')).default.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const amountInput = await screen.findByPlaceholderText('0.00');
+    await userEvent.type(amountInput, '200');
+    await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Cab Ride');
+
+    const fileInput = screen.getByLabelText(/Attach receipt/i) as HTMLInputElement;
+    const invalidSvg = new File(['<svg/>'], 'bad.svg', { type: 'image/svg+xml' });
+    fireEvent.change(fileInput, { target: { files: [invalidSvg] } });
+    expect(await screen.findByText(/SVG files are not allowed/i)).toBeTruthy();
+
+    const validJpg = new File(['jpg-bytes'], 'receipt.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [validJpg] } });
+    expect(await screen.findByText('receipt.jpg')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: /Save Equal Split/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
+
+    await waitFor(() =>
+      expect(uploadMock).toHaveBeenCalledWith(
+        'current-user/exp-with-receipt.webp',
+        expect.any(Blob),
+        { contentType: 'image/webp' }
+      )
+    );
+    expect(mocks.rpc).toHaveBeenCalledWith('attach_expense_receipt', {
+      p_expense_id: 'exp-with-receipt',
+      p_receipt_path: 'current-user/exp-with-receipt.webp',
+    });
+    expect(await screen.findByText('✓ Receipt photo attached')).toBeTruthy();
+  });
+
+  it('creates a recurring expense schedule when Repeat bill is enabled', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    mocks.rpc
+      .mockResolvedValueOnce({ data: 'exp-rec-1', error: null })
+      .mockResolvedValueOnce({ data: 'rec-rule-1', error: null });
+
+    const userEvent = (await import('@testing-library/user-event')).default.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const amountInput = await screen.findByPlaceholderText('0.00');
+    await userEvent.type(amountInput, '1000');
+    await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'WiFi Bill');
+
+    await userEvent.click(screen.getByLabelText('Repeat bill'));
+    await userEvent.click(screen.getByRole('button', { name: 'Weekly' }));
+
+    await userEvent.click(screen.getByRole('button', { name: /Save Equal Split/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'create_recurring_expense',
+        expect.objectContaining({
+          p_title: 'WiFi Bill',
+          p_amount_paise: 100000,
+          p_frequency: 'weekly',
+          p_split_method: 'equal',
+        })
+      )
+    );
+    expect(await screen.findByText(/Repeats weekly/i)).toBeTruthy();
   });
 });

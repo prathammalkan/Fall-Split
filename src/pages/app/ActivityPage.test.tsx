@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ActivityPage } from './ActivityPage';
@@ -189,5 +190,185 @@ describe('ActivityPage', () => {
     // User is identified as payer via reconciled query, so amount is positive (+)
     const amountEl = screen.getByText(/\+₹25/);
     expect(amountEl.className).toContain('amount-positive');
+  });
+
+  it('toggles Spending Insights card lazily and displays monthly spend and top categories', async () => {
+    const user = userEvent.setup();
+    mocks.from.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.order = vi.fn(() => builder);
+      builder.limit = vi.fn(() => builder);
+      builder.or = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'expense_payers') {
+          return Promise.resolve({
+            data: [
+              {
+                expense_id: 'exp-food',
+                amount_paise: 12000,
+                expenses: {
+                  id: 'exp-food',
+                  title: 'Team Lunch',
+                  amount_paise: 12000,
+                  expense_date: '2026-10-24',
+                  status: 'confirmed',
+                  creator_id: 'current-user',
+                  category: 'Food & Drink',
+                },
+              },
+              {
+                expense_id: 'exp-travel',
+                amount_paise: 8000,
+                expenses: {
+                  id: 'exp-travel',
+                  title: 'Airport Cab',
+                  amount_paise: 8000,
+                  expense_date: '2026-10-20',
+                  status: 'confirmed',
+                  creator_id: 'current-user',
+                  category: 'Transport',
+                },
+              },
+            ],
+            error: null,
+          }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+
+    render(
+      <MemoryRouter>
+        <ActivityPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Team Lunch')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Spending insights' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Spending insights' }));
+
+    const insightsRegion = await screen.findByRole('region', { name: 'Spending insights' });
+    expect(insightsRegion).toBeTruthy();
+    expect(await screen.findByText('Monthly spend')).toBeTruthy();
+    expect(screen.getByText('Top categories')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Hide insights' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Hide insights' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Spending insights' })).toBeNull();
+    });
+  });
+
+  it('filters activity on-device by category and date range', async () => {
+    const user = userEvent.setup();
+    const now = new Date();
+    const formatLocalYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = formatLocalYmd(now);
+    const oldDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 60);
+    const oldDateStr = formatLocalYmd(oldDate);
+
+    mocks.from.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.order = vi.fn(() => builder);
+      builder.limit = vi.fn(() => builder);
+      builder.or = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'expense_payers') {
+          return Promise.resolve({
+            data: [
+              {
+                expense_id: 'exp-1',
+                amount_paise: 5000,
+                expenses: {
+                  id: 'exp-1',
+                  title: 'Recent Coffee',
+                  amount_paise: 5000,
+                  expense_date: todayStr,
+                  status: 'confirmed',
+                  creator_id: 'current-user',
+                  category: 'Food & Drink',
+                },
+              },
+              {
+                expense_id: 'exp-2',
+                amount_paise: 15000,
+                expenses: {
+                  id: 'exp-2',
+                  title: 'Old Flight',
+                  amount_paise: 15000,
+                  expense_date: oldDateStr,
+                  status: 'confirmed',
+                  creator_id: 'current-user',
+                  category: 'Travel',
+                },
+              },
+              {
+                expense_id: 'exp-3',
+                amount_paise: 3000,
+                expenses: {
+                  id: 'exp-3',
+                  title: 'Uncategorized Snack',
+                  amount_paise: 3000,
+                  expense_date: todayStr,
+                  status: 'confirmed',
+                  creator_id: 'current-user',
+                  category: null,
+                },
+              },
+            ],
+            error: null,
+          }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+
+    render(
+      <MemoryRouter>
+        <ActivityPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Recent Coffee')).toBeTruthy();
+    expect(screen.getByText('Old Flight')).toBeTruthy();
+    expect(screen.getByText('Uncategorized Snack')).toBeTruthy();
+
+    // Filter by category: Food & Drink
+    const categorySelect = screen.getByLabelText('Filter by category');
+    await user.selectOptions(categorySelect, 'Food & Drink');
+    expect(screen.getByText('Recent Coffee')).toBeTruthy();
+    expect(screen.queryByText('Old Flight')).toBeNull();
+    expect(screen.queryByText('Uncategorized Snack')).toBeNull();
+
+    // Filter by uncategorized
+    await user.selectOptions(categorySelect, 'uncategorized');
+    expect(screen.queryByText('Recent Coffee')).toBeNull();
+    expect(screen.getByText('Uncategorized Snack')).toBeTruthy();
+
+    // Reset category and test date range filters
+    await user.selectOptions(categorySelect, 'all');
+    expect(screen.getByText('Old Flight')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'This month' }));
+    expect(screen.getByText('Recent Coffee')).toBeTruthy();
+    expect(screen.getByText('Uncategorized Snack')).toBeTruthy();
+    expect(screen.queryByText('Old Flight')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Last 30 days' }));
+    expect(screen.getByText('Recent Coffee')).toBeTruthy();
+    expect(screen.queryByText('Old Flight')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'All time' }));
+    expect(screen.getByText('Old Flight')).toBeTruthy();
   });
 });
