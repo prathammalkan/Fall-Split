@@ -14,11 +14,21 @@ import {
   QrCode,
   Receipt,
   Bell,
+  RefreshCw,
+  UserMinus,
+  Search,
+  Download,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
-import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
+import {
+  readCache,
+  writeCache,
+  invalidateCache,
+  invalidateLedgerCaches,
+  CacheKey,
+} from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { buildSafeUpiUrl, isValidUpiId, toSafeErrorMessage } from '../../lib/errorMessages';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -26,11 +36,17 @@ import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
-import { formatINR, parseINR } from '../../lib/money';
+import { formatINR, parseINR } from '../../lib/formatINR';
 import { parseLocalDate } from '../../lib/date';
 import type { Profile } from '../../types';
 
 const QRCode = lazy(() => import('react-qr-code'));
+const FRIEND_EXPENSE_SCAN_STEP = 150;
+
+function sanitizeCsvCell(value: string): string {
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
 
 interface PendingSettlementItem {
   id: string;
@@ -57,6 +73,7 @@ export function FriendDetailPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const settleGroupId = searchParams.get('groupId');
   const [friendProfile, setFriendProfile] = useState<Profile | null>(null);
   const [netPaise, setNetPaise] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -85,22 +102,40 @@ export function FriendDetailPage() {
   // Requirement D & F: Pending items & shared expenses
   const [pendingSettlements, setPendingSettlements] = useState<PendingSettlementItem[]>([]);
   const [sharedExpenses, setSharedExpenses] = useState<SharedExpenseItem[]>([]);
+  const [expenseScanLimit, setExpenseScanLimit] = useState(FRIEND_EXPENSE_SCAN_STEP);
+  const [hasMoreExpenses, setHasMoreExpenses] = useState(false);
+  const [loadingMoreExpenses, setLoadingMoreExpenses] = useState(false);
+  const [expenseQuery, setExpenseQuery] = useState('');
+
+  // Unfriend confirmation
+  const [showUnfriendConfirm, setShowUnfriendConfirm] = useState(false);
+  const [unfriending, setUnfriending] = useState(false);
+  const [unfriendError, setUnfriendError] = useState<string | null>(null);
 
   const pendingExpenses = useMemo(
     () => sharedExpenses.filter((e) => e.status === 'pending_approval' || e.status === 'disputed'),
     [sharedExpenses]
   );
 
+  const filteredSharedExpenses = useMemo(() => {
+    const q = expenseQuery.trim().toLowerCase();
+    if (!q) return sharedExpenses;
+    return sharedExpenses.filter((exp) => exp.title.toLowerCase().includes(q));
+  }, [expenseQuery, sharedExpenses]);
+
   const load = useCallback(
-    async (forceRefresh = false) => {
+    async (forceRefresh = false, scanLimit = FRIEND_EXPENSE_SCAN_STEP) => {
       if (!friendId || !user) return;
-      const cached = readCache<{
-        friendProfile: Profile;
-        netPaise: number;
-        pendingSettlements: PendingSettlementItem[];
-        sharedExpenses?: SharedExpenseItem[];
-        pendingExpenses?: SharedExpenseItem[];
-      }>(user.id, CacheKey.friendDetail(friendId));
+      const cached =
+        scanLimit === FRIEND_EXPENSE_SCAN_STEP
+          ? readCache<{
+              friendProfile: Profile;
+              netPaise: number;
+              pendingSettlements: PendingSettlementItem[];
+              sharedExpenses?: SharedExpenseItem[];
+              pendingExpenses?: SharedExpenseItem[];
+            }>(user.id, CacheKey.friendDetail(friendId))
+          : { data: null, isStale: true };
 
       if (cached.data !== null) {
         setFriendProfile(cached.data.friendProfile);
@@ -113,7 +148,7 @@ export function FriendDetailPage() {
           return;
         }
         setRefreshing(true);
-      } else {
+      } else if (scanLimit === FRIEND_EXPENSE_SCAN_STEP) {
         setLoading(true);
       }
       setError(null);
@@ -142,7 +177,7 @@ export function FriendDetailPage() {
               )
               .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
               .order('expense_date', { ascending: false })
-              .limit(150)
+              .limit(scanLimit)
           ).catch(() => ({ data: null })),
         ]);
 
@@ -173,6 +208,7 @@ export function FriendDetailPage() {
           expense_shares: Array<{ user_id: string; amount_paise: number }>;
         }
         const rawExps = (expensesRes.data ?? []) as unknown as RawExpenseRow[];
+        setHasMoreExpenses(rawExps.length >= scanLimit);
         const nextSharedExpenses: SharedExpenseItem[] = rawExps
           .filter((e) => {
             const users = new Set([
@@ -215,18 +251,22 @@ export function FriendDetailPage() {
       } finally {
         setLoading(false);
         setRefreshing(false);
+        setLoadingMoreExpenses(false);
       }
     },
     [friendId, user]
   );
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(() => load(false, FRIEND_EXPENSE_SCAN_STEP));
   }, [load]);
 
   useEffect(() => {
-    setReminderSent(false);
-    setReminderError(null);
+    void Promise.resolve().then(() => {
+      setReminderSent(false);
+      setReminderError(null);
+      setExpenseScanLimit(FRIEND_EXPENSE_SCAN_STEP);
+    });
   }, [friendId]);
 
   const resolveInitialSettleAmount = useCallback(() => {
@@ -256,7 +296,7 @@ export function FriendDetailPage() {
     if (autoOpenedSettleRef.current) return;
     if (balanceLoaded && netPaise < 0 && searchParams.get('settle') === '1') {
       autoOpenedSettleRef.current = true;
-      openSettleSheet();
+      void Promise.resolve().then(() => openSettleSheet());
     }
   }, [balanceLoaded, netPaise, searchParams, openSettleSheet]);
 
@@ -322,6 +362,7 @@ export function FriendDetailPage() {
         p_recipient_id: friendId,
         p_amount_paise: paise,
         p_idempotency_key: idempotencyKey,
+        ...(settleGroupId ? { p_group_id: settleGroupId } : {}),
       });
 
       if (insErr) {
@@ -340,7 +381,10 @@ export function FriendDetailPage() {
         `Payment of ${formatINR(paise)} reported to ${friendProfile?.display_name}. Awaiting their confirmation. Unconfirmed payments do not reduce your confirmed balance until accepted.`
       );
       invalidateLedgerCaches(user.id);
-      await load(true);
+      if (settleGroupId) {
+        invalidateCache(user.id, CacheKey.groupDetail(settleGroupId));
+      }
+      await load(true, expenseScanLimit);
     } catch (err) {
       setSettleError(toSafeErrorMessage(err, 'Could not create settlement. Please try again.'));
       setShowConfirmDialog(false);
@@ -441,6 +485,56 @@ export function FriendDetailPage() {
     }
   };
 
+  const handleUnfriend = async () => {
+    if (!user || !friendId || unfriending) return;
+    if (typeof db?.rpc !== 'function') return;
+    setUnfriending(true);
+    setUnfriendError(null);
+    try {
+      const { error: rpcErr } = await db.rpc('unfriend', { p_friend_id: friendId });
+      if (rpcErr) {
+        const msg =
+          typeof rpcErr === 'object' && rpcErr !== null && 'message' in rpcErr
+            ? String((rpcErr as { message: unknown }).message ?? '')
+            : '';
+        setUnfriendError(
+          /unsettled|balance|pending|settlement/i.test(msg)
+            ? msg
+            : toSafeErrorMessage(rpcErr, 'Could not remove friend right now.')
+        );
+        return;
+      }
+      invalidateLedgerCaches(user.id);
+      navigate('/friends', { replace: true });
+    } catch (err) {
+      setUnfriendError(toSafeErrorMessage(err, 'Could not remove friend right now.'));
+    } finally {
+      setUnfriending(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = ['Title', 'Total (INR)', 'You Paid (INR)', 'Your Share (INR)', 'Date', 'Status'];
+    const lines = filteredSharedExpenses.map((exp) =>
+      [
+        sanitizeCsvCell(exp.title),
+        (exp.amount_paise / 100).toFixed(2),
+        (exp.user_paid_paise / 100).toFixed(2),
+        (exp.user_share_paise / 100).toFixed(2),
+        sanitizeCsvCell(exp.expense_date.slice(0, 10)),
+        sanitizeCsvCell(exp.status),
+      ].join(',')
+    );
+    const csv = [header.join(','), ...lines].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fall-split-${(friendProfile?.username || 'friend').replace(/[^a-z0-9_-]/gi, '')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading)
     return (
       <div className="flex justify-center py-16">
@@ -469,6 +563,31 @@ export function FriendDetailPage() {
         title={friendProfile.display_name}
         subtitle={refreshing ? 'Refreshing…' : undefined}
         back
+        actions={
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void load(true, expenseScanLimit)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Refresh friend balance"
+              disabled={refreshing}
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUnfriendError(null);
+                setShowUnfriendConfirm(true);
+              }}
+              className="btn-ghost min-h-10 rounded-full p-2 text-[rgb(var(--color-negative))]"
+              aria-label="Remove friend"
+              title="Remove friend"
+            >
+              <UserMinus size={18} />
+            </button>
+          </div>
+        }
       />
       <div className="page-content space-y-4 pt-4">
         {/* Profile card */}
@@ -765,42 +884,94 @@ export function FriendDetailPage() {
 
         {/* Shared Expenses history between you and this friend */}
         {balanceLoaded && sharedExpenses.length > 0 && (
-          <div>
-            <p className="section-title mb-2">Shared Expenses ({sharedExpenses.length})</p>
-            <div className="card overflow-hidden p-0" role="list">
-              {sharedExpenses.map((exp) => (
-                <Link key={exp.id} to={`/expenses/${exp.id}`} className="list-item" role="listitem">
-                  <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
-                    <Receipt size={16} className="text-muted" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="text-primary truncate text-sm font-medium">{exp.title}</p>
-                      {exp.status === 'pending_approval' && (
-                        <span className="badge-pending flex-shrink-0 text-[10px]">Pending</span>
-                      )}
-                      {exp.status === 'disputed' && (
-                        <span className="badge-negative flex-shrink-0 text-[10px]">Disputed</span>
-                      )}
-                    </div>
-                    <p className="text-muted text-xs">
-                      {format(
-                        parseLocalDate(exp.expense_date) ?? new Date(exp.expense_date),
-                        'MMM d, yyyy'
-                      )}
-                      {exp.user_paid_paise > 0
-                        ? ` • You paid ${formatINR(exp.user_paid_paise)}`
-                        : exp.user_share_paise > 0
-                          ? ` • Your share ${formatINR(exp.user_share_paise)}`
-                          : ''}
-                    </p>
-                  </div>
-                  <p className="text-primary flex-shrink-0 text-sm font-semibold tabular-nums">
-                    {formatINR(exp.amount_paise)}
-                  </p>
-                </Link>
-              ))}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="section-title">Shared Expenses ({filteredSharedExpenses.length})</p>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="btn-ghost min-h-8 px-2.5 py-1 text-xs"
+                aria-label="Export shared expenses as CSV"
+              >
+                <Download size={14} aria-hidden="true" /> Export CSV
+              </button>
             </div>
+            <div className="relative">
+              <Search
+                size={14}
+                className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={expenseQuery}
+                onChange={(e) => setExpenseQuery(e.target.value)}
+                placeholder="Filter shared expenses…"
+                aria-label="Filter shared expenses"
+                className="input py-2 pl-8 text-xs"
+              />
+            </div>
+            <div className="card overflow-hidden p-0" role="list">
+              {filteredSharedExpenses.length === 0 ? (
+                <p className="text-muted p-4 text-center text-xs">
+                  No shared expenses match "{expenseQuery}".
+                </p>
+              ) : (
+                filteredSharedExpenses.map((exp) => (
+                  <Link
+                    key={exp.id}
+                    to={`/expenses/${exp.id}`}
+                    className="list-item"
+                    role="listitem"
+                  >
+                    <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
+                      <Receipt size={16} className="text-muted" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-primary truncate text-sm font-medium">{exp.title}</p>
+                        {exp.status === 'pending_approval' && (
+                          <span className="badge-pending flex-shrink-0 text-[10px]">Pending</span>
+                        )}
+                        {exp.status === 'disputed' && (
+                          <span className="badge-negative flex-shrink-0 text-[10px]">Disputed</span>
+                        )}
+                      </div>
+                      <p className="text-muted text-xs">
+                        {format(
+                          parseLocalDate(exp.expense_date) ?? new Date(exp.expense_date),
+                          'MMM d, yyyy'
+                        )}
+                        {exp.user_paid_paise > 0
+                          ? ` • You paid ${formatINR(exp.user_paid_paise)}`
+                          : exp.user_share_paise > 0
+                            ? ` • Your share ${formatINR(exp.user_share_paise)}`
+                            : ''}
+                      </p>
+                    </div>
+                    <p className="text-primary flex-shrink-0 text-sm font-semibold tabular-nums">
+                      {formatINR(exp.amount_paise)}
+                    </p>
+                  </Link>
+                ))
+              )}
+            </div>
+            {hasMoreExpenses && (
+              <button
+                type="button"
+                disabled={loadingMoreExpenses}
+                onClick={() => {
+                  const nextLimit = expenseScanLimit + FRIEND_EXPENSE_SCAN_STEP;
+                  setExpenseScanLimit(nextLimit);
+                  setLoadingMoreExpenses(true);
+                  void load(true, nextLimit);
+                }}
+                className="btn-secondary w-full text-xs"
+              >
+                {loadingMoreExpenses ? <Spinner size={14} /> : null}
+                {loadingMoreExpenses ? 'Loading older expenses…' : 'Load older expenses'}
+              </button>
+            )}
           </div>
         )}
 
@@ -891,8 +1062,12 @@ export function FriendDetailPage() {
               )}
 
               <div className="relative mb-4">
+                <label htmlFor="settle-amount-input" className="sr-only">
+                  Settlement amount in rupees
+                </label>
                 <span className="text-muted absolute top-1/2 left-3 -translate-y-1/2">₹</span>
                 <input
+                  id="settle-amount-input"
                   type="number"
                   inputMode="decimal"
                   value={settleAmount}
@@ -1065,6 +1240,46 @@ export function FriendDetailPage() {
                   className="btn-primary flex-1"
                 >
                   {settling ? <Spinner size={16} /> : null} Confirm & Send Notice
+                </button>
+              </div>
+            </div>
+          </SheetDialog>
+        )}
+
+        {showUnfriendConfirm && (
+          <SheetDialog
+            title={`Remove ${friendProfile.display_name}?`}
+            role="alertdialog"
+            onClose={() => {
+              if (!unfriending) setShowUnfriendConfirm(false);
+            }}
+          >
+            <div className="space-y-4 p-5">
+              <h2 className="text-primary text-lg font-bold">
+                Remove {friendProfile.display_name}?
+              </h2>
+              <p className="text-secondary text-sm leading-relaxed">
+                You can remove this friend once all shared balances and pending settlements are
+                settled to ₹0.00. Historical expenses remain intact.
+              </p>
+              {unfriendError && <ErrorMessage message={unfriendError} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={unfriending}
+                  onClick={() => setShowUnfriendConfirm(false)}
+                  className="btn-secondary flex-1"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={unfriending}
+                  onClick={() => void handleUnfriend()}
+                  className="btn-danger flex-1"
+                >
+                  {unfriending ? <Spinner size={16} /> : null}
+                  Remove friend
                 </button>
               </div>
             </div>

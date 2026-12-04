@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   checkRateLimit,
+  clearMemoryRateLimitsOnly,
   consumeRateLimit,
   formatRateLimitMessage,
   getCooldownRemainingSeconds,
@@ -94,5 +95,21 @@ describe('rateLimiter — on-device sliding window and cooldown protection', () 
     expect(formatRateLimitMessage('requests', 0)).toBe(
       'Too many requests. Please wait 1s before trying again.'
     );
+  });
+
+  it('clearMemoryRateLimitsOnly clears in-memory buckets while preserving sessionStorage cooldowns', () => {
+    const searchPolicy = { maxRequests: 1, windowMs: 30_000 };
+    const now = Date.now();
+    expect(consumeRateLimit('search', searchPolicy, 'u1', now).allowed).toBe(true);
+    expect(checkRateLimit('search', searchPolicy, 'u1', now + 100).allowed).toBe(false);
+
+    setCooldownSeconds(RATE_LIMITS.authMagicLink.persistKey, 30);
+    expect(checkRateLimit('authMagicLink', RATE_LIMITS.authMagicLink).allowed).toBe(false);
+
+    clearMemoryRateLimitsOnly();
+
+    expect(checkRateLimit('search', searchPolicy, 'u1', now + 100).allowed).toBe(true);
+    expect(checkRateLimit('authMagicLink', RATE_LIMITS.authMagicLink).allowed).toBe(false);
+    expect(getCooldownRemainingSeconds(RATE_LIMITS.authMagicLink.persistKey)).toBeGreaterThan(0);
   });
 });

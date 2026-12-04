@@ -94,6 +94,7 @@ describe('AddExpensePage participant loading', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearAllCaches();
+    sessionStorage.clear();
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     mocks.profile = {
       id: 'current-user',
@@ -249,7 +250,7 @@ describe('AddExpensePage participant loading', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'By items' }));
 
-    await userEvent.type(screen.getByPlaceholderText('Item 1'), 'Pizza');
+    await userEvent.type(await screen.findByPlaceholderText('Item 1'), 'Pizza');
     const unitPriceInput = screen.getByLabelText(/Unit price for/i);
     await userEvent.type(unitPriceInput, '100');
     await userEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -355,7 +356,7 @@ describe('AddExpensePage participant loading', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
     await userEvent.click(screen.getByRole('button', { name: 'By items' }));
 
-    await userEvent.click(screen.getByRole('button', { name: /Paste bill text/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /Paste bill text/i }));
     fireEvent.change(screen.getByLabelText('Paste bill text'), {
       target: {
         value: '2x Paneer Tikka 400\nNaan 100\nDiscount 50\nGST 5%\nTip 30',
@@ -464,5 +465,115 @@ describe('AddExpensePage participant loading', () => {
       )
     );
     expect(await screen.findByText(/Repeats weekly/i)).toBeTruthy();
+  });
+
+  it('shows descriptive itemized validation errors instead of silently disabling save', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    const userEvent = (await import('@testing-library/user-event')).default.setup({
+      delay: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const amountInput = await screen.findByPlaceholderText('0.00');
+    await userEvent.type(amountInput, '100');
+    await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Lunch');
+    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'By items' }));
+
+    expect(await screen.findByText('Enter a name for item 1.')).toBeTruthy();
+
+    await userEvent.type(screen.getByPlaceholderText('Item 1'), 'Soup');
+    expect(await screen.findByText('Enter a positive unit price for "Soup".')).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText(/Unit price for/i), '120');
+    expect(await screen.findByText('Select at least one person for "Soup".')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save expense' }).hasAttribute('disabled')).toBe(
+      true
+    );
+  });
+
+  it('prefills fields from share_target query params and duplicateFrom navigation state', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+
+    const { unmount } = render(
+      <MemoryRouter
+        initialEntries={['/expenses/new?title=Uber+Trip&text=Airport+cab&url=https://uber.com/r/1']}
+      >
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByDisplayValue('Uber Trip')).toBeTruthy();
+    const userEvent = (await import('@testing-library/user-event')).default.setup({ delay: null });
+    await userEvent.click(screen.getByRole('button', { name: /Date, category, notes/i }));
+    expect(screen.getByDisplayValue(/Airport cab/i)).toBeTruthy();
+
+    unmount();
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: '/expenses/new',
+            state: {
+              duplicateFrom: {
+                title: 'Monthly Internet',
+                amountPaise: 99900,
+                category: 'Utilities',
+                notes: 'Fiber plan',
+              },
+            },
+          },
+        ]}
+      >
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByDisplayValue('Monthly Internet')).toBeTruthy();
+    expect(screen.getByDisplayValue('999')).toBeTruthy();
+  });
+
+  it('persists and restores draft across remounts and supports discarding it', async () => {
+    mockFriendsResponse(makeFriendProfiles(1));
+    const userEvent = (await import('@testing-library/user-event')).default.setup({ delay: null });
+
+    const first = render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await userEvent.type(await screen.findByPlaceholderText(/Dinner, taxi/i), 'Draft Coffee');
+    await userEvent.type(screen.getByPlaceholderText('0.00'), '180');
+    first.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses/new']}>
+        <Routes>
+          <Route path="/expenses/new" element={<AddExpensePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Draft restored from this session.')).toBeTruthy();
+    expect(screen.getByDisplayValue('Draft Coffee')).toBeTruthy();
+    expect(screen.getByDisplayValue('180')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect((screen.getByPlaceholderText(/Dinner, taxi/i) as HTMLInputElement).value).toBe('');
   });
 });

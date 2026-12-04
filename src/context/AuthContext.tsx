@@ -13,6 +13,7 @@ import { db, supabase } from '../lib/supabase';
 import { completeAccountDeletion } from '../lib/accountDeletion';
 import { clearOperationsForUser } from '../lib/offlineQueue';
 import { clearAllCaches, clearCacheForUser } from '../lib/pageCache';
+import { syncAppBadge, unsubscribeBrowserPush } from '../lib/pushNotifications';
 import { resetRateLimits } from '../lib/rateLimiter';
 import { isSafeRedirect } from '../lib/safeRedirect';
 import type { Profile } from '../types';
@@ -133,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     currentUserIdRef.current = null;
     clearAllCaches();
     resetRateLimits();
+    void syncAppBadge(0);
     void clearOperationsForUser(userId).catch(() => {});
     setState({
       session: null,
@@ -173,11 +175,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const emailVerified = user?.email_confirmed_at != null || user?.phone_confirmed_at != null;
 
       if (!user) {
-        // Clear cached pages and rate limits outside setState updaters on sign-out / empty session
-        // so a subsequent user cannot see stale data or inherit prior cooldowns.
+        // Clear cached pages on empty session, but only reset rate limits and badge when
+        // transitioning out of an authenticated session so unauthenticated page reloads
+        // cannot bypass persisted auth cooldowns.
+        const previousUserId = currentUserIdRef.current;
         currentUserIdRef.current = null;
         clearAllCaches();
-        resetRateLimits();
+        if (previousUserId) {
+          resetRateLimits();
+          void syncAppBadge(0);
+        }
         setState((prev) => ({
           session: null,
           user: null,
@@ -235,9 +242,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (active && eventVersion === initialVersion) {
+          const previousUserId = currentUserIdRef.current;
           currentUserIdRef.current = null;
           clearAllCaches();
-          resetRateLimits();
+          if (previousUserId) {
+            resetRateLimits();
+            void syncAppBadge(0);
+          }
           setState({
             session: null,
             user: null,
@@ -321,9 +332,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    // Best-effort cleanup of browser push subscription before revoking the JWT.
+    await Promise.race([
+      unsubscribeBrowserPush(),
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 1500);
+      }),
+    ]).catch(() => {});
+
     currentUserIdRef.current = null;
     clearAllCaches();
     resetRateLimits();
+    void syncAppBadge(0);
     try {
       const { error } = await supabase.auth.signOut();
       if (error) {
@@ -386,9 +406,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: await readFunctionError(error as Error | null) };
       },
       signOut: async () => {
+        await Promise.race([
+          unsubscribeBrowserPush(),
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 1500);
+          }),
+        ]).catch(() => {});
         currentUserIdRef.current = null;
         clearAllCaches();
         resetRateLimits();
+        void syncAppBadge(0);
         try {
           const { error } = await supabase.auth.signOut();
           if (error) {

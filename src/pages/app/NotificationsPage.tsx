@@ -4,12 +4,18 @@ import { Bell, BellRing, Check, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateCache, CacheKey } from '../../lib/pageCache';
+import { syncAppBadge } from '../../lib/pushNotifications';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
+import { RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 import type { Notification } from '../../types';
+
+function getNowIso(): string {
+  return new Date().toISOString();
+}
 
 function getNotificationDestination(n: Notification): string | null {
   const data =
@@ -93,9 +99,10 @@ export function NotificationsPage() {
             setNotifications([]);
           }
         } else {
-          const fresh = data ?? [];
+          const fresh = (data ?? []) as Notification[];
           setNotifications(fresh);
           writeCache(userId, CacheKey.notifications, fresh);
+          void syncAppBadge(fresh.filter((n) => !n.read_at).length);
         }
       } catch {
         if (cached.data === null) {
@@ -111,7 +118,7 @@ export function NotificationsPage() {
   );
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(() => load());
   }, [load]);
 
   const markAllRead = async () => {
@@ -119,7 +126,7 @@ export function NotificationsPage() {
     try {
       const { error: updateError } = await db
         .from('notifications')
-        .update({ read_at: new Date().toISOString() })
+        .update({ read_at: getNowIso() })
         .eq('user_id', user.id)
         .is('read_at', null);
       if (updateError) {
@@ -128,6 +135,7 @@ export function NotificationsPage() {
       }
       invalidateCache(user.id, CacheKey.notifications);
       invalidateCache(user.id, CacheKey.homeBalances);
+      void syncAppBadge(0);
       void load(true);
     } catch {
       setError('Notifications could not be updated. Please try again.');
@@ -136,10 +144,11 @@ export function NotificationsPage() {
 
   const markRead = async (id: string) => {
     if (!user) return;
+    const readIso = getNowIso();
     try {
       const { error: updateError } = await db
         .from('notifications')
-        .update({ read_at: new Date().toISOString() })
+        .update({ read_at: readIso })
         .eq('id', id)
         .is('read_at', null);
       if (updateError) {
@@ -147,10 +156,9 @@ export function NotificationsPage() {
         return;
       }
       setNotifications((prev) => {
-        const updated = prev.map((n) =>
-          n.id === id ? { ...n, read_at: new Date().toISOString() } : n
-        );
+        const updated = prev.map((n) => (n.id === id ? { ...n, read_at: readIso } : n));
         writeCache(user.id, CacheKey.notifications, updated);
+        void syncAppBadge(updated.filter((n) => !n.read_at).length);
         return updated;
       });
       invalidateCache(user.id, CacheKey.homeBalances);
@@ -178,11 +186,22 @@ export function NotificationsPage() {
         subtitle={refreshing ? 'Refreshing…' : undefined}
         back
         actions={
-          hasUnread ? (
-            <button onClick={() => void markAllRead()} className="btn-ghost text-sm">
-              <Check size={16} /> Mark all read
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Refresh notifications"
+              disabled={refreshing}
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
             </button>
-          ) : null
+            {hasUnread && (
+              <button onClick={() => void markAllRead()} className="btn-ghost text-sm">
+                <Check size={16} /> Mark all read
+              </button>
+            )}
+          </div>
         }
       />
       <div className="page-content pt-4">

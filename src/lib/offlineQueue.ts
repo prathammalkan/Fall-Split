@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { OutboxOperation, OutboxOperationType, OutboxState } from '../types';
+import { toSafeErrorMessage } from './errorMessages';
 import { invalidateLedgerCaches } from './pageCache';
 
 const DB_NAME = 'fall-split-outbox';
@@ -46,7 +47,14 @@ export interface SyncSummary {
 }
 
 export const QUEUE_WARNING_THRESHOLD = 100;
+export const MAX_RETRY_COUNT = 5;
 export const SYNCED_RETENTION_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function dispatchQueueChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fs:offline-queue-changed'));
+  }
+}
 
 export interface QueueWarningState {
   isApproachingLimit: boolean;
@@ -119,6 +127,7 @@ export async function clearOperationsForUser(userId: string): Promise<void> {
     .map((operation) => store.delete(operation.id));
   await Promise.all(deletions);
   await tx.done;
+  dispatchQueueChanged();
 }
 
 export async function removeOperationsForExpense(
@@ -147,6 +156,7 @@ export async function removeOperationsForExpense(
     .map((op) => store.delete(op.id));
   await Promise.all(deletions);
   await tx.done;
+  dispatchQueueChanged();
 }
 
 export async function getOperationByIdempotencyKey(
@@ -214,8 +224,20 @@ export async function queueOfflineOperation(input: QueueInput): Promise<OutboxOp
 
   await store.add(op);
   await tx.done;
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('fs:offline-queue-changed'));
+  dispatchQueueChanged();
+  if (
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    navigator.serviceWorker?.ready
+  ) {
+    void navigator.serviceWorker.ready
+      .then((reg) => {
+        const syncReg = reg as ServiceWorkerRegistration & {
+          sync?: { register: (tag: string) => Promise<void> };
+        };
+        return syncReg.sync?.register(SYNC_LOCK_NAME);
+      })
+      .catch(() => {});
   }
   return op;
 }
@@ -285,6 +307,34 @@ export async function updateOperationState(
   }
 
   await db.put(STORE_NAME, next);
+  dispatchQueueChanged();
+}
+
+export async function deleteOperation(id: string): Promise<void> {
+  if (!id) return;
+  const db = await getDB();
+  await db.delete(STORE_NAME, id);
+  dispatchQueueChanged();
+}
+
+export async function retryOperation(id: string): Promise<void> {
+  if (!id) return;
+  const db = await getDB();
+  const op = await db.get(STORE_NAME, id);
+  if (!op) return;
+
+  const next: OutboxOperation = {
+    ...op,
+    state: 'pending',
+    retryCount: 0,
+    lastError: undefined,
+    nextRetryAt: undefined,
+    conflictInfo: undefined,
+    updatedAt: Date.now(),
+  };
+
+  await db.put(STORE_NAME, next);
+  dispatchQueueChanged();
 }
 
 export async function getOutboxSummaryForUser(userId: string): Promise<{
@@ -406,6 +456,7 @@ interface CreateExpensePayload {
     quantity: number;
     unit_price_paise: number;
     total_paise: number;
+    item_type?: string;
     sort_order: number;
     allocations: { userId: string; amountPaise: number }[];
   }[];
@@ -540,14 +591,18 @@ async function syncOperation(
       /not a member|membership has ended|idempotency key was already used for different details|must be between|Payer contributions must|Shares must|Participant shares must|Active authenticated account required|Group does not exist/i.test(
         errorMsg
       );
+    const safeMessage = toSafeErrorMessage(
+      error,
+      'Could not sync expense. Please review and try again.'
+    );
     if (isPermanent) {
       return {
         success: false,
         conflict: true,
-        conflictInfo: { reason: errorMsg },
+        conflictInfo: { reason: safeMessage },
       };
     }
-    return { success: false, error: errorMsg };
+    return { success: false, error: safeMessage };
   }
   if (typeof expenseId !== 'string' || !expenseId) {
     return { success: false, error: 'Expense synchronization returned no verified server ID' };
@@ -641,7 +696,57 @@ async function runSyncLoop(
         });
       } else {
         const nextRetryCount = op.retryCount + 1;
-        const message = result.error ?? 'Expense synchronization failed without an error message';
+        const message = result.error ?? 'Could not sync expense. Please try again.';
+        if (nextRetryCount >= MAX_RETRY_COUNT) {
+          await updateOperationState(op.id, 'conflict', {
+            lastError: message,
+            retryCount: nextRetryCount,
+            nextRetryAt: undefined,
+            conflictInfo: { reason: message, exhaustedRetries: true },
+          });
+          summary.conflicts++;
+          summary.errors.push({
+            id: op.id,
+            idempotencyKey: op.idempotencyKey,
+            message,
+            conflict: true,
+          });
+        } else {
+          await updateOperationState(op.id, 'failed', {
+            lastError: message,
+            retryCount: nextRetryCount,
+            nextRetryAt: Date.now() + calculateRetryDelay(nextRetryCount),
+          });
+          summary.failed++;
+          summary.errors.push({
+            id: op.id,
+            idempotencyKey: op.idempotencyKey,
+            message,
+            conflict: false,
+          });
+        }
+      }
+    } catch (err) {
+      const nextRetryCount = op.retryCount + 1;
+      const message = toSafeErrorMessage(
+        err,
+        'Could not sync expense right now. Please try again.'
+      );
+      if (nextRetryCount >= MAX_RETRY_COUNT) {
+        await updateOperationState(op.id, 'conflict', {
+          lastError: message,
+          retryCount: nextRetryCount,
+          nextRetryAt: undefined,
+          conflictInfo: { reason: message, exhaustedRetries: true },
+        });
+        summary.conflicts++;
+        summary.errors.push({
+          id: op.id,
+          idempotencyKey: op.idempotencyKey,
+          message,
+          conflict: true,
+        });
+      } else {
         await updateOperationState(op.id, 'failed', {
           lastError: message,
           retryCount: nextRetryCount,
@@ -655,21 +760,6 @@ async function runSyncLoop(
           conflict: false,
         });
       }
-    } catch (err) {
-      const nextRetryCount = op.retryCount + 1;
-      const message = err instanceof Error ? err.message : 'Unknown synchronization error';
-      await updateOperationState(op.id, 'failed', {
-        lastError: message,
-        retryCount: nextRetryCount,
-        nextRetryAt: Date.now() + calculateRetryDelay(nextRetryCount),
-      });
-      summary.failed++;
-      summary.errors.push({
-        id: op.id,
-        idempotencyKey: op.idempotencyKey,
-        message,
-        conflict: false,
-      });
     }
   }
 

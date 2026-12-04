@@ -32,6 +32,7 @@ import {
   resolveVapidPublicKey,
   sendTestPushNotification,
   subscribeBrowserPush,
+  syncAppBadge,
   unsubscribeBrowserPush,
   urlBase64ToUint8Array,
 } from './pushNotifications';
@@ -309,7 +310,10 @@ describe('pushNotifications', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       'https://demo-project.supabase.co/functions/v1/send-web-push',
-      { method: 'GET' }
+      expect.objectContaining({
+        method: 'GET',
+        signal: expect.any(AbortSignal),
+      })
     );
     expect(isWebPushConfigured()).toBe(true);
 
@@ -394,5 +398,51 @@ describe('pushNotifications', () => {
       message:
         'Could not reach the push notification service. Check your connection and try again.',
     });
+  });
+
+  it('still unsubscribes browser subscription and returns error when backend delete fails', async () => {
+    mockDeleteEq.mockResolvedValueOnce({ error: { message: 'Backend delete failed' } });
+    const unsubscribeSpy = vi.fn().mockResolvedValue(true);
+    const mockSub = {
+      endpoint: 'https://push.example/backend-error',
+      unsubscribe: unsubscribeSpy,
+    } as unknown as PushSubscription;
+
+    setupPushBrowser({
+      permission: 'granted',
+      existingSubscription: mockSub,
+    });
+
+    const result = await unsubscribeBrowserPush();
+    expect(unsubscribeSpy).toHaveBeenCalledOnce();
+    expect(result).toEqual({
+      ok: false,
+      status: 'error',
+      message: 'Backend delete failed',
+    });
+  });
+
+  it('updates and clears the app badge safely via syncAppBadge', async () => {
+    const setAppBadge = vi.fn().mockResolvedValue(undefined);
+    const clearAppBadge = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'setAppBadge', {
+      configurable: true,
+      value: setAppBadge,
+    });
+    Object.defineProperty(navigator, 'clearAppBadge', {
+      configurable: true,
+      value: clearAppBadge,
+    });
+
+    try {
+      await syncAppBadge(4);
+      expect(setAppBadge).toHaveBeenCalledWith(4);
+
+      await syncAppBadge(0);
+      expect(clearAppBadge).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(navigator, 'setAppBadge');
+      Reflect.deleteProperty(navigator, 'clearAppBadge');
+    }
   });
 });

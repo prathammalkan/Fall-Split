@@ -375,8 +375,17 @@ function settleWithMaxHeap(nodes: BalanceNode[], out: SimplifiedDebt[]): void {
  * 4. For n > 16, settles remaining balances using a dynamic max-heap.
  */
 export function simplifyDebts(balances: { userId: string; netPaise: number }[]): SimplifiedDebt[] {
+  if (balances.length === 0) {
+    return [];
+  }
+
   let total = 0n;
+  const seen = new Set<string>();
   for (const b of balances) {
+    if (typeof b.userId !== 'string' || b.userId.trim() === '' || seen.has(b.userId)) {
+      throw new Error('simplifyDebts: userId must be unique and non-empty');
+    }
+    seen.add(b.userId);
     if (typeof b.netPaise !== 'number' || !Number.isSafeInteger(b.netPaise)) {
       throw new Error(
         `simplifyDebts: netPaise must be a safe integer for ${b.userId}, got ${b.netPaise}`

@@ -1,9 +1,24 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { useAuth } from './context/AuthContext';
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { useAuth, useRequireVerified } from './context/AuthContext';
+import { db } from './lib/supabase';
+import { isSafeRedirect } from './lib/safeRedirect';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoadingScreen } from './components/ui/LoadingScreen';
+
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+function shouldPrefetchRoutes(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  if (!conn) return true;
+  if (conn.saveData) return false;
+  return conn.effectiveType !== '2g' && conn.effectiveType !== 'slow-2g';
+}
 
 // Lazy-loaded Legal pages
 const PrivacyPage = lazy(() =>
@@ -71,9 +86,6 @@ const SettlementsPage = lazy(() =>
 const NotificationsPage = lazy(() =>
   import('./pages/app/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
 );
-const SearchPage = lazy(() =>
-  import('./pages/app/SearchPage').then((m) => ({ default: m.SearchPage }))
-);
 const InvitePage = lazy(() =>
   import('./pages/app/InvitePage').then((m) => ({ default: m.InvitePage }))
 );
@@ -84,8 +96,43 @@ const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
 
+function ServiceWorkerBridge() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin && event.origin !== window.location.origin) return;
+      const payload = event.data as
+        { type?: string; url?: string; notificationId?: string | null } | null | undefined;
+      if (!payload || payload.type !== 'PUSH_NAVIGATE') return;
+
+      if (payload.notificationId) {
+        void Promise.resolve(
+          db
+            .from('notifications')
+            .update({ read_at: new Date().toISOString() })
+            .eq('id', payload.notificationId)
+            .is('read_at', null)
+        ).catch(() => {});
+      }
+
+      if (typeof payload.url === 'string' && isSafeRedirect(payload.url)) {
+        navigate(payload.url);
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('message', handleMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleMessage);
+  }, [navigate]);
+
+  return null;
+}
+
 export default function App() {
   const { session, loading } = useAuth();
+  const { ready: verifiedReady } = useRequireVerified();
   const [introDone, setIntroDone] = useState(() => {
     if (import.meta.env.MODE === 'test') return true;
     if (
@@ -130,9 +177,11 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [introDone]);
 
-  // Preload primary tab chunks on idle ~1500ms after mount so HomePage initial load isn't starved on mobile 4G
+  // Preload primary tab chunks on idle ~1500ms after mount when network conditions permit
   useEffect(() => {
-    if (!session || import.meta.env.MODE === 'test') return;
+    if (!session || !verifiedReady || import.meta.env.MODE === 'test' || !shouldPrefetchRoutes()) {
+      return;
+    }
     const preload = () => {
       void loadHomePage();
       void loadFriendsPage();
@@ -162,7 +211,7 @@ export default function App() {
         );
       }
     };
-  }, [session]);
+  }, [session, verifiedReady]);
 
   if (loading || !introDone) return <LoadingScreen />;
 
@@ -188,8 +237,27 @@ export default function App() {
     );
   }
 
+  if (!verifiedReady) {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingScreen variant="inline" />}>
+          <Routes>
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/support" element={<SupportPage />} />
+            <Route path="*" element={<Navigate to="/verify-email" replace />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
+      <ServiceWorkerBridge />
       <Suspense fallback={<LoadingScreen variant="inline" />}>
         <Routes>
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -214,7 +282,6 @@ export default function App() {
                   <Route path="/expenses/:expenseId/edit" element={<EditExpensePage />} />
                   <Route path="/settlements" element={<SettlementsPage />} />
                   <Route path="/notifications" element={<NotificationsPage />} />
-                  <Route path="/search" element={<SearchPage />} />
                   <Route path="/invite/:token" element={<InvitePage />} />
                   <Route path="/privacy" element={<PrivacyPage />} />
                   <Route path="/terms" element={<TermsPage />} />

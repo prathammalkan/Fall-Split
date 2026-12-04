@@ -9,12 +9,13 @@
     --color-bg-tertiary: 240 240 240;
     --color-border: 229 229 229;
     --color-text-primary: 15 15 15;
-    --color-text-secondary: 107 107 107;
-    --color-text-muted: 163 163 163;
-    --color-accent: 249 115 22; /* orange-500 */
-    --color-positive: 22 163 74; /* green-600 */
-    --color-negative: 220 38 38; /* red-600 */
-    --color-pending: 217 119 6; /* amber-600 */
+    --color-text-secondary: 82 82 82;
+    --color-text-muted: 95 95 95;
+    --color-accent: 194 65 12; /* orange-700: >= 5.1:1 with white & on light surfaces */
+    --color-accent-text: 194 65 12;
+    --color-positive: 21 128 61; /* green-700: >= 5.1:1 on white */
+    --color-negative: 185 28 28; /* red-700: >= 6.4:1 on white */
+    --color-pending: 161 98 7; /* yellow-700: >= 4.9:1 on white */
   }
 
   @media (prefers-color-scheme: dark) {
@@ -24,9 +25,10 @@
       --color-bg-tertiary: 28 28 28;
       --color-border: 38 38 38;
       --color-text-primary: 245 245 245;
-      --color-text-secondary: 163 163 163;
-      --color-text-muted: 107 107 107;
-      --color-accent: 249 115 22;
+      --color-text-secondary: 212 212 216;
+      --color-text-muted: 156 163 175;
+      --color-accent: 194 65 12;
+      --color-accent-text: 251 146 60;
       --color-positive: 34 197 94; /* green-500 */
       --color-negative: 239 68 68; /* red-500 */
       --color-pending: 245 158 11; /* amber-500 */
@@ -39,9 +41,10 @@
     --color-bg-tertiary: 28 28 28;
     --color-border: 38 38 38;
     --color-text-primary: 245 245 245;
-    --color-text-secondary: 163 163 163;
-    --color-text-muted: 107 107 107;
-    --color-accent: 249 115 22;
+    --color-text-secondary: 212 212 216;
+    --color-text-muted: 156 163 175;
+    --color-accent: 194 65 12;
+    --color-accent-text: 251 146 60;
     --color-positive: 34 197 94;
     --color-negative: 239 68 68;
     --color-pending: 245 158 11;
@@ -53,12 +56,13 @@
     --color-bg-tertiary: 240 240 240;
     --color-border: 229 229 229;
     --color-text-primary: 15 15 15;
-    --color-text-secondary: 107 107 107;
-    --color-text-muted: 163 163 163;
-    --color-accent: 249 115 22;
-    --color-positive: 22 163 74;
-    --color-negative: 220 38 38;
-    --color-pending: 217 119 6;
+    --color-text-secondary: 82 82 82;
+    --color-text-muted: 95 95 95;
+    --color-accent: 194 65 12;
+    --color-accent-text: 194 65 12;
+    --color-positive: 21 128 61;
+    --color-negative: 185 28 28;
+    --color-pending: 161 98 7;
   }
 
   html {
@@ -111,7 +115,7 @@
 @layer components {
   /* App shell */
   .app-shell {
-    @apply flex min-h-screen flex-col;
+    @apply flex min-h-[100dvh] flex-col;
     max-width: 768px;
     margin: 0 auto;
     width: 100%;
@@ -311,7 +315,7 @@
     color: rgb(var(--color-text-primary));
   }
   .logo-accent {
-    color: rgb(var(--color-accent));
+    color: rgb(var(--color-accent-text));
   }
 }
 
@@ -338,7 +342,7 @@
     border-color: rgb(var(--color-border));
   }
   .accent {
-    color: rgb(var(--color-accent));
+    color: rgb(var(--color-accent-text));
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;

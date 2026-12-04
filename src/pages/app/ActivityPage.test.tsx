@@ -4,13 +4,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ActivityPage } from './ActivityPage';
 
-const mocks = vi.hoisted(() => ({ from: vi.fn() }));
+const mocks = vi.hoisted(() => ({ from: vi.fn(), dbFrom: vi.fn(), rpc: vi.fn() }));
 
 vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'current-user' } }),
 }));
 
-vi.mock('../../lib/supabase', () => ({ supabase: { from: mocks.from } }));
+vi.mock('../../lib/supabase', () => ({
+  supabase: { from: mocks.from },
+  db: { from: mocks.dbFrom, rpc: mocks.rpc },
+}));
 
 describe('ActivityPage', () => {
   it('shows a recoverable error rather than an empty activity state when reads fail', async () => {
@@ -370,5 +373,93 @@ describe('ActivityPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'All time' }));
     expect(screen.getByText('Old Flight')).toBeTruthy();
+  });
+
+  it('edits a recurring bill via update_recurring_expense SheetDialog', async () => {
+    const user = userEvent.setup({ delay: null });
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.order = vi.fn(() => builder);
+      builder.limit = vi.fn(() => builder);
+      builder.or = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.then = (resolve: (value: unknown) => unknown) =>
+        Promise.resolve({ data: [], error: null }).then(resolve);
+      return builder;
+    });
+    mocks.dbFrom.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.order = vi.fn(() => builder);
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'recurring_expenses') {
+          return Promise.resolve({
+            data: [
+              {
+                id: 'rec-1',
+                title: 'Fiber Internet',
+                amount_paise: 99900,
+                frequency: 'monthly',
+                next_run_date: '2026-12-01',
+                category: 'Utilities',
+                notes: 'Old plan',
+                active: true,
+              },
+            ],
+            error: null,
+          }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'process_due_recurring_expenses') {
+        return Promise.resolve({ data: 0, error: null });
+      }
+      return Promise.resolve({ data: true, error: null });
+    });
+
+    render(
+      <MemoryRouter>
+        <ActivityPage />
+      </MemoryRouter>
+    );
+
+    const toggleRecurring = await screen.findByRole('button', { name: /Recurring Bills/i });
+    await user.click(toggleRecurring);
+
+    const editBtn = await screen.findByRole('button', { name: 'Edit Fiber Internet' });
+    await user.click(editBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit recurring bill' });
+    expect(dialog).toBeTruthy();
+
+    const titleInput = screen.getByLabelText('Title');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Gigabit Fiber');
+
+    const amountInput = screen.getByLabelText('Amount (₹)');
+    await user.clear(amountInput);
+    await user.type(amountInput, '1199');
+
+    await user.click(screen.getByRole('button', { name: 'Weekly' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('update_recurring_expense', {
+        p_recurring_id: 'rec-1',
+        p_title: 'Gigabit Fiber',
+        p_amount_paise: 119900,
+        p_frequency: 'weekly',
+        p_next_run_date: '2026-12-01',
+        p_category: 'Utilities',
+        p_notes: 'Old plan',
+      })
+    );
+    expect(await screen.findByText('Updated "Gigabit Fiber".')).toBeTruthy();
   });
 });

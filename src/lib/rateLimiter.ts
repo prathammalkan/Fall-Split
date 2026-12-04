@@ -199,7 +199,12 @@ export function formatRateLimitMessage(actionLabel: string, retryAfterSeconds: n
   return `Too many ${actionLabel}. Please wait ${secs}s before trying again.`;
 }
 
-/** Reset in-memory buckets (used in unit test cleanup or sign-out). */
+/** Clear only in-memory sliding-window buckets while keeping persisted sessionStorage cooldowns intact. */
+export function clearMemoryRateLimitsOnly(): void {
+  hitStore.clear();
+}
+
+/** Reset in-memory buckets and persisted cooldowns (used in unit test cleanup or full reset). */
 export function resetRateLimits(): void {
   hitStore.clear();
   for (const policy of Object.values(RATE_LIMITS)) {

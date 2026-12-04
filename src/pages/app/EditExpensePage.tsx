@@ -1,23 +1,29 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ChevronDown, Plus, Minus } from 'lucide-react';
+import Decimal from 'decimal.js';
+import { ChevronDown, Plus, Minus, Camera } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { invalidateLedgerCaches } from '../../lib/pageCache';
-import { evaluateAmountExpression, formatINR } from '../../lib/money';
+import { evaluateAmountExpression } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { CATEGORIES } from '../../lib/categories';
 import {
   equalSplit,
   unequalSplit,
   percentageSplit,
   sharesSplit,
   validateMultiplePayers,
+  sumPercentagesDecimal,
 } from '../../lib/splits';
+import { validateReceiptFile } from '../../lib/receiptImage';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { AmountExpressionInput } from '../../components/ui/AmountExpressionInput';
 
+const EditPctDecimal = Decimal.clone({ precision: 30, rounding: Decimal.ROUND_HALF_UP });
 const MAX_EXPENSE_PAISE = 100_000_000_000;
 
 type EditableSplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'manual';
@@ -28,18 +34,6 @@ const EDIT_SPLIT_METHODS: { value: EditableSplitMethod; label: string }[] = [
   { value: 'percentage', label: 'Percentages' },
   { value: 'shares', label: 'Shares' },
   { value: 'manual', label: 'Manual' },
-];
-
-const CATEGORIES = [
-  'Food & Drink',
-  'Transport',
-  'Accommodation',
-  'Entertainment',
-  'Shopping',
-  'Utilities',
-  'Healthcare',
-  'Travel',
-  'Other',
 ];
 
 interface ParticipantProfileSummary {
@@ -58,6 +52,7 @@ interface ExistingExpense {
   split_method: string;
   creator_id: string;
   group_id?: string | null;
+  receipt_url?: string | null;
   status: string;
   updated_at: string;
   expense_payers: {
@@ -130,6 +125,17 @@ export function EditExpensePage() {
   const [editPayers, setEditPayers] = useState<EditablePayer[]>([]);
   const [editShares, setEditShares] = useState<EditableShare[]>([]);
   const [extraProfilesLoaded, setExtraProfilesLoaded] = useState(false);
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [existingReceiptSignedUrl, setExistingReceiptSignedUrl] = useState<string | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [removeReceiptRequested, setRemoveReceiptRequested] = useState(false);
+
+  const receiptPreviewUrl = useMemo(() => {
+    if (!receiptFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+    return URL.createObjectURL(receiptFile);
+  }, [receiptFile]);
 
   const initializeSplitEditorFromExpense = useCallback(
     (data: ExistingExpense, currentUserId: string) => {
@@ -197,10 +203,8 @@ export function EditExpensePage() {
     []
   );
 
-  const load = useCallback(async () => {
+  const fetchExpenseData = useCallback(async () => {
     if (!expenseId || !user) return;
-    setLoading(true);
-    setLoadError(null);
     try {
       const { data: rawData, error: loadErr } = await supabase
         .from('expenses')
@@ -230,6 +234,35 @@ export function EditExpensePage() {
       setExpenseDate(data.expense_date);
       setNotes(data.notes ?? '');
       setCategory(data.category ?? '');
+      setRemoveReceiptRequested(false);
+      setReceiptFile(null);
+      setReceiptError(null);
+      setExistingReceiptSignedUrl(null);
+      if (data.receipt_url) {
+        try {
+          const storageClient = (
+            supabase as unknown as {
+              storage?: {
+                from: (bucket: string) => {
+                  createSignedUrl?: (
+                    path: string,
+                    expiresIn: number
+                  ) => Promise<{ data?: { signedUrl?: string } | null; error?: unknown }>;
+                };
+              };
+            }
+          ).storage;
+          const bucket = storageClient?.from('receipts');
+          if (bucket && typeof bucket.createSignedUrl === 'function') {
+            const { data: signedData } = await bucket.createSignedUrl(data.receipt_url, 300);
+            if (signedData?.signedUrl) {
+              setExistingReceiptSignedUrl(signedData.signedUrl);
+            }
+          }
+        } catch {
+          // Non-fatal: receipt preview simply omitted.
+        }
+      }
       initializeSplitEditorFromExpense(data, user.id);
     } catch {
       setLoadError('Expense could not be loaded. Please try again.');
@@ -238,9 +271,79 @@ export function EditExpensePage() {
     }
   }, [expenseId, user, initializeSplitEditorFromExpense]);
 
+  const load = useCallback(async () => {
+    if (!expenseId || !user) return;
+    setLoading(true);
+    setLoadError(null);
+    await fetchExpenseData();
+  }, [expenseId, user, fetchExpenseData]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) {
+        void fetchExpenseData();
+      }
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [fetchExpenseData]);
+
+  useEffect(() => {
+    if (
+      !receiptPreviewUrl ||
+      typeof URL === 'undefined' ||
+      typeof URL.revokeObjectURL !== 'function'
+    ) {
+      return;
+    }
+    return () => {
+      URL.revokeObjectURL(receiptPreviewUrl);
+    };
+  }, [receiptPreviewUrl]);
+
+  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setReceiptError(null);
+    if (!file) {
+      setReceiptFile(null);
+      return;
+    }
+    const validation = validateReceiptFile(file);
+    if (!validation.valid) {
+      setReceiptFile(null);
+      setReceiptError(validation.error ?? 'Invalid receipt image.');
+      return;
+    }
+    setRemoveReceiptRequested(false);
+    setReceiptFile(file);
+  };
+
+  const handleAutoFillEditedPercentage = () => {
+    const active = editShares.filter((s) => s.selected);
+    if (active.length === 0) return;
+    const currentSum = sumPercentagesDecimal(active.map((s) => s.percentage ?? 0));
+    const remainingDec = new EditPctDecimal(100)
+      .minus(currentSum.toString())
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (remainingDec.lte(0)) return;
+    const targetUserId =
+      active.find((s) => s.percentage === undefined || s.percentage === 0)?.userId ??
+      active[active.length - 1]!.userId;
+    setEditShares((prev) =>
+      prev.map((s) => {
+        if (s.userId !== targetUserId) return s;
+        const nextPct = new EditPctDecimal((s.percentage ?? 0).toString())
+          .plus(remainingDec)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          .toNumber();
+        return { ...s, percentage: nextPct };
+      })
+    );
+    setSplitEdited(true);
+  };
 
   const evaluatedAmount = useMemo(() => evaluateAmountExpression(amountStr), [amountStr]);
 
@@ -506,6 +609,60 @@ export function EditExpensePage() {
         return;
       }
 
+      const storageClient = (
+        supabase as unknown as {
+          storage?: {
+            from: (bucket: string) => {
+              upload?: (
+                path: string,
+                blob: Blob,
+                options: { contentType: string; upsert?: boolean }
+              ) => Promise<{ error: unknown }>;
+              remove?: (paths: string[]) => Promise<{ error: unknown }>;
+            };
+          };
+        }
+      ).storage;
+
+      if (receiptFile) {
+        const { compressReceiptImage } = await import('../../lib/receiptImage');
+        const compressed = await compressReceiptImage(receiptFile);
+        const receiptPath = `${user.id}/${expenseId}.${compressed.extension}`;
+        const bucket = storageClient?.from('receipts');
+        if (!bucket || typeof bucket.upload !== 'function') {
+          setError('Changes saved, but receipt storage is unavailable.');
+          return;
+        }
+        const { error: uploadError } = await bucket.upload(receiptPath, compressed.blob, {
+          contentType: compressed.contentType,
+          upsert: true,
+        });
+        if (uploadError) {
+          setError('Changes saved, but receipt photo upload failed.');
+          return;
+        }
+        const { error: attachErr } = await db.rpc('attach_expense_receipt', {
+          p_expense_id: expenseId,
+          p_receipt_path: receiptPath,
+        });
+        if (attachErr) {
+          setError('Changes saved, but receipt photo could not be linked.');
+          return;
+        }
+      } else if (removeReceiptRequested && original.receipt_url) {
+        const { error: detachErr } = await db.rpc('detach_expense_receipt', {
+          p_expense_id: expenseId,
+        });
+        if (detachErr) {
+          setError('Changes saved, but receipt photo could not be removed.');
+          return;
+        }
+        const bucket = storageClient?.from('receipts');
+        if (bucket && typeof bucket.remove === 'function') {
+          await bucket.remove([original.receipt_url]).catch(() => undefined);
+        }
+      }
+
       invalidateLedgerCaches(user.id);
       navigate(`/expenses/${expenseId}`, { replace: true });
     } catch {
@@ -557,10 +714,9 @@ export function EditExpensePage() {
     (sum, s) => sum + (evaluateAmountExpression(s.amountStr).paise ?? 0),
     0
   );
-  const editPctSum = activeShareParticipants.reduce(
-    (sum, s) => sum + (Number.isFinite(s.percentage) ? (s.percentage ?? 0) : 0),
-    0
-  );
+  const editPctSum = sumPercentagesDecimal(activeShareParticipants.map((s) => s.percentage ?? 0));
+  const editPctMatches100 = new EditPctDecimal(editPctSum).minus(100).abs().lte('0.0001');
+  const editPctRemaining = new EditPctDecimal(100).minus(editPctSum.toString()).toNumber();
   const computedSharePreview = splitEdited ? computeEditedShares(newAmount) : null;
 
   return (
@@ -583,8 +739,11 @@ export function EditExpensePage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Title</label>
+          <label htmlFor="edit-expense-title" className="text-muted mb-1 block text-xs">
+            Title
+          </label>
           <input
+            id="edit-expense-title"
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -594,8 +753,11 @@ export function EditExpensePage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Date</label>
+          <label htmlFor="edit-expense-date" className="text-muted mb-1 block text-xs">
+            Date
+          </label>
           <input
+            id="edit-expense-date"
             type="date"
             value={expenseDate}
             onChange={(e) => setExpenseDate(e.target.value)}
@@ -604,8 +766,15 @@ export function EditExpensePage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Category</label>
-          <select value={category} onChange={(e) => setCategory(e.target.value)} className="input">
+          <label htmlFor="edit-expense-category" className="text-muted mb-1 block text-xs">
+            Category
+          </label>
+          <select
+            id="edit-expense-category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="input"
+          >
             <option value="">No category</option>
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -616,8 +785,11 @@ export function EditExpensePage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Notes</label>
+          <label htmlFor="edit-expense-notes" className="text-muted mb-1 block text-xs">
+            Notes
+          </label>
           <textarea
+            id="edit-expense-notes"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             className="input"
@@ -626,11 +798,95 @@ export function EditExpensePage() {
           />
         </div>
 
+        {/* Receipt Photo Attachment */}
+        <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="edit-expense-receipt-input"
+              className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
+            >
+              <Camera size={16} className="text-[rgb(var(--color-accent))]" />
+              <span>Receipt photo</span>
+            </label>
+            <input
+              id="edit-expense-receipt-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleReceiptFileChange}
+              className="sr-only"
+            />
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="edit-expense-receipt-input"
+                className="chip cursor-pointer text-xs font-medium"
+              >
+                {receiptFile || (original.receipt_url && !removeReceiptRequested)
+                  ? 'Replace'
+                  : 'Choose image'}
+              </label>
+              {(receiptFile || (original.receipt_url && !removeReceiptRequested)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptFile(null);
+                    setReceiptError(null);
+                    if (original.receipt_url) {
+                      setRemoveReceiptRequested(true);
+                      setExistingReceiptSignedUrl(null);
+                    }
+                  }}
+                  className="text-xs text-[rgb(var(--color-negative))] hover:underline"
+                >
+                  Remove receipt
+                </button>
+              )}
+            </div>
+          </div>
+          {receiptFile && (
+            <div className="mt-2 flex items-center gap-2.5">
+              {receiptPreviewUrl && (
+                <img
+                  src={receiptPreviewUrl}
+                  alt="New receipt preview"
+                  className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
+                <p className="text-muted text-[11px]">
+                  {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Uploads on save
+                </p>
+              </div>
+            </div>
+          )}
+          {!receiptFile && original.receipt_url && !removeReceiptRequested && (
+            <div className="mt-2 flex items-center gap-2.5">
+              {existingReceiptSignedUrl && (
+                <img
+                  src={existingReceiptSignedUrl}
+                  alt="Current receipt"
+                  className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
+                />
+              )}
+              <p className="text-muted text-xs">Receipt photo attached</p>
+            </div>
+          )}
+          {removeReceiptRequested && !receiptFile && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-pending))]">
+              Receipt photo will be removed when you save.
+            </p>
+          )}
+          {receiptError && (
+            <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+          )}
+        </div>
+
         {/* Collapsible Payers & Split Editor */}
         {original.split_method !== 'itemized' ? (
           <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
             <button
               type="button"
+              aria-expanded={showSplitEditor}
               onClick={() => {
                 const next = !showSplitEditor;
                 setShowSplitEditor(next);
@@ -789,6 +1045,7 @@ export function EditExpensePage() {
                       <button
                         key={m.value}
                         type="button"
+                        aria-pressed={editSplitMethod === m.value}
                         onClick={() => {
                           setEditSplitMethod(m.value);
                           setSplitEdited(true);
@@ -948,15 +1205,28 @@ export function EditExpensePage() {
                           </div>
                         </div>
                       ))}
-                      <p
-                        className={`text-right text-xs tabular-nums ${
-                          Math.abs(editPctSum - 100) < 0.01
-                            ? 'text-[rgb(var(--color-positive))]'
-                            : 'text-[rgb(var(--color-negative))]'
-                        }`}
-                      >
-                        {editPctSum.toFixed(1)}% of 100%
-                      </p>
+                      <div className="flex items-center justify-between">
+                        {editPctRemaining > 0.0001 ? (
+                          <button
+                            type="button"
+                            onClick={handleAutoFillEditedPercentage}
+                            className="chip text-xs font-semibold text-[rgb(var(--color-accent))]"
+                          >
+                            Auto-fill remaining ({editPctRemaining.toFixed(1)}%)
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        <p
+                          className={`text-right text-xs tabular-nums ${
+                            editPctMatches100
+                              ? 'text-[rgb(var(--color-positive))]'
+                              : 'text-[rgb(var(--color-negative))]'
+                          }`}
+                        >
+                          {editPctSum.toFixed(1)}% of 100%
+                        </p>
+                      </div>
                     </div>
                   )}
 

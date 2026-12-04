@@ -42,7 +42,7 @@ export function VerifyEmailPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
       <div className="w-full max-w-sm text-center">
         <Logo size={40} className="mx-auto mb-6" />
         <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-[rgb(var(--color-accent)/0.1)]">

@@ -1,22 +1,19 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import Decimal from 'decimal.js';
 import {
   Plus,
   Minus,
-  X,
   ChevronDown,
   Calendar,
   Tag,
   StickyNote,
   Users,
-  CheckCircle2,
   Search,
   Sparkles,
   WifiOff,
   Camera,
   Repeat,
-  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -29,15 +26,17 @@ import {
   itemizedSplit,
   calculateItemizedWithExtras,
   validateMultiplePayers,
+  allocateProportionally,
+  sumPercentagesDecimal,
 } from '../../lib/splits';
-import { evaluateAmountExpression, formatINR } from '../../lib/money';
-import { validateReceiptFile, compressReceiptImage } from '../../lib/receiptImage';
-import { parseReceiptText } from '../../lib/receiptParser';
+import { evaluateAmountExpression } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { CATEGORIES } from '../../lib/categories';
+import { validateReceiptFile, type CompressedReceiptImage } from '../../lib/receiptImage';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
-import { SheetDialog } from '../../components/ui/SheetDialog';
 import { AmountExpressionInput } from '../../components/ui/AmountExpressionInput';
 import { checkQueueWarning, queueOfflineOperation } from '../../lib/offlineQueue';
 import { CacheKey, invalidateLedgerCaches, readCache } from '../../lib/pageCache';
@@ -45,11 +44,21 @@ import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import type { Profile, Group, GroupMember, RecurringFrequency } from '../../types';
 import { addDays, addMonths, addYears, format, parseISO } from 'date-fns';
+import type { ExpenseSubmissionSuccessData } from './expense/ExpenseSuccessView';
+
+const ItemizedSplitEditor = lazy(() =>
+  import('./expense/ItemizedSplitEditor').then((m) => ({ default: m.ItemizedSplitEditor }))
+);
+const ExpenseConfirmModal = lazy(() =>
+  import('./expense/ExpenseConfirmModal').then((m) => ({ default: m.ExpenseConfirmModal }))
+);
+const ExpenseSuccessView = lazy(() =>
+  import('./expense/ExpenseSuccessView').then((m) => ({ default: m.ExpenseSuccessView }))
+);
 
 type SplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'adjustment' | 'itemized';
 
 const ExpenseDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
-const AllocDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_FLOOR });
 const MAX_EXPENSE_PAISE = 100_000_000_000;
 
 const SPLIT_METHODS: { value: SplitMethod; label: string }[] = [
@@ -68,18 +77,6 @@ const RECURRING_FREQUENCIES: { value: RecurringFrequency; label: string }[] = [
   { value: 'yearly', label: 'Yearly' },
 ];
 
-const CATEGORIES = [
-  'Food & Drink',
-  'Transport',
-  'Accommodation',
-  'Entertainment',
-  'Shopping',
-  'Utilities',
-  'Healthcare',
-  'Travel',
-  'Other',
-];
-
 const QUICK_AMOUNTS = [100, 250, 500] as const;
 
 const QUICK_TITLES: { label: string; category: string }[] = [
@@ -90,7 +87,40 @@ const QUICK_TITLES: { label: string; category: string }[] = [
   { label: 'Rent', category: 'Accommodation' },
 ];
 
-const QUICK_GST_PERCENTS = [5, 12, 18] as const;
+interface DuplicateExpenseState {
+  duplicateFrom?: {
+    title?: string;
+    amountPaise?: number;
+    category?: string | null;
+    notes?: string | null;
+    groupId?: string | null;
+    splitMethod?: SplitMethod;
+  };
+}
+
+interface StoredExpenseDraft {
+  title?: string;
+  amountStr?: string;
+  expenseDate?: string;
+  category?: string;
+  notes?: string;
+  splitMethod?: SplitMethod;
+  selectedGroupId?: string | null;
+  repeatEnabled?: boolean;
+  repeatFrequency?: RecurringFrequency;
+}
+
+function readExpenseDraft(draftKey: string | null): StoredExpenseDraft | null {
+  if (!draftKey || typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(draftKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as StoredExpenseDraft) : null;
+  } catch {
+    return null;
+  }
+}
 
 interface Participant {
   userId: string;
@@ -173,27 +203,6 @@ function computeNextRunDate(baseDateStr: string, frequency: RecurringFrequency):
   }
 }
 
-function allocateProportionallyLocal(totalPaise: number, weights: number[]): number[] {
-  if (totalPaise <= 0 || weights.length === 0) return weights.map(() => 0);
-  const decimalWeights = weights.map((w) => new AllocDecimal(w.toString()));
-  const totalWeight = decimalWeights.reduce((sum, w) => sum.plus(w), new AllocDecimal(0));
-  if (!totalWeight.isFinite() || totalWeight.lte(0)) return weights.map(() => 0);
-
-  const total = new AllocDecimal(totalPaise);
-  const bases = decimalWeights.map((w) => total.times(w).dividedToIntegerBy(totalWeight));
-  const remainders = decimalWeights.map((w) => total.times(w).mod(totalWeight));
-  const amounts = bases.map((b) => b.toNumber());
-  const remainder = totalPaise - amounts.reduce((a, b) => a + b, 0);
-  const order = remainders
-    .map((fraction, index) => ({ index, fraction }))
-    .sort((a, b) => b.fraction.comparedTo(a.fraction) || a.index - b.index);
-  for (let i = 0; i < remainder; i++) {
-    const idx = order[i]?.index;
-    if (idx !== undefined) amounts[idx] = (amounts[idx] ?? 0) + 1;
-  }
-  return amounts;
-}
-
 function dedupeProfiles(list: Profile[]): Profile[] {
   const seen = new Set<string>();
   const result: Profile[] = [];
@@ -220,12 +229,6 @@ interface ItemizedComputationResult {
   error: string | null;
   itemPayloads: ItemizedPayloadLine[];
 }
-
-const EMPTY_ITEMIZED_COMPUTATION: ItemizedComputationResult = {
-  result: null,
-  error: null,
-  itemPayloads: [],
-};
 
 function computeItemizedWithExtrasPayloads(params: {
   participants: Participant[];
@@ -263,24 +266,46 @@ function computeItemizedWithExtrasPayloads(params: {
     participants: { userId: string; amountPaise: number }[];
   }> = [];
 
-  for (const item of lineItems) {
+  for (let idx = 0; idx < lineItems.length; idx++) {
+    const item = lineItems[idx]!;
+    const label = item.name.trim() || `item ${idx + 1}`;
     const unitEval = evaluateAmountExpression(item.unitPriceStr);
-    if (
-      !item.name.trim() ||
-      unitEval.paise === null ||
-      unitEval.paise <= 0 ||
-      !Number.isFinite(item.quantity) ||
-      item.quantity <= 0
-    ) {
-      return EMPTY_ITEMIZED_COMPUTATION;
+    if (!item.name.trim()) {
+      return {
+        result: null,
+        error: `Enter a name for item ${idx + 1}.`,
+        itemPayloads: [],
+      };
+    }
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+      return {
+        result: null,
+        error: `Enter a positive quantity for "${label}".`,
+        itemPayloads: [],
+      };
+    }
+    if (unitEval.paise === null || unitEval.paise <= 0) {
+      return {
+        result: null,
+        error: `Enter a positive unit price for "${label}".`,
+        itemPayloads: [],
+      };
     }
     const total = computeLineItemTotalPaise(unitEval.paise, item.quantity);
     if (total <= 0) {
-      return EMPTY_ITEMIZED_COMPUTATION;
+      return {
+        result: null,
+        error: `Item total must be positive for "${label}".`,
+        itemPayloads: [],
+      };
     }
     const validParticipants = item.participants.filter((p) => participantMap.has(p.userId));
     if (validParticipants.length === 0) {
-      return EMPTY_ITEMIZED_COMPUTATION;
+      return {
+        result: null,
+        error: `Select at least one person for "${label}".`,
+        itemPayloads: [],
+      };
     }
     parsedItems.push({
       name: item.name.trim(),
@@ -366,17 +391,17 @@ function computeItemizedWithExtrasPayloads(params: {
 
     const discountShares =
       extrasResult.discountPaise > 0
-        ? allocateProportionallyLocal(extrasResult.discountPaise, itemShares)
+        ? allocateProportionally(extrasResult.discountPaise, itemShares, (w) => w, 'discountShares')
         : participantIds.map(() => 0);
     const discountedShares = participantIds.map((_, i) => itemShares[i]! - discountShares[i]!);
     const taxWeights = applyTaxBeforeDiscount ? itemShares : discountedShares;
     const taxShares =
       extrasResult.taxPaise > 0
-        ? allocateProportionallyLocal(extrasResult.taxPaise, taxWeights)
+        ? allocateProportionally(extrasResult.taxPaise, taxWeights, (w) => w, 'taxShares')
         : participantIds.map(() => 0);
     const tipShares =
       extrasResult.tipPaise > 0
-        ? allocateProportionallyLocal(extrasResult.tipPaise, discountedShares)
+        ? allocateProportionally(extrasResult.tipPaise, discountedShares, (w) => w, 'tipShares')
         : participantIds.map(() => 0);
 
     const itemPayloads: ItemizedPayloadLine[] = parsedItems.map((item, sort_order) => ({
@@ -451,14 +476,43 @@ function computeItemizedWithExtrasPayloads(params: {
 export function AddExpensePage() {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const groupIdParam = searchParams.get('groupId');
   const friendIdParam = searchParams.get('friendId');
+  const shareTitleParam = searchParams.get('title');
+  const shareTextParam = searchParams.get('text');
+  const shareUrlParam = searchParams.get('url');
+  const hasShareTarget = Boolean(shareTitleParam || shareTextParam || shareUrlParam);
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(groupIdParam);
+  const duplicateFrom = (location.state as DuplicateExpenseState | null)?.duplicateFrom;
+  const draftStorageKey = user?.id ? `fs:draft:expense:${user.id}` : null;
+  const restoredDraft = useMemo(
+    () => (duplicateFrom || hasShareTarget ? null : readExpenseDraft(draftStorageKey)),
+    // Intentionally read only on mount / user change; edits are synced back via sessionStorage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftStorageKey]
+  );
+
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
+    () => groupIdParam ?? duplicateFrom?.groupId ?? restoredDraft?.selectedGroupId ?? null
+  );
   const [availableGroups, setAvailableGroups] = useState<Group[]>([]);
+  const [groupSwitchNotice, setGroupSwitchNotice] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(() =>
+    Boolean(
+      restoredDraft &&
+      (restoredDraft.title ||
+        restoredDraft.amountStr ||
+        restoredDraft.notes ||
+        restoredDraft.category)
+    )
+  );
   const [step, setStep] = useState<'basic' | 'split'>('basic');
-  const [splitMethod, setSplitMethod] = useState<SplitMethod>('equal');
+  const [splitMethod, setSplitMethod] = useState<SplitMethod>(() => {
+    const candidate = duplicateFrom?.splitMethod ?? restoredDraft?.splitMethod;
+    return candidate && SPLIT_METHODS.some((m) => m.value === candidate) ? candidate : 'equal';
+  });
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [participantQuery, setParticipantQuery] = useState('');
   const [payers, setPayers] = useState<{ userId: string; profile: Profile; amountStr: string }[]>(
@@ -483,19 +537,33 @@ export function AddExpensePage() {
   const [usingOfflineCache, setUsingOfflineCache] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [amountStr, setAmountStr] = useState('');
-  const [title, setTitle] = useState('');
-  const [expenseDate, setExpenseDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [category, setCategory] = useState('');
+  const [amountStr, setAmountStr] = useState(() => {
+    if (duplicateFrom?.amountPaise && duplicateFrom.amountPaise > 0) {
+      return formatPaiseForInput(duplicateFrom.amountPaise);
+    }
+    return restoredDraft?.amountStr ?? '';
+  });
+  const [title, setTitle] = useState(() => {
+    if (duplicateFrom?.title) return duplicateFrom.title;
+    if (shareTitleParam) return shareTitleParam;
+    return restoredDraft?.title ?? '';
+  });
+  const [expenseDate, setExpenseDate] = useState(
+    () => restoredDraft?.expenseDate || format(new Date(), 'yyyy-MM-dd')
+  );
+  const [category, setCategory] = useState(
+    () => duplicateFrom?.category ?? restoredDraft?.category ?? ''
+  );
   const [autoCategoryFromQuickTitle, setAutoCategoryFromQuickTitle] = useState(false);
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(() => {
+    if (duplicateFrom?.notes) return duplicateFrom.notes;
+    if (hasShareTarget) {
+      return [shareTextParam, shareUrlParam].filter(Boolean).join('\n');
+    }
+    return restoredDraft?.notes ?? '';
+  });
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-
-  // Smart receipt text paste state
-  const [showReceiptPaste, setShowReceiptPaste] = useState(false);
-  const [receiptPasteText, setReceiptPasteText] = useState('');
-  const [receiptParseFeedback, setReceiptParseFeedback] = useState<string | null>(null);
 
   // Receipt photo attachment state
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -503,23 +571,16 @@ export function AddExpensePage() {
   const [receiptError, setReceiptError] = useState<string | null>(null);
 
   // Recurring bill state
-  const [repeatEnabled, setRepeatEnabled] = useState(false);
-  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
+  const [repeatEnabled, setRepeatEnabled] = useState(() => Boolean(restoredDraft?.repeatEnabled));
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>(
+    () => restoredDraft?.repeatFrequency ?? 'monthly'
+  );
 
   const submissionKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const [queueWarning, setQueueWarning] = useState<string | null>(null);
-  const [submissionSuccess, setSubmissionSuccess] = useState<{
-    id: string;
-    title: string;
-    totalPaise: number;
-    userSharePaise: number;
-    isPendingApproval: boolean;
-    isOfflineQueued?: boolean;
-    receiptUploaded?: boolean;
-    receiptWarning?: string;
-    recurringScheduled?: { frequency: RecurringFrequency; nextRunDate: string };
-    recurringWarning?: string;
-  } | null>(null);
+  const [submissionSuccess, setSubmissionSuccess] = useState<ExpenseSubmissionSuccessData | null>(
+    null
+  );
 
   useEffect(() => {
     if (!receiptFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
@@ -538,6 +599,83 @@ export function AddExpensePage() {
   useEffect(() => {
     setSelectedGroupId(groupIdParam);
   }, [groupIdParam]);
+
+  useEffect(() => {
+    if (!draftStorageKey || typeof window === 'undefined' || !window.sessionStorage) return;
+    if (submissionSuccess) {
+      window.sessionStorage.removeItem(draftStorageKey);
+      return;
+    }
+    const hasContent = Boolean(
+      title.trim() || amountStr.trim() || notes.trim() || category || repeatEnabled
+    );
+    if (!hasContent) {
+      window.sessionStorage.removeItem(draftStorageKey);
+      return;
+    }
+    try {
+      const payload: StoredExpenseDraft = {
+        title,
+        amountStr,
+        expenseDate,
+        category,
+        notes,
+        splitMethod,
+        selectedGroupId,
+        repeatEnabled,
+        repeatFrequency,
+      };
+      window.sessionStorage.setItem(draftStorageKey, JSON.stringify(payload));
+    } catch {
+      // Best-effort draft persistence.
+    }
+  }, [
+    draftStorageKey,
+    title,
+    amountStr,
+    expenseDate,
+    category,
+    notes,
+    splitMethod,
+    selectedGroupId,
+    repeatEnabled,
+    repeatFrequency,
+    submissionSuccess,
+  ]);
+
+  useEffect(() => {
+    const hasUnsavedChanges =
+      !submissionSuccess &&
+      Boolean(title.trim() || amountStr.trim() || notes.trim() || receiptFile !== null);
+    if (!hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [title, amountStr, notes, receiptFile, submissionSuccess]);
+
+  const handleGroupSelectionChange = (nextGroupId: string | null) => {
+    const hasCustomSplit =
+      step !== 'basic' ||
+      splitMethod !== 'equal' ||
+      participants.some(
+        (p) => p.amountPaise || p.percentage || p.adjustmentPaise || (p.shares && p.shares !== 1)
+      ) ||
+      lineItems.some((item) => item.name.trim() || item.unitPriceStr.trim());
+    if (hasCustomSplit && nextGroupId !== selectedGroupId) {
+      setGroupSwitchNotice('Group changed — split reset to Equal for the new group members.');
+      setSplitMethod('equal');
+      setStep('basic');
+      setLineItems([
+        { id: crypto.randomUUID(), name: '', quantity: 1, unitPriceStr: '', participants: [] },
+      ]);
+    } else {
+      setGroupSwitchNotice(null);
+    }
+    setSelectedGroupId(nextGroupId);
+  };
 
   const baseTotalPaise = useMemo(() => evaluateAmountExpression(amountStr).paise ?? 0, [amountStr]);
 
@@ -900,7 +1038,7 @@ export function AddExpensePage() {
             tipMode,
             applyTaxBeforeDiscount,
           })
-        : EMPTY_ITEMIZED_COMPUTATION,
+        : { result: null, error: null, itemPayloads: [] },
     [
       splitMethod,
       participants,
@@ -1087,12 +1225,11 @@ export function AddExpensePage() {
 
   const handleAutoFillPercentage = () => {
     if (participants.length === 0) return;
-    const currentSum = participants.reduce(
-      (sum, p) => sum + (Number.isFinite(p.percentage) ? (p.percentage ?? 0) : 0),
-      0
-    );
-    const remaining = Number((100 - currentSum).toFixed(2));
-    if (remaining <= 0) return;
+    const currentSum = sumPercentagesDecimal(participants.map((p) => p.percentage ?? 0));
+    const remainingDec = new ExpenseDecimal(100)
+      .minus(currentSum.toString())
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (remainingDec.lte(0)) return;
     const targetIdx = participants.findIndex(
       (p) => p.percentage === undefined || p.percentage === 0
     );
@@ -1100,7 +1237,10 @@ export function AddExpensePage() {
     setParticipants((prev) =>
       prev.map((p, i) => {
         if (i !== idx) return p;
-        const nextPct = Number(((p.percentage ?? 0) + remaining).toFixed(2));
+        const nextPct = new ExpenseDecimal((p.percentage ?? 0).toString())
+          .plus(remainingDec)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          .toNumber();
         return { ...p, percentage: nextPct };
       })
     );
@@ -1144,78 +1284,13 @@ export function AddExpensePage() {
     setReceiptFile(file);
   };
 
-  const handleParseReceiptPaste = () => {
-    setReceiptParseFeedback(null);
-    const parsed = parseReceiptText(receiptPasteText);
-    const hasExtras =
-      (parsed.discountPaise ?? 0) > 0 ||
-      (parsed.taxPercent ?? 0) > 0 ||
-      (parsed.taxPaise ?? 0) > 0 ||
-      (parsed.tipPercent ?? 0) > 0 ||
-      (parsed.tipPaise ?? 0) > 0;
-
-    if (parsed.items.length === 0 && !hasExtras) {
-      setReceiptParseFeedback('No line items or bill totals detected. Check the pasted text.');
-      return;
+  const handleSave = async (
+    methodOverride?: SplitMethod,
+    options?: {
+      compressedReceipt?: CompressedReceiptImage | null;
+      receiptCompressionFailed?: boolean;
     }
-
-    const participantIds = participants.map((p) => p.userId);
-    if (parsed.items.length > 0) {
-      const importedItems: LineItem[] = parsed.items.map((pi) => {
-        const exactMatch =
-          computeLineItemTotalPaise(pi.unitPricePaise, pi.quantity) === pi.totalPaise;
-        const quantity = exactMatch ? pi.quantity : 1;
-        const unitPricePaise = exactMatch ? pi.unitPricePaise : pi.totalPaise;
-        const itemTotal = computeLineItemTotalPaise(unitPricePaise, quantity);
-        const itemParticipants =
-          itemTotal > 0 && participantIds.length > 0
-            ? equalSplit(itemTotal, participantIds).allocations
-            : [];
-        return {
-          id: crypto.randomUUID(),
-          name: pi.name,
-          quantity,
-          quantityStr: String(quantity),
-          unitPriceStr: formatPaiseForInput(unitPricePaise),
-          participants: itemParticipants,
-        };
-      });
-      setLineItems(importedItems);
-    }
-
-    setDiscountStr(
-      parsed.discountPaise !== null && parsed.discountPaise > 0
-        ? formatPaiseForInput(parsed.discountPaise)
-        : ''
-    );
-
-    if (parsed.taxPercent !== null && parsed.taxPercent > 0) {
-      setTaxMode('percent');
-      setTaxStr(String(parsed.taxPercent));
-    } else if (parsed.taxPaise !== null && parsed.taxPaise > 0) {
-      setTaxMode('paise');
-      setTaxStr(formatPaiseForInput(parsed.taxPaise));
-    } else {
-      setTaxStr('');
-    }
-
-    if (parsed.tipPercent !== null && parsed.tipPercent > 0) {
-      setTipMode('percent');
-      setTipStr(String(parsed.tipPercent));
-    } else if (parsed.tipPaise !== null && parsed.tipPaise > 0) {
-      setTipMode('paise');
-      setTipStr(formatPaiseForInput(parsed.tipPaise));
-    } else {
-      setTipStr('');
-    }
-
-    setReceiptParseFeedback(
-      `Imported ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'} from receipt text.`
-    );
-    setShowReceiptPaste(false);
-  };
-
-  const handleSave = async (methodOverride?: SplitMethod): Promise<boolean> => {
+  ): Promise<boolean> => {
     if (!user || contactsLoading || contactsError) return false;
     const activeMethod = methodOverride ?? splitMethod;
     const targetTotalPaise =
@@ -1355,38 +1430,46 @@ export function AddExpensePage() {
 
       let receiptUploaded = false;
       let receiptWarning: string | undefined;
-      if (receiptFile) {
+      if (options?.receiptCompressionFailed) {
+        receiptWarning = 'Expense saved, but receipt photo upload failed.';
+      } else if (receiptFile || options?.compressedReceipt) {
         try {
-          const compressed = await compressReceiptImage(receiptFile);
-          const receiptPath = `${user.id}/${expenseId}.${compressed.extension}`;
-          const storageClient = (
-            supabase as unknown as {
-              storage?: {
-                from: (bucket: string) => {
-                  upload: (
-                    path: string,
-                    blob: Blob,
-                    options: { contentType: string }
-                  ) => Promise<{ error: unknown }>;
+          let compressed = options?.compressedReceipt ?? null;
+          if (!compressed && receiptFile) {
+            const { compressReceiptImage } = await import('../../lib/receiptImage');
+            compressed = await compressReceiptImage(receiptFile);
+          }
+          if (compressed) {
+            const receiptPath = `${user.id}/${expenseId}.${compressed.extension}`;
+            const storageClient = (
+              supabase as unknown as {
+                storage?: {
+                  from: (bucket: string) => {
+                    upload: (
+                      path: string,
+                      blob: Blob,
+                      options: { contentType: string }
+                    ) => Promise<{ error: unknown }>;
+                  };
                 };
-              };
+              }
+            ).storage;
+            if (storageClient) {
+              const { error: uploadError } = await storageClient
+                .from('receipts')
+                .upload(receiptPath, compressed.blob, { contentType: compressed.contentType });
+              if (uploadError) {
+                throw uploadError;
+              }
+              const { error: attachError } = await db.rpc('attach_expense_receipt', {
+                p_expense_id: expenseId,
+                p_receipt_path: receiptPath,
+              });
+              if (attachError) {
+                throw attachError;
+              }
+              receiptUploaded = true;
             }
-          ).storage;
-          if (storageClient) {
-            const { error: uploadError } = await storageClient
-              .from('receipts')
-              .upload(receiptPath, compressed.blob, { contentType: compressed.contentType });
-            if (uploadError) {
-              throw uploadError;
-            }
-            const { error: attachError } = await db.rpc('attach_expense_receipt', {
-              p_expense_id: expenseId,
-              p_receipt_path: receiptPath,
-            });
-            if (attachError) {
-              throw attachError;
-            }
-            receiptUploaded = true;
           }
         } catch {
           receiptWarning = 'Expense saved, but receipt photo upload failed.';
@@ -1510,289 +1593,63 @@ export function AddExpensePage() {
     return map;
   }, [availableProfiles, participants, payers]);
 
+  const handleConfirmModalClose = useCallback(() => setShowConfirmModal(false), []);
+
   const renderConfirmModal = () =>
     showConfirmModal && (
-      <SheetDialog title="Confirm expense submission" onClose={() => setShowConfirmModal(false)}>
-        <div className="space-y-4 p-5">
-          <h2 className="text-primary text-lg font-bold">Confirm expense</h2>
-          <div className="space-y-2.5 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-muted text-xs">Title</span>
-              <span className="text-primary text-sm font-semibold">{title.trim()}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted text-xs">Total Amount</span>
-              <span className="text-primary text-base font-bold tabular-nums">
-                {formatINR(effectiveTotalPaise)}
-              </span>
-            </div>
-            {splitMethod === 'itemized' && itemizedComputation.result && (
-              <div className="border-app space-y-1 border-t pt-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-muted">Items subtotal</span>
-                  <span className="text-secondary tabular-nums">
-                    {formatINR(itemizedComputation.result.itemSubtotalPaise)}
-                  </span>
-                </div>
-                {itemizedComputation.result.discountPaise > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted">Discount</span>
-                    <span className="text-[rgb(var(--color-positive))] tabular-nums">
-                      -{formatINR(itemizedComputation.result.discountPaise)}
-                    </span>
-                  </div>
-                )}
-                {itemizedComputation.result.taxPaise > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted">Tax / GST</span>
-                    <span className="text-secondary tabular-nums">
-                      +{formatINR(itemizedComputation.result.taxPaise)}
-                    </span>
-                  </div>
-                )}
-                {itemizedComputation.result.tipPaise > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted">Tip / Service Charge</span>
-                    <span className="text-secondary tabular-nums">
-                      +{formatINR(itemizedComputation.result.tipPaise)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="border-app space-y-1 border-t pt-2">
-              <span className="text-muted block text-xs">Paid by</span>
-              {confirmModalPayers.map((payer) => (
-                <div key={payer.userId} className="flex items-center justify-between text-xs">
-                  <span className="text-primary font-medium">
-                    {profileLookup.get(payer.userId)?.display_name ?? payer.userId}
-                  </span>
-                  <span className="text-secondary font-semibold tabular-nums">
-                    {formatINR(payer.amountPaise)}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="border-app flex items-center justify-between border-t pt-2">
-              <span className="text-muted text-xs">Your Share</span>
-              <span className="text-primary text-sm font-semibold tabular-nums">
-                {formatINR(allocations?.find((a) => a.userId === user?.id)?.amountPaise ?? 0)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted text-xs">Split Method</span>
-              <span className="text-secondary text-xs font-medium uppercase">{splitMethod}</span>
-            </div>
-          </div>
-
-          <p className="text-muted text-xs">
-            {participants.some((p) => p.userId !== user?.id)
-              ? 'This expense will be created in pending approval state. Other participants must review and approve their shares before it affects confirmed balances.'
-              : 'You are the sole participant. This expense will be confirmed immediately.'}
-          </p>
-
-          {/* Receipt Photo Attachment */}
-          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="expense-confirm-receipt-input"
-                className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
-              >
-                <Camera size={16} className="text-[rgb(var(--color-accent))]" />
-                <span>Attach receipt</span>
-              </label>
-              <input
-                id="expense-confirm-receipt-input"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleReceiptFileChange}
-                className="sr-only"
-              />
-              {receiptFile ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReceiptFile(null);
-                    setReceiptError(null);
-                  }}
-                  className="text-muted text-xs hover:underline"
-                >
-                  Remove
-                </button>
-              ) : (
-                <label
-                  htmlFor="expense-confirm-receipt-input"
-                  className="chip cursor-pointer text-xs font-medium"
-                >
-                  Choose image
-                </label>
-              )}
-            </div>
-            {receiptFile && (
-              <div className="mt-2 flex items-center gap-2.5">
-                {receiptPreviewUrl && (
-                  <img
-                    src={receiptPreviewUrl}
-                    alt="Receipt preview"
-                    className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
-                  <p className="text-muted text-[11px]">
-                    {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Compressed on save
-                  </p>
-                </div>
-                <span className="badge-positive rounded-full px-2 py-0.5 text-[11px] font-medium">
-                  Ready
-                </span>
-              </div>
-            )}
-            {receiptError && (
-              <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
-            )}
-          </div>
-
-          {/* Recurring Expense Toggle */}
-          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-primary flex items-center gap-2 text-sm font-medium">
-                <Repeat size={16} className="text-[rgb(var(--color-accent))]" />
-                Repeat bill
-              </span>
-              <input
-                type="checkbox"
-                checked={repeatEnabled}
-                onChange={(e) => setRepeatEnabled(e.target.checked)}
-                aria-label="Repeat bill"
-              />
-            </label>
-            {repeatEnabled && (
-              <div className="mt-3 space-y-2">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {RECURRING_FREQUENCIES.map((freq) => (
-                    <button
-                      key={freq.value}
-                      type="button"
-                      onClick={() => setRepeatFrequency(freq.value)}
-                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
-                        repeatFrequency === freq.value
-                          ? 'bg-[rgb(var(--color-accent))] text-white'
-                          : 'bg-tertiary text-secondary'
-                      }`}
-                    >
-                      {freq.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-muted text-[11px]">
-                  Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {error && <ErrorMessage message={error} />}
-
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowConfirmModal(false)}
-              className="btn-secondary flex-1"
-              disabled={saving}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const saved = await handleSave();
-                if (saved) setShowConfirmModal(false);
-              }}
-              className="btn-primary inline-flex flex-1 items-center justify-center gap-2"
-              disabled={saving}
-            >
-              {saving ? <Spinner size={16} /> : null}
-              Confirm & Submit
-            </button>
-          </div>
-        </div>
-      </SheetDialog>
+      <Suspense fallback={null}>
+        <ExpenseConfirmModal
+          title={title.trim()}
+          effectiveTotalPaise={effectiveTotalPaise}
+          splitMethod={splitMethod}
+          itemizedResult={itemizedComputation.result}
+          payers={confirmModalPayers.map((payer) => ({
+            userId: payer.userId,
+            displayName: profileLookup.get(payer.userId)?.display_name ?? payer.userId,
+            amountPaise: payer.amountPaise,
+          }))}
+          userSharePaise={allocations?.find((a) => a.userId === user?.id)?.amountPaise ?? 0}
+          hasOtherParticipants={participants.some((p) => p.userId !== user?.id)}
+          receiptFile={receiptFile}
+          receiptPreviewUrl={receiptPreviewUrl}
+          receiptError={receiptError}
+          onReceiptFileChange={handleReceiptFileChange}
+          onClearReceipt={() => {
+            setReceiptFile(null);
+            setReceiptError(null);
+          }}
+          repeatEnabled={repeatEnabled}
+          repeatFrequency={repeatFrequency}
+          nextRunDate={computeNextRunDate(expenseDate, repeatFrequency)}
+          onToggleRepeat={setRepeatEnabled}
+          onChangeRepeatFrequency={setRepeatFrequency}
+          saving={saving}
+          error={error}
+          onClose={handleConfirmModalClose}
+          onConfirm={async (options) => {
+            const saved = await handleSave(undefined, options);
+            if (saved) setShowConfirmModal(false);
+            return saved;
+          }}
+        />
+      </Suspense>
     );
 
   if (submissionSuccess) {
     return (
-      <div className="bg-app flex min-h-[100dvh] flex-col">
-        <PageHeader title="Expense submitted" />
-        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center p-6 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]">
-            <CheckCircle2 size={32} />
+      <Suspense
+        fallback={
+          <div className="bg-app flex min-h-[100dvh] items-center justify-center">
+            <Spinner />
           </div>
-          <h2 className="text-primary text-xl font-bold">
-            {submissionSuccess.isOfflineQueued ? 'Saved offline' : 'Expense submitted'}
-          </h2>
-          <p className="text-secondary mt-2 text-base font-semibold">
-            {submissionSuccess.title} — {formatINR(submissionSuccess.totalPaise)}
-          </p>
-          <p className="text-muted mt-1 text-sm">
-            Your share — {formatINR(submissionSuccess.userSharePaise)}
-          </p>
-          <div className="mt-4 inline-flex items-center justify-center gap-1.5 self-center rounded-full bg-[rgb(var(--color-pending)/0.15)] px-3 py-1 text-xs font-medium text-[rgb(var(--color-pending))]">
-            Status —{' '}
-            {submissionSuccess.isOfflineQueued
-              ? 'Queued on Device'
-              : submissionSuccess.isPendingApproval
-                ? 'Pending Approval'
-                : 'Confirmed'}
-          </div>
-          <p className="text-secondary mt-3 text-sm">
-            {submissionSuccess.isOfflineQueued
-              ? 'Stored safely on your device and will sync automatically when you reconnect.'
-              : submissionSuccess.isPendingApproval
-                ? 'Waiting for the other required participants to approve.'
-                : 'All required participants have approved this expense.'}
-          </p>
-          {submissionSuccess.receiptUploaded && (
-            <p className="mt-2 text-xs text-[rgb(var(--color-positive))]">
-              ✓ Receipt photo attached
-            </p>
-          )}
-          {submissionSuccess.receiptWarning && (
-            <p className="mt-2 text-xs text-[rgb(var(--color-pending))]">
-              {submissionSuccess.receiptWarning}
-            </p>
-          )}
-          {submissionSuccess.recurringScheduled && (
-            <p className="mt-2 text-xs text-[rgb(var(--color-positive))]">
-              ✓ Repeats {submissionSuccess.recurringScheduled.frequency} (next:{' '}
-              {submissionSuccess.recurringScheduled.nextRunDate})
-            </p>
-          )}
-          {submissionSuccess.recurringWarning && (
-            <p className="mt-2 text-xs text-[rgb(var(--color-pending))]">
-              {submissionSuccess.recurringWarning}
-            </p>
-          )}
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-            {!submissionSuccess.isOfflineQueued && (
-              <button
-                type="button"
-                onClick={() => navigate(`/expenses/${submissionSuccess.id}`, { replace: true })}
-                className="btn-primary w-full px-6 py-2.5 text-sm font-medium sm:w-auto"
-              >
-                View Expense
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate('/', { replace: true })}
-              className={`${submissionSuccess.isOfflineQueued ? 'btn-primary' : 'btn-secondary'} w-full px-6 py-2.5 text-sm font-medium sm:w-auto`}
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      </div>
+        }
+      >
+        <ExpenseSuccessView
+          submissionSuccess={submissionSuccess}
+          onViewExpense={(expenseId) => navigate(`/expenses/${expenseId}`, { replace: true })}
+          onDone={() => navigate('/', { replace: true })}
+        />
+      </Suspense>
     );
   }
 
@@ -1802,6 +1659,40 @@ export function AddExpensePage() {
       <div className="bg-app min-h-[100dvh]">
         <PageHeader title="Add expense" back />
         <div className="page-content space-y-5 pt-4">
+          {draftRestored && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] px-3 py-2 text-xs"
+            >
+              <span className="text-secondary">Draft restored from this session.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTitle('');
+                  setAmountStr('');
+                  setCategory('');
+                  setNotes('');
+                  setSplitMethod('equal');
+                  setRepeatEnabled(false);
+                  setDraftRestored(false);
+                  if (draftStorageKey && window.sessionStorage) {
+                    window.sessionStorage.removeItem(draftStorageKey);
+                  }
+                }}
+                className="font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
+              >
+                Discard
+              </button>
+            </div>
+          )}
+          {groupSwitchNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] px-3 py-2 text-xs text-[rgb(var(--color-pending))]"
+            >
+              {groupSwitchNotice}
+            </div>
+          )}
           {contactsError && (
             <ErrorMessage message={contactsError} retry={() => void loadContacts()} />
           )}
@@ -1830,7 +1721,7 @@ export function AddExpensePage() {
               <label htmlFor="expense-amount" className="text-muted block text-xs">
                 Amount (supports +, -, *, /, %)
               </label>
-              {renderNetImpactPill(netImpactPaise)}
+              <span aria-live="polite">{renderNetImpactPill(netImpactPaise)}</span>
             </div>
             <AmountExpressionInput
               id="expense-amount"
@@ -1871,6 +1762,7 @@ export function AddExpensePage() {
                 <button
                   key={qt.label}
                   type="button"
+                  aria-pressed={title === qt.label}
                   onClick={() => handleQuickTitle(qt)}
                   className={`chip transition-colors ${
                     title === qt.label
@@ -1892,7 +1784,7 @@ export function AddExpensePage() {
               <select
                 id="expense-group"
                 value={selectedGroupId ?? ''}
-                onChange={(e) => setSelectedGroupId(e.target.value || null)}
+                onChange={(e) => handleGroupSelectionChange(e.target.value || null)}
                 className="input"
               >
                 <option value="">Personal / Friends</option>
@@ -1907,6 +1799,7 @@ export function AddExpensePage() {
 
           <button
             type="button"
+            aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced(!showAdvanced)}
             className="text-muted flex items-center gap-2 text-sm"
           >
@@ -1920,11 +1813,12 @@ export function AddExpensePage() {
           {showAdvanced && (
             <div className="space-y-4">
               <div>
-                <label className="text-muted mb-1 block text-xs">
+                <label htmlFor="expense-date" className="text-muted mb-1 block text-xs">
                   <Calendar size={12} className="mr-1 inline" />
                   Date
                 </label>
                 <input
+                  id="expense-date"
                   type="date"
                   value={expenseDate}
                   onChange={(e) => setExpenseDate(e.target.value)}
@@ -1932,11 +1826,12 @@ export function AddExpensePage() {
                 />
               </div>
               <div>
-                <label className="text-muted mb-1 block text-xs">
+                <label htmlFor="expense-category" className="text-muted mb-1 block text-xs">
                   <Tag size={12} className="mr-1 inline" />
                   Category
                 </label>
                 <select
+                  id="expense-category"
                   value={category}
                   onChange={(e) => {
                     setCategory(e.target.value);
@@ -1953,11 +1848,12 @@ export function AddExpensePage() {
                 </select>
               </div>
               <div>
-                <label className="text-muted mb-1 block text-xs">
+                <label htmlFor="expense-notes" className="text-muted mb-1 block text-xs">
                   <StickyNote size={12} className="mr-1 inline" />
                   Notes
                 </label>
                 <textarea
+                  id="expense-notes"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   className="input"
@@ -2030,6 +1926,7 @@ export function AddExpensePage() {
                   <button
                     key={p.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => toggleParticipant(p)}
                     className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${selected ? 'bg-[rgb(var(--color-accent))] text-white' : 'bg-tertiary text-secondary'}`}
                   >
@@ -2042,7 +1939,7 @@ export function AddExpensePage() {
           </div>
 
           <div>
-            <label className="text-muted mb-2 block text-xs">Paid by</label>
+            <p className="text-muted mb-2 block text-xs">Paid by</p>
             <div className="flex flex-wrap gap-2">
               {availableProfiles.map((p) => {
                 const selected = payers.some((x) => x.userId === p.id);
@@ -2050,6 +1947,7 @@ export function AddExpensePage() {
                   <button
                     key={p.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => togglePayer(p)}
                     className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${selected ? 'bg-[rgb(var(--color-positive)/0.9)] text-white' : 'bg-tertiary text-secondary'}`}
                   >
@@ -2186,33 +2084,41 @@ export function AddExpensePage() {
               </span>
               <input
                 type="checkbox"
-                checked={repeatEnabled}
+                checked={repeatEnabled && splitMethod !== 'itemized'}
+                disabled={splitMethod === 'itemized'}
                 onChange={(e) => setRepeatEnabled(e.target.checked)}
                 aria-label="Repeat bill"
               />
             </label>
-            {repeatEnabled && (
-              <div className="mt-3 space-y-2">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {RECURRING_FREQUENCIES.map((freq) => (
-                    <button
-                      key={freq.value}
-                      type="button"
-                      onClick={() => setRepeatFrequency(freq.value)}
-                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
-                        repeatFrequency === freq.value
-                          ? 'bg-[rgb(var(--color-accent))] text-white'
-                          : 'bg-tertiary text-secondary'
-                      }`}
-                    >
-                      {freq.label}
-                    </button>
-                  ))}
+            {splitMethod === 'itemized' ? (
+              <p className="text-muted mt-2 text-[11px]">
+                Recurring schedules are not supported for itemized splits.
+              </p>
+            ) : (
+              repeatEnabled && (
+                <div className="mt-3 space-y-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {RECURRING_FREQUENCIES.map((freq) => (
+                      <button
+                        key={freq.value}
+                        type="button"
+                        aria-pressed={repeatFrequency === freq.value}
+                        onClick={() => setRepeatFrequency(freq.value)}
+                        className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                          repeatFrequency === freq.value
+                            ? 'bg-[rgb(var(--color-accent))] text-white'
+                            : 'bg-tertiary text-secondary'
+                        }`}
+                      >
+                        {freq.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-muted text-[11px]">
+                    Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
+                  </p>
                 </div>
-                <p className="text-muted text-[11px]">
-                  Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
-                </p>
-              </div>
+              )
             )}
           </div>
 
@@ -2291,10 +2197,9 @@ export function AddExpensePage() {
     allocationSum === effectiveTotalPaise &&
     payerMatchesEffective;
   const unequalCurrentSum = participants.reduce((sum, p) => sum + (p.amountPaise ?? 0), 0);
-  const pctCurrentSum = participants.reduce(
-    (sum, p) => sum + (Number.isFinite(p.percentage) ? (p.percentage ?? 0) : 0),
-    0
-  );
+  const pctCurrentSum = sumPercentagesDecimal(participants.map((p) => p.percentage ?? 0));
+  const pctMatches100 = new ExpenseDecimal(pctCurrentSum).minus(100).abs().lte('0.0001');
+  const pctRemaining = new ExpenseDecimal(100).minus(pctCurrentSum.toString()).toNumber();
 
   return (
     <div className="bg-app min-h-[100dvh]">
@@ -2331,6 +2236,7 @@ export function AddExpensePage() {
             <button
               key={m.value}
               type="button"
+              aria-pressed={splitMethod === m.value}
               onClick={() => setSplitMethod(m.value)}
               className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${splitMethod === m.value ? 'bg-[rgb(var(--color-accent))] text-white' : 'bg-tertiary text-secondary'}`}
             >
@@ -2399,6 +2305,7 @@ export function AddExpensePage() {
                   <input
                     type="number"
                     inputMode="decimal"
+                    aria-label={`Percentage for ${p.profile.display_name}`}
                     value={
                       p.percentage !== undefined && Number.isFinite(p.percentage)
                         ? p.percentage
@@ -2432,19 +2339,19 @@ export function AddExpensePage() {
               </div>
             ))}
             <div className="flex items-center justify-between pt-1">
-              {100 - pctCurrentSum > 0.001 ? (
+              {pctRemaining > 0.0001 ? (
                 <button
                   type="button"
                   onClick={handleAutoFillPercentage}
                   className="chip text-xs font-semibold text-[rgb(var(--color-accent))]"
                 >
-                  Auto-fill remaining ({(100 - pctCurrentSum).toFixed(1)}%)
+                  Auto-fill remaining ({pctRemaining.toFixed(1)}%)
                 </button>
               ) : (
                 <span />
               )}
               <p
-                className={`text-right text-xs tabular-nums ${Math.abs(pctCurrentSum - 100) < 0.01 ? 'text-[rgb(var(--color-positive))]' : 'text-[rgb(var(--color-negative))]'}`}
+                className={`text-right text-xs tabular-nums ${pctMatches100 ? 'text-[rgb(var(--color-positive))]' : 'text-[rgb(var(--color-negative))]'}`}
               >
                 {pctCurrentSum.toFixed(1)}% of 100%
               </p>
@@ -2582,408 +2489,39 @@ export function AddExpensePage() {
         )}
 
         {splitMethod === 'itemized' && (
-          <div className="space-y-3">
-            {/* Collapsible Smart Receipt Text Paste */}
-            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
-              <button
-                type="button"
-                onClick={() => setShowReceiptPaste((v) => !v)}
-                className="text-primary flex w-full items-center justify-between text-xs font-semibold"
-              >
-                <span className="flex items-center gap-1.5">
-                  <FileText size={14} className="text-[rgb(var(--color-accent))]" />
-                  Paste bill text
-                </span>
-                <ChevronDown
-                  size={14}
-                  className={`transition-transform ${showReceiptPaste ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {receiptParseFeedback && (
-                <p className="mt-1.5 text-xs text-[rgb(var(--color-positive))]">
-                  {receiptParseFeedback}
-                </p>
-              )}
-              {showReceiptPaste && (
-                <div className="mt-2.5 space-y-2">
-                  <textarea
-                    aria-label="Paste bill text"
-                    value={receiptPasteText}
-                    onChange={(e) => setReceiptPasteText(e.target.value)}
-                    rows={4}
-                    className="input text-xs"
-                    placeholder={'2x Paneer Tikka 480\nNaan 120\nDiscount 50\nGST 5%\nTip 40'}
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReceiptPasteText('');
-                        setReceiptParseFeedback(null);
-                      }}
-                      className="btn-secondary px-3 py-1.5 text-xs"
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleParseReceiptPaste}
-                      disabled={!receiptPasteText.trim()}
-                      className="btn-primary px-3 py-1.5 text-xs"
-                    >
-                      Parse bill
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-            {lineItems.map((item, idx) => {
-              const unitPaise = evaluateAmountExpression(item.unitPriceStr).paise ?? 0;
-              const itemTotalPaise = computeLineItemTotalPaise(unitPaise, item.quantity);
-              const itemAssignedSum = item.participants.reduce((s, p) => s + p.amountPaise, 0);
-              return (
-                <div key={item.id} className="card space-y-2">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={item.name}
-                      onChange={(e) => updateLineItem(item.id, { name: e.target.value })}
-                      className="input flex-1 text-sm"
-                      placeholder={`Item ${idx + 1}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        lineItems.length > 1 &&
-                        setLineItems((prev) => prev.filter((x) => x.id !== item.id))
-                      }
-                      disabled={lineItems.length <= 1}
-                      className="text-muted disabled:opacity-30"
-                      aria-label={`Remove item ${idx + 1}`}
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <p className="text-muted mb-1 text-xs">Unit price (₹)</p>
-                      <AmountExpressionInput
-                        compact
-                        className="text-sm"
-                        value={item.unitPriceStr}
-                        onChange={(val) => updateLineItem(item.id, { unitPriceStr: val })}
-                        aria-label={`Unit price for ${item.name || `item ${idx + 1}`}`}
-                        placeholder="0.00"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-muted mb-1 text-xs">Qty</p>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={item.quantityStr ?? String(item.quantity)}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          const parsed = parseFloat(raw);
-                          updateLineItem(item.id, {
-                            quantityStr: raw,
-                            quantity: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
-                          });
-                        }}
-                        className="input text-sm"
-                        min="0.01"
-                        step="any"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <p className="text-muted text-xs">Split this item with</p>
-                      {participants.length > 1 && (
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setLineItemAllParticipants(item.id, true)}
-                            className="text-xs font-medium text-[rgb(var(--color-accent))]"
-                          >
-                            All
-                          </button>
-                          {item.participants.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setLineItemAllParticipants(item.id, false)}
-                              className="text-muted text-xs"
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      {participants.map((participant) => {
-                        const allocation = item.participants.find(
-                          (entry) => entry.userId === participant.userId
-                        );
-                        return (
-                          <div key={participant.userId} className="flex items-center gap-2">
-                            <label className="text-primary flex flex-1 items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(allocation)}
-                                onChange={() =>
-                                  toggleLineItemParticipant(item.id, participant.userId)
-                                }
-                              />
-                              {participant.profile.display_name}
-                            </label>
-                            {allocation && (
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min="0"
-                                step="0.01"
-                                aria-label={`${participant.profile.display_name} share for ${item.name || `item ${idx + 1}`}`}
-                                value={
-                                  allocation.amountStr ??
-                                  (allocation.amountPaise > 0
-                                    ? (allocation.amountPaise / 100).toString()
-                                    : '')
-                                }
-                                onChange={(event) => {
-                                  const raw = event.target.value;
-                                  updateLineItemAllocation(
-                                    item.id,
-                                    participant.userId,
-                                    evaluateAmountExpression(raw).paise ?? 0,
-                                    raw
-                                  );
-                                }}
-                                className="input w-28 text-sm"
-                                placeholder="0.00"
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <p
-                      className={`mt-1 text-right text-xs tabular-nums ${
-                        itemTotalPaise > 0 && itemAssignedSum === itemTotalPaise
-                          ? 'text-[rgb(var(--color-positive))]'
-                          : 'text-muted'
-                      }`}
-                    >
-                      {formatINR(itemAssignedSum)} / {formatINR(itemTotalPaise)}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() =>
-                setLineItems((prev) => [
-                  ...prev,
-                  {
-                    id: crypto.randomUUID(),
-                    name: '',
-                    quantity: 1,
-                    unitPriceStr: '',
-                    participants: [],
-                  },
-                ])
-              }
-              className="btn-secondary w-full text-sm"
-            >
-              <Plus size={14} /> Add item
-            </button>
-
-            {/* Discount, Tax / GST, Tip / Service Charge */}
-            <div className="card space-y-3">
-              <p className="section-title">Discount, Tax & Tip</p>
-
-              <div>
-                <label htmlFor="itemized-discount" className="text-muted mb-1 block text-xs">
-                  Discount (₹)
-                </label>
-                <AmountExpressionInput
-                  id="itemized-discount"
-                  compact
-                  className="text-sm"
-                  value={discountStr}
-                  onChange={setDiscountStr}
-                  placeholder="0.00"
-                />
+          <Suspense
+            fallback={
+              <div className="card flex items-center justify-center py-8">
+                <Spinner />
               </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label htmlFor="itemized-tax" className="text-muted text-xs">
-                    Tax / GST ({taxMode === 'percent' ? '%' : '₹'})
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {taxMode === 'percent' &&
-                      QUICK_GST_PERCENTS.map((pct) => (
-                        <button
-                          key={pct}
-                          type="button"
-                          onClick={() => setTaxStr(String(pct))}
-                          className={`chip px-2 py-0.5 text-[11px] ${
-                            taxStr === String(pct)
-                              ? 'border-[rgb(var(--color-accent))] text-[rgb(var(--color-accent))]'
-                              : ''
-                          }`}
-                        >
-                          {pct}%
-                        </button>
-                      ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTaxMode((m) => (m === 'percent' ? 'paise' : 'percent'));
-                        setTaxStr('');
-                      }}
-                      className="chip px-2 py-0.5 text-[11px] font-semibold"
-                    >
-                      {taxMode === 'percent' ? 'Use ₹' : 'Use %'}
-                    </button>
-                  </div>
-                </div>
-                {taxMode === 'percent' ? (
-                  <div className="relative">
-                    <input
-                      id="itemized-tax"
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={taxStr}
-                      onChange={(e) => setTaxStr(e.target.value)}
-                      className="input pr-7 text-sm"
-                      placeholder="0"
-                    />
-                    <span className="text-muted absolute top-1/2 right-3 -translate-y-1/2 text-xs">
-                      %
-                    </span>
-                  </div>
-                ) : (
-                  <AmountExpressionInput
-                    id="itemized-tax"
-                    compact
-                    className="text-sm"
-                    value={taxStr}
-                    onChange={setTaxStr}
-                    placeholder="0.00"
-                  />
-                )}
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label htmlFor="itemized-tip" className="text-muted text-xs">
-                    Tip / Service Charge ({tipMode === 'percent' ? '%' : '₹'})
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTipMode((m) => (m === 'paise' ? 'percent' : 'paise'));
-                      setTipStr('');
-                    }}
-                    className="chip px-2 py-0.5 text-[11px] font-semibold"
-                  >
-                    {tipMode === 'paise' ? 'Use %' : 'Use ₹'}
-                  </button>
-                </div>
-                {tipMode === 'percent' ? (
-                  <div className="relative">
-                    <input
-                      id="itemized-tip"
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={tipStr}
-                      onChange={(e) => setTipStr(e.target.value)}
-                      className="input pr-7 text-sm"
-                      placeholder="0"
-                    />
-                    <span className="text-muted absolute top-1/2 right-3 -translate-y-1/2 text-xs">
-                      %
-                    </span>
-                  </div>
-                ) : (
-                  <AmountExpressionInput
-                    id="itemized-tip"
-                    compact
-                    className="text-sm"
-                    value={tipStr}
-                    onChange={setTipStr}
-                    placeholder="0.00"
-                  />
-                )}
-              </div>
-
-              <label className="text-secondary flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={applyTaxBeforeDiscount}
-                  onChange={(e) => setApplyTaxBeforeDiscount(e.target.checked)}
-                />
-                Tax before discount
-              </label>
-
-              {itemizedComputation.error && (
-                <p className="text-xs text-[rgb(var(--color-negative))]">
-                  {itemizedComputation.error}
-                </p>
-              )}
-
-              {itemizedComputation.result && (
-                <div className="border-app space-y-1 border-t pt-2.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted">Items subtotal</span>
-                    <span className="text-primary font-medium tabular-nums">
-                      {formatINR(itemizedComputation.result.itemSubtotalPaise)}
-                    </span>
-                  </div>
-                  {itemizedComputation.result.discountPaise > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-muted">Discount</span>
-                      <span className="font-medium text-[rgb(var(--color-positive))] tabular-nums">
-                        -{formatINR(itemizedComputation.result.discountPaise)}
-                      </span>
-                    </div>
-                  )}
-                  {itemizedComputation.result.taxPaise > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-muted">Tax / GST</span>
-                      <span className="text-primary font-medium tabular-nums">
-                        +{formatINR(itemizedComputation.result.taxPaise)}
-                      </span>
-                    </div>
-                  )}
-                  {itemizedComputation.result.tipPaise > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-muted">Tip / Service Charge</span>
-                      <span className="text-primary font-medium tabular-nums">
-                        +{formatINR(itemizedComputation.result.tipPaise)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="border-app flex justify-between border-t pt-1.5 text-sm font-bold">
-                    <span className="text-primary">Receipt total</span>
-                    <span className="text-primary tabular-nums">
-                      {formatINR(itemizedComputation.result.grandTotalPaise)}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+            }
+          >
+            <ItemizedSplitEditor
+              participants={participants}
+              lineItems={lineItems}
+              discountStr={discountStr}
+              taxStr={taxStr}
+              taxMode={taxMode}
+              tipStr={tipStr}
+              tipMode={tipMode}
+              applyTaxBeforeDiscount={applyTaxBeforeDiscount}
+              itemizedResult={itemizedComputation.result}
+              itemizedError={itemizedComputation.error}
+              computeLineItemTotalPaise={computeLineItemTotalPaise}
+              formatPaiseForInput={formatPaiseForInput}
+              onSetLineItems={setLineItems}
+              onUpdateLineItem={updateLineItem}
+              onToggleLineItemParticipant={toggleLineItemParticipant}
+              onSetLineItemAllParticipants={setLineItemAllParticipants}
+              onUpdateLineItemAllocation={updateLineItemAllocation}
+              onChangeDiscountStr={setDiscountStr}
+              onChangeTaxStr={setTaxStr}
+              onChangeTaxMode={setTaxMode}
+              onChangeTipStr={setTipStr}
+              onChangeTipMode={setTipMode}
+              onChangeApplyTaxBeforeDiscount={setApplyTaxBeforeDiscount}
+            />
+          </Suspense>
         )}
 
         {allocations && (

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   dbFrom: vi.fn(),
+  storageFrom: vi.fn(),
   user: { id: 'owner-user' },
 }));
 
@@ -15,9 +16,21 @@ vi.mock('../../context/AuthContext', () => ({
 }));
 
 vi.mock('../../lib/supabase', () => ({
-  supabase: { from: mocks.from },
+  supabase: { from: mocks.from, storage: { from: mocks.storageFrom } },
   db: { rpc: mocks.rpc, from: mocks.dbFrom },
 }));
+
+vi.mock('../../lib/receiptImage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/receiptImage')>();
+  return {
+    ...actual,
+    compressReceiptImage: vi.fn().mockResolvedValue({
+      blob: new Blob(['webp'], { type: 'image/webp' }),
+      contentType: 'image/webp',
+      extension: 'webp',
+    }),
+  };
+});
 
 const expense = {
   id: 'expense-1',
@@ -301,6 +314,75 @@ describe('EditExpensePage atomic updates', () => {
           ],
         })
       )
+    );
+  });
+
+  it('auto-fills remaining percentage and supports attaching/detaching receipt photos', async () => {
+    const uploadMock = vi.fn().mockResolvedValue({ error: null });
+    const removeMock = vi.fn().mockResolvedValue({ error: null });
+    const createSignedUrlMock = vi
+      .fn()
+      .mockResolvedValue({ data: { signedUrl: 'https://signed.example/r.webp' }, error: null });
+    mocks.storageFrom.mockReturnValue({
+      upload: uploadMock,
+      remove: removeMock,
+      createSignedUrl: createSignedUrlMock,
+    });
+
+    const withReceipt = { ...expense, receipt_url: 'owner-user/expense-1.webp' };
+    mocks.from.mockImplementation(() => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.in = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: withReceipt, error: null });
+      return builder;
+    });
+    mocks.rpc.mockResolvedValue({ data: 'expense-1', error: null });
+
+    const { unmount } = renderPage();
+    expect(await screen.findByText('Receipt photo attached')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit payers & split/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Percentages' }));
+    fireEvent.change(screen.getByLabelText('Percentage for You'), { target: { value: '35' } });
+    fireEvent.click(screen.getByRole('button', { name: /Auto-fill remaining \(65\.0%\)/i }));
+    expect((screen.getByLabelText('Percentage for friend-user') as HTMLInputElement).value).toBe(
+      '65'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove receipt' }));
+    expect(screen.getByText(/Receipt photo will be removed when you save/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('detach_expense_receipt', {
+        p_expense_id: 'expense-1',
+      })
+    );
+    expect(removeMock).toHaveBeenCalledWith(['owner-user/expense-1.webp']);
+    unmount();
+
+    mocks.rpc.mockClear().mockResolvedValue({ data: 'expense-1', error: null });
+    renderPage();
+    await screen.findByDisplayValue('Dinner');
+    const fileInput = screen.getByLabelText('Receipt photo') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['png'], 'new-receipt.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByText('new-receipt.png')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith('attach_expense_receipt', {
+        p_expense_id: 'expense-1',
+        p_receipt_path: 'owner-user/expense-1.webp',
+      })
+    );
+    expect(uploadMock).toHaveBeenCalledWith(
+      'owner-user/expense-1.webp',
+      expect.any(Blob),
+      expect.objectContaining({ contentType: 'image/webp', upsert: true })
     );
   });
 });

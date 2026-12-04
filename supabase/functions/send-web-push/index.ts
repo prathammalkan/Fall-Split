@@ -27,6 +27,12 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
 };
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:notifications@fallsplit.app';
+const MAX_REQUEST_BODY_BYTES = 16384;
+const PUSH_FETCH_TIMEOUT_MS = 5000;
+const MAX_SUBSCRIPTIONS_PER_USER = 10;
+const TEST_PUSH_COOLDOWN_MS = 5000;
+
+const testPushLastSentAt = new Map<string, number>();
 
 interface PushSubscriptionRow {
   id: string;
@@ -65,11 +71,71 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://fall-split.vercel.app',
-  'http://localhost:5173',
-  'http://127.0.0.1:4173',
-];
+const DEFAULT_ALLOWED_ORIGINS = ['https://fall-split.vercel.app'];
+const LOCAL_DEV_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:4173'];
+
+/**
+ * Validate Web Push subscription endpoint URLs to block SSRF into loopback,
+ * private networks, link-local metadata endpoints, non-443 ports, and userinfo.
+ */
+function isSafePushEndpoint(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+
+  if (url.protocol !== 'https:') return false;
+  if (url.username !== '' || url.password !== '') return false;
+  if (url.port !== '' && url.port !== '443') return false;
+
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return false;
+  }
+
+  // Reject IPv6 literals ([::1], [fe80:...], [fc..]/[fd..], [::ffff:...], etc.)
+  if (host.startsWith('[') || host.includes(':')) {
+    return false;
+  }
+
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 192 && b === 0 && c === 0) ||
+      (a === 192 && b === 0 && c === 2) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224
+    ) {
+      return false;
+    }
+  } else if (!host.includes('.')) {
+    return false;
+  }
+
+  return true;
+}
 
 function resolveCorsHeaders(req: Request): Record<string, string> | null {
   const origin = req.headers.get('Origin');
@@ -84,7 +150,12 @@ function resolveCorsHeaders(req: Request): Record<string, string> | null {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-  const allowed = new Set([...DEFAULT_ALLOWED_ORIGINS, ...extraOrigins]);
+  const isHostedDeployment = Boolean(Deno.env.get('DENO_DEPLOYMENT_ID'));
+  const allowed = new Set([
+    ...DEFAULT_ALLOWED_ORIGINS,
+    ...(isHostedDeployment ? [] : LOCAL_DEV_ALLOWED_ORIGINS),
+    ...extraOrigins,
+  ]);
   if (!allowed.has(origin)) {
     return null;
   }
@@ -198,13 +269,15 @@ async function deliverToSubscriptions(params: {
   const { data: subscriptions, error: subError } = await adminClient
     .from('push_subscriptions')
     .select('id, endpoint, p256dh, auth')
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .order('last_used_at', { ascending: false, nullsFirst: false })
+    .limit(MAX_SUBSCRIPTIONS_PER_USER);
 
   if (subError) {
     throw new Error(`Failed to fetch push subscriptions: ${subError.message}`);
   }
 
-  const rows = (subscriptions ?? []) as PushSubscriptionRow[];
+  const rows = ((subscriptions ?? []) as PushSubscriptionRow[]).slice(0, MAX_SUBSCRIPTIONS_PER_USER);
   if (rows.length === 0) {
     return { sent: 0, failed: 0, removed: 0, total: 0 };
   }
@@ -217,11 +290,11 @@ async function deliverToSubscriptions(params: {
   await Promise.all(
     rows.map(async (sub) => {
       try {
-        const endpointUrl = new URL(sub.endpoint);
-        if (endpointUrl.protocol !== 'https:') {
+        if (!isSafePushEndpoint(sub.endpoint)) {
           failed++;
           return;
         }
+        const endpointUrl = new URL(sub.endpoint);
 
         const [jwt, encryptedBody] = await Promise.all([
           createVapidJwt({
@@ -246,6 +319,8 @@ async function deliverToSubscriptions(params: {
             Urgency: 'high',
           },
           body: encryptedBody,
+          redirect: 'error',
+          signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
         });
         await pushResponse.body?.cancel().catch(() => {});
 
@@ -348,9 +423,22 @@ serve(async (req: Request) => {
       authenticatedUserId = user.id;
     }
 
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader !== null) {
+      const declaredLength = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BODY_BYTES) {
+        return jsonResponse({ error: 'Payload too large' }, 413, responseHeaders);
+      }
+    }
+
+    const rawText = await req.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_REQUEST_BODY_BYTES) {
+      return jsonResponse({ error: 'Payload too large' }, 413, responseHeaders);
+    }
+
     let rawBody: unknown;
     try {
-      rawBody = await req.json();
+      rawBody = JSON.parse(rawText);
     } catch {
       return jsonResponse({ error: 'Invalid JSON body' }, 400, responseHeaders);
     }
@@ -384,6 +472,33 @@ serve(async (req: Request) => {
           responseHeaders
         );
       }
+
+      const { data: callerProfile, error: callerProfileError } = await adminClient
+        .from('profiles')
+        .select('id, deleted_at')
+        .eq('id', authenticatedUserId)
+        .maybeSingle();
+
+      if (callerProfileError) {
+        return jsonResponse({ error: 'Failed to verify account status' }, 500, responseHeaders);
+      }
+      if (!callerProfile || callerProfile.deleted_at) {
+        return jsonResponse({ error: 'Account is deactivated' }, 403, responseHeaders);
+      }
+
+      const nowMs = Date.now();
+      const lastSentMs = testPushLastSentAt.get(authenticatedUserId) ?? 0;
+      if (nowMs - lastSentMs < TEST_PUSH_COOLDOWN_MS) {
+        return jsonResponse(
+          { error: 'Please wait a few seconds before sending another test notification' },
+          429,
+          {
+            ...responseHeaders,
+            'Retry-After': String(Math.ceil((TEST_PUSH_COOLDOWN_MS - (nowMs - lastSentMs)) / 1000)),
+          }
+        );
+      }
+      testPushLastSentAt.set(authenticatedUserId, nowMs);
 
       const result = await deliverToSubscriptions({
         adminClient,

@@ -150,7 +150,7 @@ describe('ProfilePage', () => {
       </MemoryRouter>
     );
     await userEvent.setup().click(screen.getByRole('button', { name: 'Edit profile' }));
-    expect(screen.getByDisplayValue('Loaded profile')).toBeTruthy();
+    expect(await screen.findByDisplayValue('Loaded profile')).toBeTruthy();
   });
 
   it('1. Profile save succeeds with valid editable fields and converts empty upi_id/bio to null', async () => {
@@ -167,7 +167,7 @@ describe('ProfilePage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
 
-    const usernameInput = screen.getByLabelText('Username');
+    const usernameInput = await screen.findByLabelText('Username');
     await user.clear(usernameInput);
     await user.type(usernameInput, 'karma7');
 
@@ -207,7 +207,7 @@ describe('ProfilePage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
 
-    const usernameInput = screen.getByLabelText('Username');
+    const usernameInput = await screen.findByLabelText('Username');
     await user.clear(usernameInput);
     await user.type(usernameInput, 'taken_user');
 
@@ -240,7 +240,7 @@ describe('ProfilePage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain(
@@ -262,7 +262,7 @@ describe('ProfilePage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain(
@@ -285,7 +285,7 @@ describe('ProfilePage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
-    const saveButton = screen.getByRole('button', { name: 'Save changes' });
+    const saveButton = await screen.findByRole('button', { name: 'Save changes' });
     await user.click(saveButton);
 
     await waitFor(() => {
@@ -308,7 +308,7 @@ describe('ProfilePage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
 
-    const usernameInput = screen.getByLabelText('Username') as HTMLInputElement;
+    const usernameInput = (await screen.findByLabelText('Username')) as HTMLInputElement;
     await user.clear(usernameInput);
     await user.type(usernameInput, 'new_unsaved_name');
     expect(usernameInput.value).toBe('new_unsaved_name');
@@ -318,7 +318,9 @@ describe('ProfilePage', () => {
 
     // Re-enter edit mode: original value restored
     await user.click(screen.getByRole('button', { name: 'Edit profile' }));
-    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('karmamusic4462');
+    expect(((await screen.findByLabelText('Username')) as HTMLInputElement).value).toBe(
+      'karmamusic4462'
+    );
   });
 
   it('7. Renders Notifications & Web Push card safely even with minimal db.from mock', () => {
@@ -532,7 +534,7 @@ describe('ProfilePage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       'https://demo-project.supabase.co/functions/v1/send-web-push',
-      { method: 'GET' }
+      expect.objectContaining({ method: 'GET' })
     );
     expect(screen.getByText('Active')).toBeTruthy();
 

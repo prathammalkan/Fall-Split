@@ -18,7 +18,7 @@ export default defineConfig({
         sourcemap: false,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
       },
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icons/*.png'],
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icons/*.png', 'screenshots/*.png'],
       manifest: {
         id: '/',
         name: 'Fall Split',
@@ -63,6 +63,12 @@ export default defineConfig({
           { src: '/icons/icon-144x144.png', sizes: '144x144', type: 'image/png' },
           { src: '/icons/icon-152x152.png', sizes: '152x152', type: 'image/png' },
           { src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          {
+            src: '/icons/icon-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
           { src: '/icons/icon-384x384.png', sizes: '384x384', type: 'image/png' },
           { src: '/icons/icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
           {
@@ -70,6 +76,30 @@ export default defineConfig({
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
+          },
+        ],
+        share_target: {
+          action: '/expenses/new',
+          method: 'GET',
+          params: {
+            title: 'title',
+            text: 'notes',
+          },
+        },
+        screenshots: [
+          {
+            src: '/screenshots/desktop-home.png',
+            sizes: '1280x720',
+            type: 'image/png',
+            form_factor: 'wide',
+            label: 'Fall Split desktop home balances and recent expenses',
+          },
+          {
+            src: '/screenshots/mobile-home.png',
+            sizes: '390x844',
+            type: 'image/png',
+            form_factor: 'narrow',
+            label: 'Fall Split mobile home balances and quick split view',
           },
         ],
       },
@@ -88,24 +118,31 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        // manualChunks must be a function in Vite 8 / rolldown
-        manualChunks(id) {
-          if (
-            /[\\/]node_modules[\\/](react|react-dom|react-router-dom|react-router|scheduler)[\\/]/.test(
-              id
-            )
-          ) {
-            return 'vendor';
-          }
-          if (id.includes('node_modules/@supabase')) {
-            return 'supabase';
-          }
-          if (id.includes('node_modules/decimal.js')) {
-            return 'math';
-          }
-          if (id.includes('node_modules/react-hook-form') || id.includes('node_modules/zod') || id.includes('node_modules/@hookform')) {
-            return 'forms';
-          }
+        // Use rolldown native codeSplitting groups with explicit priorities so
+        // React runtime stays in 'vendor' and lazy-loaded 'forms' is not preloaded.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router-dom|react-router|scheduler)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'supabase',
+              test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+              priority: 15,
+            },
+            {
+              name: 'math',
+              test: /[\\/]node_modules[\\/]decimal\.js[\\/]/,
+              priority: 15,
+            },
+            {
+              name: 'forms',
+              test: /[\\/]node_modules[\\/](react-hook-form|zod|@hookform)[\\/]/,
+              priority: 10,
+            },
+          ],
         },
       },
     },

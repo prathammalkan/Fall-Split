@@ -325,7 +325,7 @@ describe('webPushCrypto (RFC 8291 / RFC 8292)', () => {
     expect(computePushUrl('settlement_confirmed', {})).toBe('/settlements');
     expect(computePushUrl('settlement_rejected', { friend_id: 'usr-1' })).toBe('/settlements');
 
-    expect(computePushUrl('friend_request', { sender_id: 'usr-2' })).toBe('/friends/usr-2');
+    expect(computePushUrl('friend_request', { sender_id: 'usr-2' })).toBe('/friends');
     expect(computePushUrl('friend_accepted', { friend_id: 'usr-3' })).toBe('/friends/usr-3');
     expect(computePushUrl('friend_accepted', {})).toBe('/notifications');
 
@@ -337,7 +337,8 @@ describe('webPushCrypto (RFC 8291 / RFC 8292)', () => {
 
     // Unsafe IDs must never inject paths, protocols, or query strings
     expect(computePushUrl('expense_added', { expense_id: '../admin' })).toBe('/notifications');
-    expect(computePushUrl('friend_request', { friend_id: '//evil.com' })).toBe('/notifications');
+    expect(computePushUrl('friend_request', { friend_id: '//evil.com' })).toBe('/friends');
+    expect(computePushUrl('friend_accepted', { friend_id: '//evil.com' })).toBe('/notifications');
     expect(computePushUrl('expense_updated', { expense_id: 'abc?x=1' })).toBe('/notifications');
   });
 });

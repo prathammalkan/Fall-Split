@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExpenseDetailPage } from './ExpenseDetailPage';
 
@@ -65,11 +65,24 @@ const expenseData = {
   ],
 };
 
+function NewExpenseDuplicateEcho() {
+  const location = useLocation();
+  const dup = (
+    location.state as { duplicateFrom?: { title?: string; amountPaise?: number } } | null
+  )?.duplicateFrom;
+  return (
+    <p>
+      Duplicating: {dup?.title} ({dup?.amountPaise})
+    </p>
+  );
+}
+
 function renderPage(initialEntry = '/expenses/expense-1') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/expenses/:expenseId" element={<ExpenseDetailPage />} />
+        <Route path="/expenses/new" element={<NewExpenseDuplicateEcho />} />
         <Route path="/groups/:groupId" element={<p>Group details screen</p>} />
         <Route path="/activity" element={<p>Activity screen</p>} />
       </Routes>
@@ -459,5 +472,74 @@ describe('ExpenseDetailPage owner-only deletion', () => {
     expect(await screen.findByText('update_with_approval_invalidation')).toBeTruthy();
     expect(screen.getByText('₹2,000.00 → ₹2,500.00')).toBeTruthy();
     expect(screen.getByText('Dinner → Dinner at Taj')).toBeTruthy();
+  });
+
+  it('renders itemized breakdown with allocations and navigates with duplicateFrom on Split again', async () => {
+    const itemizedExpense = {
+      ...expenseData,
+      split_method: 'itemized',
+      amount_paise: 10500,
+    };
+    const itemizedRows = [
+      {
+        id: 'item-1',
+        name: 'Truffle Pasta',
+        quantity: 2,
+        unit_price_paise: 5000,
+        total_paise: 10000,
+        item_type: 'item',
+        sort_order: 0,
+        allocations: [
+          { user_id: 'owner-user', amount_paise: 5000 },
+          { user_id: 'friend-bob', amount_paise: 5000 },
+        ],
+      },
+      {
+        id: 'item-2',
+        name: 'Discount',
+        quantity: 1,
+        unit_price_paise: -500,
+        total_paise: -500,
+        item_type: 'discount',
+        sort_order: 1,
+        allocations: [],
+      },
+      {
+        id: 'item-3',
+        name: 'GST 5%',
+        quantity: 1,
+        unit_price_paise: 1000,
+        total_paise: 1000,
+        item_type: 'tax',
+        sort_order: 2,
+        allocations: [],
+      },
+    ];
+
+    mocks.from.mockImplementation((table: string) => {
+      const builder: Record<string, unknown> = {};
+      builder.select = vi.fn(() => builder);
+      builder.eq = vi.fn(() => builder);
+      builder.neq = vi.fn(() => builder);
+      builder.single = vi.fn().mockResolvedValue({ data: itemizedExpense, error: null });
+      builder.then = (resolve: (value: unknown) => unknown) => {
+        if (table === 'expense_items') {
+          return Promise.resolve({ data: itemizedRows, error: null }).then(resolve);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      };
+      return builder;
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Itemized breakdown')).toBeTruthy();
+    expect(screen.getByText('Truffle Pasta')).toBeTruthy();
+    expect(screen.getByText('2 × ₹50.00')).toBeTruthy();
+    expect(screen.getByText('-₹5.00')).toBeTruthy();
+    expect(screen.getByText('Owner Alice: ₹50.00 · Friend Bob: ₹50.00')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Split again' }));
+    expect(await screen.findByText('Duplicating: Dinner at Taj (10500)')).toBeTruthy();
   });
 });

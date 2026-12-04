@@ -116,6 +116,46 @@ describe('receiptParser', () => {
     expect(res.tipPaise).toBe(7000); // 3000 service charge + 4000 tip
     expect(res.taxPercent).toBe(5);
     expect(res.taxPaise).toBe(3000);
+    expect(res.roundOffPaise).toBeNull();
     expect(res.grandTotalPaise).toBe(70000);
+  });
+
+  it('supports percentage discounts (Discount 10% and 10% OFF) using Decimal precision', () => {
+    const discountPct = parseReceiptText(
+      ['Pasta 333.35', 'Coffee 166.65', 'Discount 10%', 'Total 450.00'].join('\n')
+    );
+    expect(discountPct.itemSubtotalPaise).toBe(50000);
+    expect(discountPct.discountPaise).toBe(5000);
+    expect(discountPct.grandTotalPaise).toBe(45000);
+
+    const offPct = parseReceiptText(['Biryani 400', '10% OFF', 'Total 360'].join('\n'));
+    expect(offPct.itemSubtotalPaise).toBe(40000);
+    expect(offPct.discountPaise).toBe(4000);
+    expect(offPct.grandTotalPaise).toBe(36000);
+  });
+
+  it('parses negative and positive Round Off / Rounding adjustments for reconciliation', () => {
+    const negRound = parseReceiptText(
+      ['Dosa 100.40', 'Round off -0.40', 'Grand Total 100.00'].join('\n')
+    );
+    expect(negRound.items).toHaveLength(1);
+    expect(negRound.itemSubtotalPaise).toBe(10040);
+    expect(negRound.roundOffPaise).toBe(-40);
+    expect(negRound.grandTotalPaise).toBe(10000);
+    expect(negRound.itemSubtotalPaise + (negRound.roundOffPaise ?? 0)).toBe(
+      negRound.grandTotalPaise
+    );
+
+    const posRound = parseReceiptText(['Idli 99.50', 'Rounding +0.50', 'Total 100.00'].join('\n'));
+    expect(posRound.items).toHaveLength(1);
+    expect(posRound.roundOffPaise).toBe(50);
+    expect(posRound.itemSubtotalPaise + (posRound.roundOffPaise ?? 0)).toBe(
+      posRound.grandTotalPaise
+    );
+  });
+
+  it('sums decimal tax percentages without IEEE-754 float drift', () => {
+    const res = parseReceiptText(['Thali 1000', 'CGST 1.1%', 'SGST 2.2%'].join('\n'));
+    expect(res.taxPercent).toBe(3.3);
   });
 });

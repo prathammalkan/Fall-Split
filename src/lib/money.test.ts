@@ -65,6 +65,21 @@ describe('formatINRCompact', () => {
     expect(formatINRCompact(-200000)).toBe('-₹2.0K');
     expect(formatINRCompact(-10000000)).toBe('-₹1.0L');
   });
+
+  it('promotes boundary values that would round to 100.0K or 100.0L into L and Cr tiers', () => {
+    // Sub-1000 rupee values stay formatted as exact rupees
+    expect(formatINRCompact(99940)).toBe('₹999.40');
+    expect(formatINRCompact(99950)).toBe('₹999.50');
+    // 99,940 rupees -> ₹99.9K; 99,950 rupees -> promotes to ₹1.0L (not ₹100.0K)
+    expect(formatINRCompact(9_994_000)).toBe('₹99.9K');
+    expect(formatINRCompact(9_995_000)).toBe('₹1.0L');
+    expect(formatINRCompact(9_999_990)).toBe('₹1.0L');
+    expect(formatINRCompact(-9_999_990)).toBe('-₹1.0L');
+    // 99,94,000 rupees -> ₹99.9L; 99,95,000 rupees -> promotes to ₹1.0Cr (not ₹100.0L)
+    expect(formatINRCompact(999_400_000)).toBe('₹99.9L');
+    expect(formatINRCompact(999_500_000)).toBe('₹1.0Cr');
+    expect(formatINRCompact(-1_000_000_000)).toBe('-₹1.0Cr');
+  });
 });
 
 describe('parseINR', () => {
@@ -113,6 +128,16 @@ describe('parseINR', () => {
 
   it('handles single decimal', () => {
     expect(parseINR('10.5')).toBe(1050);
+  });
+
+  it('supports leading-dot and trailing-dot amounts consistently', () => {
+    expect(parseINR('.5')).toBe(50);
+    expect(parseINR('.50')).toBe(50);
+    expect(parseINR('₹.50')).toBe(50);
+    expect(parseINR('100.')).toBe(10000);
+    expect(parseINR('1,000.')).toBe(100000);
+    expect(parseINR('-.50')).toBeNull();
+    expect(parseINR('.')).toBeNull();
   });
 
   it('returns null for three decimal places', () => {
@@ -207,6 +232,43 @@ describe('evaluateAmountExpression', () => {
     });
     expect(evaluateAmountExpression('100 + 2 * 10%')).toEqual({
       paise: 10020,
+      isExpression: true,
+    });
+    // parenthesized percentages & leading/trailing dots
+    expect(evaluateAmountExpression('100 + (18%)')).toEqual({
+      paise: 11800,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 - (18%)')).toEqual({
+      paise: 8200,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 + (10% + 8%)')).toEqual({
+      paise: 11800,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('(18%) * 2')).toEqual({
+      paise: 36,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('(18%)')).toEqual({
+      paise: 18,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100 + (200 + 18%)')).toEqual({
+      paise: 33600,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('.50')).toEqual({
+      paise: 50,
+      isExpression: false,
+    });
+    expect(evaluateAmountExpression('100. + 50')).toEqual({
+      paise: 15000,
+      isExpression: true,
+    });
+    expect(evaluateAmountExpression('100. + .50')).toEqual({
+      paise: 10050,
       isExpression: true,
     });
   });

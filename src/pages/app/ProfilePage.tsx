@@ -1,8 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import {
   LogOut,
   Bell,
@@ -17,6 +14,7 @@ import {
   RefreshCw,
   X,
   Wallet,
+  Inbox,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
@@ -41,39 +39,38 @@ import { PwaInstallCard } from '../../components/ui/PwaInstallCard';
 import { SheetDialog } from '../../components/ui/SheetDialog';
 
 const QRCode = lazy(() => import('react-qr-code'));
-
-const profileSchema = z.object({
-  display_name: z.string().min(1, 'Name is required').max(60, 'Name too long'),
-  username: z
-    .string()
-    .min(3, 'Min 3 characters')
-    .max(30, 'Max 30 characters')
-    .regex(/^[a-z0-9_]+$/, 'Only lowercase letters, numbers, underscores'),
-  bio: z.string().max(160, 'Max 160 characters').optional(),
-  // UPI ID must be name@provider format; empty string is allowed (clears the field)
-  // Regex aligned with DB constraint: ^[a-zA-Z0-9._\-]+@[a-zA-Z0-9]+$
-  upi_id: z
-    .string()
-    .max(50)
-    .refine((v) => v === '' || /^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$/.test(v), {
-      message: 'Invalid UPI ID (e.g. yourname@upi or 9999999999@paytm)',
-    })
-    .optional(),
-});
-
-type ProfileForm = z.infer<typeof profileSchema>;
+const ProfileEditForm = lazy(() =>
+  import('./profile/ProfileEditForm').then((m) => ({ default: m.ProfileEditForm }))
+);
 
 interface NotificationPrefsState {
+  push_enabled: boolean;
   expense_notifications: boolean;
   settlement_notifications: boolean;
+  friend_notifications: boolean;
   reminder_enabled: boolean;
 }
 
 const DEFAULT_NOTIFICATION_PREFS: NotificationPrefsState = {
+  push_enabled: true,
   expense_notifications: true,
   settlement_notifications: true,
+  friend_notifications: true,
   reminder_enabled: true,
 };
+
+function getNowIso(): string {
+  return new Date().toISOString();
+}
+
+function isIosNonStandalone(): boolean {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return isIos && !standalone;
+}
 
 function safeGetPermissionState(): PushPermissionState {
   try {
@@ -87,7 +84,6 @@ export function ProfilePage() {
   const { user, profile, refreshProfile, signOut, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const [editMode, setEditMode] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [profileRetrying, setProfileRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -97,7 +93,7 @@ export function ProfilePage() {
   const [upiCopied, setUpiCopied] = useState(false);
   const [showUpiQr, setShowUpiQr] = useState(false);
   const [syncingOffline, setSyncingOffline] = useState(false);
-  const { isOnline, pendingCount, syncError, retrySync } = useOnlineStatus();
+  const { isOnline, pendingCount, conflictCount, syncError, retrySync } = useOnlineStatus();
 
   const pushSupported = isPushSupported();
   const [pushConfigured, setPushConfigured] = useState(() => {
@@ -124,7 +120,11 @@ export function ProfilePage() {
 
   useEffect(() => {
     let cancelled = false;
-    setPermissionState(safeGetPermissionState());
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        setPermissionState(safeGetPermissionState());
+      }
+    });
     if (!pushSupported) return;
     void (async () => {
       try {
@@ -162,14 +162,18 @@ export function ProfilePage() {
         const query = db.from('notification_preferences');
         if (!query || typeof query.select !== 'function') return;
         const { data, error: prefError } = await query
-          .select('expense_notifications, settlement_notifications, reminder_enabled')
+          .select(
+            'push_enabled, expense_notifications, settlement_notifications, friend_notifications, reminder_enabled'
+          )
           .eq('user_id', user.id)
           .maybeSingle();
         if (!prefError && data && !cancelled) {
           const row = data as Partial<NotificationPrefsState>;
           setNotifPrefs({
+            push_enabled: row.push_enabled ?? true,
             expense_notifications: row.expense_notifications ?? true,
             settlement_notifications: row.settlement_notifications ?? true,
+            friend_notifications: row.friend_notifications ?? true,
             reminder_enabled: row.reminder_enabled ?? true,
           });
         }
@@ -250,7 +254,7 @@ export function ProfilePage() {
         {
           user_id: user.id,
           ...next,
-          updated_at: new Date().toISOString(),
+          updated_at: getNowIso(),
         },
         { onConflict: 'user_id' }
       );
@@ -292,143 +296,12 @@ export function ProfilePage() {
     setThemePreference(next);
   };
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<ProfileForm>({
-    resolver: zodResolver(profileSchema),
-    defaultValues: {
-      display_name: profile?.display_name ?? '',
-      username: profile?.username ?? '',
-      bio: profile?.bio ?? '',
-      upi_id: profile?.upi_id ?? '',
-    },
-  });
-
-  useEffect(() => {
-    if (!profile || editMode) return;
-    reset({
-      display_name: profile.display_name,
-      username: profile.username,
-      bio: profile.bio ?? '',
-      upi_id: profile.upi_id ?? '',
-    });
-  }, [profile, editMode, reset]);
-
   const handleCancel = () => {
-    if (profile) {
-      reset({
-        display_name: profile.display_name,
-        username: profile.username,
-        bio: profile.bio ?? '',
-        upi_id: profile.upi_id ?? '',
-      });
-    }
     setError(null);
     setEditMode(false);
   };
 
-  const onSave = async (data: ProfileForm) => {
-    if (!user || saving) return;
-    setSaving(true);
-    setError(null);
-
-    const cleanDisplayName = data.display_name.trim();
-    const cleanUsername = data.username.trim().toLowerCase();
-    const cleanBio = data.bio?.trim() || null;
-    const cleanUpiId = data.upi_id?.trim() || null;
-
-    let writeSucceeded = false;
-
-    try {
-      const { error: updateError } = await db
-        .from('profiles')
-        .update({
-          display_name: cleanDisplayName,
-          username: cleanUsername,
-          bio: cleanBio,
-          upi_id: cleanUpiId,
-        })
-        .eq('id', user.id);
-
-      if (updateError) {
-        if (import.meta.env.DEV) {
-          console.error('[ProfilePage] Profile update failed:', {
-            code: updateError.code,
-            message: updateError.message,
-            details: updateError.details,
-            hint: updateError.hint,
-          });
-        }
-
-        const msg = updateError.message || '';
-        const code = updateError.code || '';
-
-        if (code === '23505' || msg.includes('unique') || msg.includes('already exists')) {
-          setError('Username already taken. Please choose another.');
-        } else if (code === '23514' && (msg.includes('upi_id') || msg.includes('upi_id_format'))) {
-          setError('Invalid UPI ID format. Use name@bank or leave blank.');
-        } else if (
-          code === '23514' &&
-          (msg.includes('username') || msg.includes('username_format'))
-        ) {
-          setError(
-            'Username must be 3–30 characters with lowercase letters, numbers, or underscores.'
-          );
-        } else if (
-          code === '23514' &&
-          (msg.includes('display_name') || msg.includes('display_name_length'))
-        ) {
-          setError('Display name must be between 1 and 60 characters.');
-        } else if (code === '42501' || msg.includes('permission denied')) {
-          setError('You do not have permission to update this profile.');
-        } else if (
-          msg.includes('network') ||
-          msg.includes('fetch') ||
-          msg.includes('Failed to fetch')
-        ) {
-          setError('Network error. Please check your connection and try again.');
-        } else {
-          setError('Failed to save profile. Please check your inputs and try again.');
-        }
-        return;
-      }
-
-      writeSucceeded = true;
-
-      try {
-        await refreshProfile();
-        setEditMode(false);
-      } catch (refreshErr) {
-        if (import.meta.env.DEV) {
-          console.error('[ProfilePage] Profile updated but refresh failed:', refreshErr);
-        }
-        setError(
-          'Profile changes were saved, but your view could not be refreshed. Please reload the page.'
-        );
-      }
-    } catch (err) {
-      if (import.meta.env.DEV) {
-        console.error('[ProfilePage] Unexpected error during profile save:', err);
-      }
-      if (writeSucceeded) {
-        setError(
-          'Profile changes were saved, but your view could not be refreshed. Please reload the page.'
-        );
-      } else {
-        const errMessage = err instanceof Error ? err.message : '';
-        if (errMessage.includes('network') || errMessage.includes('fetch')) {
-          setError('Network error. Please check your connection and try again.');
-        } else {
-          setError('An unexpected error occurred while saving your profile. Please try again.');
-        }
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
+  const iosSafariHint = !pushSupported && isIosNonStandalone();
 
   const handleDeleteAccount = async () => {
     setDeleting(true);
@@ -504,51 +377,22 @@ export function ProfilePage() {
           )}
         </div>
 
-        {editMode && !deletionBlocked && profile && (
-          <form onSubmit={handleSubmit(onSave)} className="card mb-6 space-y-4">
-            <div>
-              <label className="text-secondary mb-1 block text-sm font-medium">Display name</label>
-              <input {...register('display_name')} className="input" aria-label="Display name" />
-              {errors.display_name && (
-                <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
-                  {errors.display_name.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label className="text-secondary mb-1 block text-sm font-medium">Username</label>
-              <input {...register('username')} className="input" aria-label="Username" />
-              {errors.username && (
-                <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
-                  {errors.username.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <label className="text-secondary mb-1 block text-sm font-medium">Bio</label>
-              <textarea {...register('bio')} className="input" rows={2} aria-label="Bio" />
-            </div>
-            <div>
-              <label className="text-secondary mb-1 block text-sm font-medium">UPI ID</label>
-              <input
-                {...register('upi_id')}
-                className="input"
-                placeholder="yourname@upi"
-                autoComplete="off"
-                aria-label="UPI ID"
-              />
-              {errors.upi_id && (
-                <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
-                  {errors.upi_id.message}
-                </p>
-              )}
-              <p className="text-muted mt-1 text-xs">Used for UPI payment links</p>
-            </div>
-            <button type="submit" className="btn-primary w-full" disabled={saving}>
-              {saving ? <Spinner size={18} /> : null}
-              Save changes
-            </button>
-          </form>
+        {editMode && !deletionBlocked && user && profile && (
+          <Suspense
+            fallback={
+              <div className="card mb-6 flex justify-center py-6">
+                <Spinner size={24} />
+              </div>
+            }
+          >
+            <ProfileEditForm
+              userId={user.id}
+              profile={profile}
+              refreshProfile={refreshProfile}
+              onError={setError}
+              onSaved={() => setEditMode(false)}
+            />
+          </Suspense>
         )}
 
         {!deletionBlocked && profile?.upi_id && isValidUpiId(profile.upi_id) && (
@@ -600,32 +444,49 @@ export function ProfilePage() {
           </div>
         )}
 
-        {pendingCount > 0 && !deletionBlocked && (
+        {(pendingCount > 0 || conflictCount > 0) && !deletionBlocked && (
           <div className="card mb-4 border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.06)]">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-primary text-sm font-medium">Pending Offline Items</p>
+                <p className="text-primary text-sm font-medium">Offline Outbox</p>
                 <p className="text-muted text-xs tabular-nums">
-                  {pendingCount} queued {pendingCount === 1 ? 'change' : 'changes'} on this device
+                  {pendingCount > 0
+                    ? `${pendingCount} queued ${pendingCount === 1 ? 'change' : 'changes'}`
+                    : 'No queued retries'}
+                  {conflictCount > 0
+                    ? ` · ${conflictCount} ${conflictCount === 1 ? 'item needs' : 'items need'} attention`
+                    : ''}
                   {!isOnline ? ' · Offline' : ''}
                 </p>
                 {syncError && (
                   <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">{syncError}</p>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={!isOnline || syncingOffline}
-                onClick={() => void handleSyncOffline()}
-                className="btn-primary min-h-9 flex-shrink-0 px-3 py-1.5 text-xs"
-              >
-                <RefreshCw
-                  size={14}
-                  className={syncingOffline ? 'animate-spin' : ''}
-                  aria-hidden="true"
-                />
-                {syncingOffline ? 'Syncing…' : 'Sync now'}
-              </button>
+              <div className="flex flex-shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('fs:open-outbox-inspector'))}
+                  className="btn-secondary min-h-9 px-3 py-1.5 text-xs"
+                >
+                  <Inbox size={14} aria-hidden="true" />
+                  Inspect
+                </button>
+                {pendingCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isOnline || syncingOffline}
+                    onClick={() => void handleSyncOffline()}
+                    className="btn-primary min-h-9 px-3 py-1.5 text-xs"
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={syncingOffline ? 'animate-spin' : ''}
+                      aria-hidden="true"
+                    />
+                    {syncingOffline ? 'Syncing…' : 'Sync now'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -656,15 +517,17 @@ export function ProfilePage() {
                 <div>
                   <p className="text-primary text-sm font-semibold">Notifications &amp; Web Push</p>
                   <p className="text-muted text-xs">
-                    {!pushSupported
-                      ? 'Browser push is unavailable here'
-                      : !pushConfigured
-                        ? 'Web push key not configured'
-                        : permissionState === 'denied'
-                          ? 'Blocked in browser settings'
-                          : pushSubscribed
-                            ? 'Push alerts active on this device'
-                            : 'Enable device alerts for expenses and settlements'}
+                    {iosSafariHint
+                      ? 'On iPhone/iPad, tap Share → Add to Home Screen first to enable background alerts'
+                      : !pushSupported
+                        ? 'Browser push is unavailable here'
+                        : !pushConfigured
+                          ? 'Web push key not configured'
+                          : permissionState === 'denied'
+                            ? 'Blocked in browser settings'
+                            : pushSubscribed
+                              ? 'Push alerts active on this device'
+                              : 'Enable device alerts for expenses and settlements'}
                   </p>
                 </div>
               </div>
@@ -737,6 +600,11 @@ export function ProfilePage() {
               {(
                 [
                   {
+                    key: 'push_enabled',
+                    label: 'OS background alerts',
+                    description: 'Master switch for web push alerts when app is closed',
+                  },
+                  {
                     key: 'expense_notifications',
                     label: 'Expense alerts',
                     description: 'New expenses, edits, and dispute updates',
@@ -745,6 +613,11 @@ export function ProfilePage() {
                     key: 'settlement_notifications',
                     label: 'Settlement alerts',
                     description: 'Payment proposals and confirmations',
+                  },
+                  {
+                    key: 'friend_notifications',
+                    label: 'Friend activity alerts',
+                    description: 'Friend requests and new invite connections',
                   },
                   {
                     key: 'reminder_enabled',
@@ -845,39 +718,54 @@ export function ProfilePage() {
           Sign out
         </button>
 
-        {!deletionBlocked &&
-          (!deleteConfirm ? (
-            <button
-              onClick={() => setDeleteConfirm(true)}
-              className="btn-ghost w-full text-sm text-[rgb(var(--color-negative))]"
-            >
-              Delete account
-            </button>
-          ) : (
-            <div className="card border-[rgb(var(--color-negative)/0.3)]">
-              <p className="text-primary mb-2 text-sm font-semibold">Delete your account?</p>
-              <p className="text-muted mb-4 text-xs">
-                This removes your profile details, closes active memberships, clears pending offline
-                expenses on this device, and deletes your sign-in identity. Shared expenses,
-                settlements, and audit history remain attributed to a deleted-user profile so other
-                participants’ balances stay correct.
-              </p>
-              <div className="flex gap-3">
-                <button onClick={() => setDeleteConfirm(false)} className="btn-secondary flex-1">
-                  Cancel
-                </button>
-                <button
-                  onClick={() => void handleDeleteAccount()}
-                  className="btn-danger flex-1"
-                  disabled={deleting}
-                >
-                  {deleting ? <Spinner size={16} /> : null}
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
+        {!deletionBlocked && (
+          <button
+            onClick={() => setDeleteConfirm(true)}
+            className="btn-ghost w-full text-sm text-[rgb(var(--color-negative))]"
+          >
+            Delete account
+          </button>
+        )}
       </div>
+
+      {deleteConfirm && !deletionBlocked && (
+        <SheetDialog
+          title="Delete your account?"
+          role="alertdialog"
+          onClose={() => {
+            if (!deleting) setDeleteConfirm(false);
+          }}
+        >
+          <div className="p-5">
+            <h2 className="text-primary mb-2 text-lg font-bold">Delete your account?</h2>
+            <p className="text-muted mb-5 text-sm leading-relaxed">
+              This removes your profile details, closes active memberships, clears pending offline
+              expenses on this device, and deletes your sign-in identity. Shared expenses,
+              settlements, and audit history remain attributed to a deleted-user profile so other
+              participants’ balances stay correct.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(false)}
+                disabled={deleting}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteAccount()}
+                className="btn-danger flex-1"
+                disabled={deleting}
+              >
+                {deleting ? <Spinner size={16} /> : null}
+                Delete
+              </button>
+            </div>
+          </div>
+        </SheetDialog>
+      )}
 
       {showUpiQr && profile?.upi_id && isValidUpiId(profile.upi_id) && (
         <SheetDialog title="Your UPI QR code" onClose={() => setShowUpiQr(false)}>

@@ -4,14 +4,25 @@ interface SheetDialogProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  role?: 'dialog' | 'alertdialog';
 }
 
-export function SheetDialog({ title, onClose, children }: SheetDialogProps) {
+export function SheetDialog({ title, onClose, children, role = 'dialog' }: SheetDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+
+    const previousFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
     if (typeof dialog.showModal === 'function') {
       dialog.showModal();
@@ -19,19 +30,38 @@ export function SheetDialog({ title, onClose, children }: SheetDialogProps) {
     } else {
       // Keep the content usable in DOM test environments without <dialog> APIs.
       dialog.setAttribute('open', '');
+      dialog.focus({ preventScroll: true });
     }
 
+    const handleFallbackKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && typeof dialog.showModal !== 'function') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleFallbackKeyDown);
+
     return () => {
+      window.removeEventListener('keydown', handleFallbackKeyDown);
+      document.body.style.overflow = prevOverflow;
       if (dialog.open && typeof dialog.close === 'function') dialog.close();
+      if (
+        previousFocused &&
+        typeof previousFocused.focus === 'function' &&
+        previousFocused.isConnected
+      ) {
+        previousFocused.focus({ preventScroll: true });
+      }
     };
   }, []);
 
   return (
     <dialog
       ref={dialogRef}
+      role={role}
       tabIndex={-1}
       aria-label={title}
-      className="fixed inset-x-0 bottom-0 m-0 max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] p-0 shadow-2xl backdrop:bg-black/50 md:inset-0 md:m-auto md:max-h-[90dvh] md:rounded-2xl"
+      className="fixed inset-x-0 bottom-0 m-0 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] p-0 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop:bg-black/50 md:inset-0 md:m-auto md:max-h-[90dvh] md:rounded-2xl md:pb-0"
       onCancel={(event) => {
         event.preventDefault();
         onClose();

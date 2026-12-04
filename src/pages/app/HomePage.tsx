@@ -21,7 +21,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { supabase, db } from '../../lib/supabase';
-import { formatINR } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { syncAppBadge } from '../../lib/pushNotifications';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
@@ -379,6 +380,7 @@ export function HomePage() {
 
         applySnapshot(snapshot);
         writeCache(userId, CacheKey.homeBalances, snapshot);
+        void syncAppBadge(nextUnreadCount);
         setLoadState('loaded');
       } catch {
         if (cached === null) {
@@ -392,7 +394,7 @@ export function HomePage() {
   );
 
   useEffect(() => {
-    void loadHomeData();
+    void Promise.resolve().then(() => loadHomeData());
   }, [loadHomeData]);
 
   // Recipient action for quick settlement response (optimistic update)
@@ -498,7 +500,7 @@ export function HomePage() {
     : [];
 
   return (
-    <div className="page-content pb-36">
+    <div className="page-content pb-[calc(9rem+env(safe-area-inset-bottom))]">
       {/* Header */}
       <header className="mb-6 flex items-center justify-between">
         <LogoFull />
@@ -522,13 +524,13 @@ export function HomePage() {
           <Link
             to="/notifications"
             className="btn-ghost relative rounded-full p-2"
-            aria-label="Notifications"
+            aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
           >
-            <Bell size={20} />
+            <Bell size={20} aria-hidden="true" />
             {unreadCount > 0 && (
               <span
                 className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[rgb(var(--color-accent))] text-[10px] font-bold text-white"
-                aria-label={`${unreadCount} unread notifications`}
+                aria-hidden="true"
               >
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>

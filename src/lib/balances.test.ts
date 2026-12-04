@@ -298,12 +298,42 @@ describe('calculatePairBalances', () => {
 });
 
 describe('simplifyDebts', () => {
-  it('returns empty for all-zero balances', () => {
+  it('returns empty for empty input and all-zero balances', () => {
+    expect(simplifyDebts([])).toEqual([]);
     const result = simplifyDebts([
       { userId: 'A', netPaise: 0 },
       { userId: 'B', netPaise: 0 },
     ]);
     expect(result).toHaveLength(0);
+  });
+
+  it('rejects duplicate or empty userId entries', () => {
+    expect(() =>
+      simplifyDebts([
+        { userId: 'A', netPaise: 100 },
+        { userId: 'A', netPaise: -100 },
+      ])
+    ).toThrow();
+    expect(() =>
+      simplifyDebts([
+        { userId: ' ', netPaise: 100 },
+        { userId: 'B', netPaise: -100 },
+      ])
+    ).toThrow();
+  });
+
+  it('collapses multi-party debt chains into minimal transfers', () => {
+    // A owes B 4000, B owes C 4000, C owes D 2500 -> A=-4000, B=0, C=1500, D=2500
+    const debts = simplifyDebts([
+      { userId: 'A', netPaise: -4000 },
+      { userId: 'B', netPaise: 0 },
+      { userId: 'C', netPaise: 1500 },
+      { userId: 'D', netPaise: 2500 },
+    ]);
+    expect(debts).toEqual([
+      { fromUserId: 'A', toUserId: 'D', amountPaise: 2500 },
+      { fromUserId: 'A', toUserId: 'C', amountPaise: 1500 },
+    ]);
   });
 
   it('handles simple A owes B', () => {

@@ -61,7 +61,7 @@ export function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
         <div className="w-full max-w-sm text-center">
           <CheckCircle size={48} className="mx-auto mb-4 text-[rgb(var(--color-positive))]" />
           <h1 className="text-primary mb-2 text-xl font-bold">Check your email</h1>
@@ -78,7 +78,7 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <Logo size={36} className="mx-auto mb-4" />

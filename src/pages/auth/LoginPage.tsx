@@ -12,6 +12,7 @@ import {
   recordRateLimitHit,
   setCooldownSeconds,
 } from '../../lib/rateLimiter';
+import { isSafeRedirect } from '../../lib/safeRedirect';
 import { Logo } from '../../components/brand/Logo';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
@@ -54,12 +55,13 @@ export function LoginPage() {
   const [googleLoading, setGoogleLoading] = useState(false);
 
   useEffect(() => {
-    if (accountDeactivated) {
+    if (!accountDeactivated) return;
+    void Promise.resolve().then(() => {
       setError(
         'This account was deleted or deactivated and can no longer be used. Please create a new account.'
       );
       clearDeactivatedNotice?.();
-    }
+    });
   }, [accountDeactivated, clearDeactivatedNotice]);
 
   useEffect(() => {
@@ -79,8 +81,7 @@ export function LoginPage() {
   }, []);
 
   const rawRedirect = searchParams.get('redirect');
-  const redirectTo =
-    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/';
+  const redirectTo = isSafeRedirect(rawRedirect) ? rawRedirect : '/';
 
   const {
     register,

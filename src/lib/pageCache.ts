@@ -41,7 +41,6 @@ export const CacheKey = {
   settlementsList: 'settlements:list',
   friendDetail: (friendId: string) => `friend:${friendId}`,
   groupDetail: (groupId: string) => `group:${groupId}`,
-  groupBalances: (groupId: string) => `groupBalances:${groupId}`,
   expenseDetail: (expenseId: string) => `expense:${expenseId}`,
   userSearch: (term: string) => `search:${term.trim().toLowerCase()}`,
 } as const;
@@ -54,6 +53,12 @@ const PERSISTENT_KEYS = new Set<string>([
   CacheKey.notifications,
   CacheKey.settlementsList,
 ]);
+
+const PERSISTENT_PREFIXES = ['group:'] as const;
+
+function isPersistentKey(key: string): boolean {
+  return PERSISTENT_KEYS.has(key) || PERSISTENT_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
 
 const store = new Map<string, Map<string, CacheEntry<unknown>>>();
 
@@ -74,12 +79,34 @@ function readPersistedMap(userId: string): Record<string, CacheEntry<unknown>> {
 function writePersistedMap(userId: string, map: Record<string, CacheEntry<unknown>>): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    const keys = Object.keys(map);
+    const working: Record<string, CacheEntry<unknown>> = { ...map };
+    let keys = Object.keys(working);
     if (keys.length === 0) {
       window.localStorage.removeItem(`${STORAGE_PREFIX}${userId}`);
       return;
     }
-    const encoded = JSON.stringify(map);
+
+    let encoded = JSON.stringify(working);
+    if (encoded.length > MAX_STORAGE_BYTES) {
+      // Evict oldest prefixed detail entries (e.g. group:*) first, then primary keys if still over quota.
+      const sortedForEviction = keys.sort((a, b) => {
+        const aPrimary = PERSISTENT_KEYS.has(a) ? 1 : 0;
+        const bPrimary = PERSISTENT_KEYS.has(b) ? 1 : 0;
+        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+        return (working[a]?.cachedAt ?? 0) - (working[b]?.cachedAt ?? 0);
+      });
+      for (const candidateKey of sortedForEviction) {
+        delete working[candidateKey];
+        encoded = JSON.stringify(working);
+        if (encoded.length <= MAX_STORAGE_BYTES) break;
+      }
+      keys = Object.keys(working);
+      if (keys.length === 0) {
+        window.localStorage.removeItem(`${STORAGE_PREFIX}${userId}`);
+        return;
+      }
+    }
+
     if (encoded.length <= MAX_STORAGE_BYTES) {
       window.localStorage.setItem(`${STORAGE_PREFIX}${userId}`, encoded);
     }
@@ -116,9 +143,8 @@ function getUserStore(userId: string): Map<string, CacheEntry<unknown>> {
 
 function syncPersistentSubset(userId: string, userStore: Map<string, CacheEntry<unknown>>): void {
   const subset: Record<string, CacheEntry<unknown>> = {};
-  for (const key of PERSISTENT_KEYS) {
-    const entry = userStore.get(key);
-    if (entry !== undefined) {
+  for (const [key, entry] of userStore.entries()) {
+    if (isPersistentKey(key)) {
       subset[key] = entry;
     }
   }
@@ -152,7 +178,7 @@ export function writeCache<T>(userId: string, key: string, value: T): void {
     }
   }
   userStore.set(key, { value, cachedAt: Date.now() });
-  if (PERSISTENT_KEYS.has(key)) {
+  if (isPersistentKey(key)) {
     syncPersistentSubset(userId, userStore);
   }
 }
@@ -161,7 +187,7 @@ export function invalidateCache(userId: string, key: string): void {
   if (!userId) return;
   const userStore = getUserStore(userId);
   userStore.delete(key);
-  if (PERSISTENT_KEYS.has(key)) {
+  if (isPersistentKey(key)) {
     syncPersistentSubset(userId, userStore);
   }
 }
@@ -173,7 +199,7 @@ export function invalidateCachePrefix(userId: string, prefix: string): void {
   for (const k of userStore.keys()) {
     if (k.startsWith(prefix)) {
       userStore.delete(k);
-      if (PERSISTENT_KEYS.has(k)) touchedPersistent = true;
+      if (isPersistentKey(k)) touchedPersistent = true;
     }
   }
   if (touchedPersistent) {
@@ -191,12 +217,7 @@ export function invalidateLedgerCaches(userId: string): void {
   userStore.delete(CacheKey.notifications);
   userStore.delete(CacheKey.settlementsList);
   for (const k of userStore.keys()) {
-    if (
-      k.startsWith('friend:') ||
-      k.startsWith('group:') ||
-      k.startsWith('groupBalances:') ||
-      k.startsWith('expense:')
-    ) {
+    if (k.startsWith('friend:') || k.startsWith('group:') || k.startsWith('expense:')) {
       userStore.delete(k);
     }
   }

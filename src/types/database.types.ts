@@ -538,6 +538,115 @@ export type Database = {
         };
         Update: Record<string, never>;
       };
+      recurring_expenses: {
+        Row: {
+          id: string;
+          creator_id: string;
+          group_id: string | null;
+          title: string;
+          amount_paise: number;
+          category: string | null;
+          notes: string | null;
+          split_method: 'equal' | 'unequal' | 'percentage' | 'shares' | 'itemized' | 'manual';
+          payers_json: Json;
+          shares_json: Json;
+          frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+          next_run_date: string;
+          last_run_at: string | null;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          creator_id: string;
+          group_id?: string | null;
+          title: string;
+          amount_paise: number;
+          category?: string | null;
+          notes?: string | null;
+          split_method?: 'equal' | 'unequal' | 'percentage' | 'shares' | 'itemized' | 'manual';
+          payers_json?: Json;
+          shares_json?: Json;
+          frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+          next_run_date: string;
+          last_run_at?: string | null;
+          active?: boolean;
+        };
+        Update: {
+          title?: string;
+          amount_paise?: number;
+          category?: string | null;
+          notes?: string | null;
+          frequency?: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+          next_run_date?: string;
+          active?: boolean;
+          updated_at?: string;
+        };
+      };
+      expense_comments: {
+        Row: {
+          id: string;
+          expense_id: string;
+          author_id: string;
+          body: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          expense_id: string;
+          author_id: string;
+          body: string;
+        };
+        Update: Record<string, never>;
+      };
+      guest_contacts: {
+        Row: {
+          id: string;
+          owner_id: string;
+          display_name: string;
+          contact_hint: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          owner_id: string;
+          display_name: string;
+          contact_hint?: string | null;
+        };
+        Update: {
+          display_name?: string;
+          contact_hint?: string | null;
+        };
+      };
+      guest_expenses: {
+        Row: {
+          id: string;
+          owner_id: string;
+          guest_id: string;
+          title: string;
+          total_paise: number;
+          guest_share_paise: number;
+          paid_by_owner: boolean;
+          expense_date: string;
+          settled_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          owner_id: string;
+          guest_id: string;
+          title: string;
+          total_paise: number;
+          guest_share_paise: number;
+          paid_by_owner?: boolean;
+          expense_date?: string;
+          settled_at?: string | null;
+        };
+        Update: {
+          settled_at?: string | null;
+        };
+      };
     };
     Views: {
       discoverable_profiles: {
@@ -629,7 +738,12 @@ export type Database = {
         Returns: string;
       };
       propose_settlement: {
-        Args: { p_recipient_id: string; p_amount_paise: number; p_idempotency_key: string };
+        Args: {
+          p_recipient_id: string;
+          p_amount_paise: number;
+          p_idempotency_key: string;
+          p_group_id?: string | null;
+        };
         Returns: string;
       };
       respond_to_settlement: {
@@ -648,6 +762,191 @@ export type Database = {
           p_dispute_category?: string | null;
         };
         Returns: Json;
+      };
+      get_group_balances: {
+        Args: { p_group_id: string };
+        Returns: {
+          other_user_id: string;
+          net_paise: number;
+          owed_to_paise: number;
+          owing_paise: number;
+        }[];
+      };
+      get_group_member_balances: {
+        Args: { p_group_id: string };
+        Returns: {
+          from_user_id: string;
+          to_user_id: string;
+          amount_paise: number;
+        }[];
+      };
+      create_group_with_owner: {
+        Args: {
+          p_name: string;
+          p_description: string | null;
+          p_type: 'trip' | 'household' | 'event' | 'custom';
+        };
+        Returns: string;
+      };
+      update_group_details: {
+        Args: {
+          p_group_id: string;
+          p_name: string;
+          p_description?: string | null;
+          p_type?: 'trip' | 'household' | 'event' | 'custom';
+        };
+        Returns: boolean;
+      };
+      add_friend_to_group: {
+        Args: { p_group_id: string; p_friend_id: string };
+        Returns: boolean;
+      };
+      set_group_member_role: {
+        Args: { p_group_id: string; p_member_id: string; p_role: 'admin' | 'member' };
+        Returns: boolean;
+      };
+      remove_group_member: {
+        Args: { p_group_id: string; p_member_id: string };
+        Returns: boolean;
+      };
+      delete_group: {
+        Args: { p_group_id: string };
+        Returns: boolean;
+      };
+      archive_group: {
+        Args: { p_group_id: string; p_archived?: boolean };
+        Returns: boolean;
+      };
+      send_friend_request: {
+        Args: { p_receiver_id: string };
+        Returns: string;
+      };
+      unfriend: {
+        Args: { p_friend_id: string };
+        Returns: boolean;
+      };
+      search_discoverable_profiles: {
+        Args: { p_prefix: string };
+        Returns: {
+          id: string;
+          username: string;
+          display_name: string;
+          avatar_url: string | null;
+        }[];
+      };
+      create_recurring_expense: {
+        Args: {
+          p_title: string;
+          p_amount_paise: number;
+          p_frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+          p_next_run_date: string;
+          p_group_id?: string | null;
+          p_category?: string | null;
+          p_notes?: string | null;
+          p_split_method?: string;
+          p_payers?: Json;
+          p_shares?: Json;
+        };
+        Returns: string;
+      };
+      update_recurring_expense: {
+        Args: {
+          p_recurring_id: string;
+          p_title: string;
+          p_amount_paise: number;
+          p_frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+          p_next_run_date: string;
+          p_category?: string | null;
+          p_notes?: string | null;
+        };
+        Returns: boolean;
+      };
+      process_due_recurring_expenses: {
+        Args: Record<string, never>;
+        Returns: number;
+      };
+      set_recurring_expense_active: {
+        Args: { p_id: string; p_active: boolean };
+        Returns: boolean;
+      };
+      delete_recurring_expense: {
+        Args: { p_id: string };
+        Returns: boolean;
+      };
+      add_expense_comment: {
+        Args: { p_expense_id: string; p_body: string };
+        Returns: string;
+      };
+      delete_expense_comment: {
+        Args: { p_comment_id: string };
+        Returns: boolean;
+      };
+      create_guest_contact: {
+        Args: { p_display_name: string; p_contact_hint?: string | null };
+        Returns: string;
+      };
+      add_guest_expense: {
+        Args: {
+          p_guest_id: string;
+          p_title: string;
+          p_total_paise: number;
+          p_guest_share_paise: number;
+          p_paid_by_owner?: boolean;
+          p_expense_date?: string;
+        };
+        Returns: string;
+      };
+      settle_guest_expense: {
+        Args: { p_guest_expense_id: string };
+        Returns: boolean;
+      };
+      delete_guest_contact: {
+        Args: { p_guest_id: string };
+        Returns: boolean;
+      };
+      attach_expense_receipt: {
+        Args: { p_expense_id: string; p_receipt_path: string };
+        Returns: boolean;
+      };
+      detach_expense_receipt: {
+        Args: { p_expense_id: string };
+        Returns: boolean;
+      };
+      send_payment_reminder: {
+        Args: { p_friend_id: string; p_group_id?: string | null };
+        Returns: boolean;
+      };
+      update_expense_with_records: {
+        Args: {
+          p_expense_id: string;
+          p_expected_updated_at: string;
+          p_title: string;
+          p_amount_paise: number;
+          p_expense_date: string;
+          p_notes: string | null;
+          p_category: string | null;
+          p_split_method?: string | null;
+          p_payers?: Json | null;
+          p_shares?: Json | null;
+        };
+        Returns: string;
+      };
+      bulk_delete_my_expenses: {
+        Args: { p_expense_ids: string[] };
+        Returns: Json;
+      };
+      upsert_push_subscription: {
+        Args: {
+          p_endpoint: string;
+          p_p256dh: string;
+          p_auth: string;
+          p_user_agent?: string | null;
+        };
+        Returns: string;
+      };
+      delete_push_subscription: {
+        Args: { p_endpoint: string };
+        Returns: undefined;
       };
     };
     Enums: {

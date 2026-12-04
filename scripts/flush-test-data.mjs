@@ -29,16 +29,21 @@ SET session_replication_role = replica;
 
 TRUNCATE TABLE public.expense_item_allocations CASCADE;
 TRUNCATE TABLE public.expense_items CASCADE;
+TRUNCATE TABLE public.expense_comments CASCADE;
 TRUNCATE TABLE public.expense_approvals CASCADE;
 TRUNCATE TABLE public.expense_history CASCADE;
 TRUNCATE TABLE public.expense_shares CASCADE;
 TRUNCATE TABLE public.expense_payers CASCADE;
 TRUNCATE TABLE public.expenses CASCADE;
+TRUNCATE TABLE public.recurring_expenses CASCADE;
+TRUNCATE TABLE public.guest_expenses CASCADE;
+TRUNCATE TABLE public.guest_contacts CASCADE;
 TRUNCATE TABLE public.settlements CASCADE;
 TRUNCATE TABLE public.activity_log CASCADE;
 TRUNCATE TABLE public.notifications CASCADE;
 TRUNCATE TABLE public.notification_preferences CASCADE;
 TRUNCATE TABLE public.push_subscriptions CASCADE;
+TRUNCATE TABLE public.idempotency_records CASCADE;
 TRUNCATE TABLE public.group_members CASCADE;
 TRUNCATE TABLE public.groups CASCADE;
 TRUNCATE TABLE public.friend_requests CASCADE;
@@ -61,11 +66,17 @@ try {
 
   const tables = [
     'expenses',
+    'recurring_expenses',
+    'guest_contacts',
+    'guest_expenses',
     'settlements',
     'groups',
     'friend_requests',
     'expense_approvals',
+    'expense_comments',
     'notifications',
+    'push_subscriptions',
+    'idempotency_records',
     'invitation_tokens',
   ];
 

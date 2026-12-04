@@ -1,6 +1,19 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { Home, Users, Layers, Activity, User } from 'lucide-react';
 
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+function shouldPrefetchOnInteraction(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  if (!conn) return true;
+  if (conn.saveData) return false;
+  return conn.effectiveType !== '2g' && conn.effectiveType !== 'slow-2g';
+}
+
 const navItems = [
   {
     to: '/',
@@ -48,7 +61,9 @@ export function BottomNav() {
         {navItems.map(({ to, icon: Icon, label, exact, preload }) => {
           const isActive = exact ? location.pathname === to : location.pathname.startsWith(to);
           const warmChunk = () => {
-            void preload();
+            if (shouldPrefetchOnInteraction()) {
+              void preload();
+            }
           };
           return (
             <NavLink
@@ -58,12 +73,14 @@ export function BottomNav() {
               onTouchStart={warmChunk}
               onMouseEnter={warmChunk}
               className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 px-3 py-2.5 transition-transform duration-75 active:scale-95 ${
-                isActive ? 'text-[rgb(var(--color-accent))]' : 'text-muted hover:text-secondary'
+                isActive
+                  ? 'text-[rgb(var(--color-accent-text))]'
+                  : 'text-muted hover:text-secondary'
               }`}
               aria-label={label}
               aria-current={isActive ? 'page' : undefined}
             >
-              <Icon size={22} strokeWidth={isActive ? 2.5 : 1.75} />
+              <Icon size={22} strokeWidth={isActive ? 2.5 : 1.75} aria-hidden="true" />
               <span className={`text-[10px] font-medium ${isActive ? 'font-semibold' : ''}`}>
                 {label}
               </span>

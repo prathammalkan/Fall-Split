@@ -221,4 +221,32 @@ describe('pageCache — account-scoped in-memory read cache', () => {
     expect(readCache(USER_A, CacheKey.homeBalances)).toEqual({ data: null, isStale: true });
     expect(window.localStorage.getItem(`fs_pc_${USER_A}`)).toBeNull();
   });
+
+  it('persists groupDetail (group:*) entries in L2 localStorage and enforces the 256 KB quota cleanly', () => {
+    let now = 3_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+    writeCache(USER_A, CacheKey.homeBalances, { netPaise: 777 });
+    now += 1000;
+    writeCache(USER_A, CacheKey.groupDetail('trip-goa'), {
+      group: { id: 'trip-goa', name: 'Goa Trip' },
+      members: [{ user_id: USER_A }],
+    });
+
+    const stored = window.localStorage.getItem(`fs_pc_${USER_A}`);
+    expect(stored).toContain('group:trip-goa');
+    expect(stored).toContain('Goa Trip');
+
+    // Write an oversized group detail (~200 KB) after an older large group detail (~150 KB)
+    now += 1000;
+    writeCache(USER_A, CacheKey.groupDetail('old-huge'), { pad: 'x'.repeat(150_000) });
+    now += 1000;
+    writeCache(USER_A, CacheKey.groupDetail('new-huge'), { pad: 'y'.repeat(200_000) });
+
+    const persistedAfter = window.localStorage.getItem(`fs_pc_${USER_A}`) ?? '';
+    expect(persistedAfter.length).toBeLessThanOrEqual(256 * 1024);
+    expect(persistedAfter).toContain(CacheKey.homeBalances);
+    expect(persistedAfter).toContain('group:new-huge');
+    expect(persistedAfter).not.toContain('group:old-huge');
+  });
 });

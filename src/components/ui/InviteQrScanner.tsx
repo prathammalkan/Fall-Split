@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, Link2, X } from 'lucide-react';
 import { parseInviteUrl } from '../../lib/inviteUrl';
 import { ErrorMessage } from './ErrorMessage';
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 
 interface InviteQrScannerProps {
   onScan: (token: string) => void;
@@ -25,6 +26,7 @@ function getBarcodeDetector(): BarcodeDetectorConstructor | undefined {
 
 export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scannedRef = useRef(false);
   const lastInvalidValueRef = useRef<string | null>(null);
@@ -35,13 +37,7 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
   const [manualError, setManualError] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useDialogAccessibility(true, onClose, dialogRef);
 
   useEffect(() => {
     let disposed = false;
@@ -179,17 +175,20 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-4 sm:items-center"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label="Scan invitation QR code"
     >
       <button
+        type="button"
         className="absolute inset-0 bg-black/50"
         onClick={onClose}
         aria-label="Close scanner"
       />
-      <div className="relative z-10 w-full max-w-sm rounded-2xl bg-[rgb(var(--color-bg))] p-5 shadow-xl">
+      <div className="relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl bg-[rgb(var(--color-bg))] p-5 shadow-xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-primary text-base font-semibold">Scan invitation QR code</h2>
           <button onClick={onClose} className="btn-ghost p-1" aria-label="Close">

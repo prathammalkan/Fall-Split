@@ -6,6 +6,7 @@ import {
   sharesSplit,
   itemizedSplit,
   calculateItemizedWithExtras,
+  sumPercentagesDecimal,
   adjustmentSplit,
   validateMultiplePayers,
 } from './splits';
@@ -554,6 +555,56 @@ describe('calculateItemizedWithExtras', () => {
     expect(sumMap(result.allocations)).toBe(1);
   });
 
+  it('supports 100% discount when flat tax or tip makes grandTotalPaise positive', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b', 'c'],
+      items: [
+        {
+          name: 'Dinner',
+          totalPaise: 10000,
+          participants: [
+            { userId: 'a', amountPaise: 6000 },
+            { userId: 'b', amountPaise: 4000 },
+          ],
+        },
+      ],
+      discountPaise: 10000,
+      taxPaise: 500,
+      tipPaise: 250,
+    });
+
+    expect(result.grandTotalPaise).toBe(750);
+    expect(result.allocations.get('a')).toBe(450); // 60% of 750
+    expect(result.allocations.get('b')).toBe(300); // 40% of 750
+    expect(result.allocations.get('c')).toBe(0);
+    expect(sumMap(result.allocations)).toBe(750);
+  });
+
+  it('supports 100% discount with pre-discount percentage tax', () => {
+    const result = calculateItemizedWithExtras({
+      participantIds: ['a', 'b'],
+      items: [
+        {
+          name: 'Lunch',
+          totalPaise: 10000,
+          participants: [
+            { userId: 'a', amountPaise: 7000 },
+            { userId: 'b', amountPaise: 3000 },
+          ],
+        },
+      ],
+      discountPaise: 10000,
+      taxPercent: 18,
+      applyTaxBeforeDiscount: true,
+    });
+
+    expect(result.taxPaise).toBe(1800);
+    expect(result.grandTotalPaise).toBe(1800);
+    expect(result.allocations.get('a')).toBe(1260);
+    expect(result.allocations.get('b')).toBe(540);
+    expect(sumMap(result.allocations)).toBe(1800);
+  });
+
   it('rejects invalid discount, conflicting tax/tip inputs, and unknown participants', () => {
     const validItem = {
       name: 'Tea',
@@ -648,6 +699,16 @@ describe('calculateItemizedWithExtras', () => {
       }
       expect(sumMap(res.allocations)).toBe(res.grandTotalPaise);
     }
+  });
+});
+
+describe('sumPercentagesDecimal', () => {
+  it('sums decimal percentages without IEEE-754 float drift', () => {
+    expect(sumPercentagesDecimal([33.333, 33.333, 33.334])).toBe(100);
+    expect(sumPercentagesDecimal([14.1, 14.2, 71.7])).toBe(100);
+    expect(sumPercentagesDecimal([0.1, 0.2])).toBe(0.3);
+    expect(sumPercentagesDecimal([50, Number.NaN, Number.POSITIVE_INFINITY, 50])).toBe(100);
+    expect(sumPercentagesDecimal([])).toBe(0);
   });
 });
 

@@ -66,6 +66,8 @@ export function CreateGroupPage() {
           {GROUP_TYPES.map((t) => (
             <button
               key={t.value}
+              type="button"
+              aria-pressed={groupType === t.value}
               onClick={() => setGroupType(t.value)}
               className={`rounded-xl px-4 py-3 text-left text-sm font-medium transition-colors ${
                 groupType === t.value
@@ -79,8 +81,11 @@ export function CreateGroupPage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Group name *</label>
+          <label htmlFor="group-name-input" className="text-muted mb-1 block text-xs">
+            Group name *
+          </label>
           <input
+            id="group-name-input"
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -92,8 +97,11 @@ export function CreateGroupPage() {
         </div>
 
         <div>
-          <label className="text-muted mb-1 block text-xs">Description (optional)</label>
+          <label htmlFor="group-desc-input" className="text-muted mb-1 block text-xs">
+            Description (optional)
+          </label>
           <textarea
+            id="group-desc-input"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What is this group for?"

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { X, Copy, Share2, Check, AlertCircle, QrCode, Camera } from 'lucide-react';
 import QRCode from 'react-qr-code';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 import { Spinner } from './Spinner';
 import { getInviteUrl } from '../../lib/inviteUrl';
 
@@ -20,14 +21,9 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
   const [copied, setCopied] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [copyFallback, setCopyFallback] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useDialogAccessibility(true, onClose, dialogRef);
 
   const generateLink = async () => {
     if (!user) return;
@@ -111,13 +107,15 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-4 sm:items-center"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label={type === 'group' ? 'Invite to group' : 'Invite friend'}
     >
       <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-sm rounded-2xl bg-[rgb(var(--color-bg))] p-5 shadow-xl">
+      <div className="relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl bg-[rgb(var(--color-bg))] p-5 shadow-xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-primary text-base font-semibold">
             {type === 'group' ? 'Invite to group' : 'Invite friend'}

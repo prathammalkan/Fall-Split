@@ -160,10 +160,7 @@ export function AuthCallbackPage() {
           false
         );
       } else {
-        displayError(
-          errorDescription ?? 'Authentication could not be completed. Please try again.',
-          false
-        );
+        displayError('Authentication could not be completed. Please try again.', false);
       }
       return;
     }

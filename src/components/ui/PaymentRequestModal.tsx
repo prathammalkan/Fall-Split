@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { format } from 'date-fns';
 import { Check, Info, ShieldAlert, X } from 'lucide-react';
-import { formatINR } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 
 interface PaymentRequestModalProps {
   open: boolean;
@@ -38,14 +39,8 @@ export function PaymentRequestModal({
   confirmLabel,
   rejectLabel,
 }: PaymentRequestModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !loading) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, loading, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(open, onClose, dialogRef, loading);
 
   if (!open) return null;
 
@@ -57,12 +52,18 @@ export function PaymentRequestModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 pb-[env(safe-area-inset-bottom)]"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={onClose} />
+      <div
+        className="absolute inset-0 bg-black/50"
+        aria-hidden="true"
+        onClick={() => !loading && onClose()}
+      />
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] p-5 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>

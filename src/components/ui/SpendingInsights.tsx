@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { formatINR, formatINRCompact } from '../../lib/money';
+import { useMemo, useState } from 'react';
+import { formatINR, formatINRCompact } from '../../lib/formatINR';
 
 export interface SpendingInsightItem {
   id: string;
@@ -85,6 +85,7 @@ function formatMonthKey(ym: { year: number; month: number }): string {
 }
 
 export function SpendingInsights({ items, now }: SpendingInsightsProps) {
+  const [defaultNow] = useState(() => new Date());
   const analytics = useMemo(() => {
     const expenses = items.filter(
       (item) =>
@@ -122,7 +123,7 @@ export function SpendingInsights({ items, now }: SpendingInsightsProps) {
       );
     }
 
-    const referenceDate = now ?? new Date();
+    const referenceDate = now ?? defaultNow;
     const currentMonthIndex = toMonthIndex({
       year: referenceDate.getFullYear(),
       month: referenceDate.getMonth() + 1,
@@ -170,7 +171,7 @@ export function SpendingInsights({ items, now }: SpendingInsightsProps) {
       maxMonthPaise,
       categories,
     };
-  }, [items, now]);
+  }, [items, now, defaultNow]);
 
   if (!analytics) {
     return (

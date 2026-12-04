@@ -375,6 +375,8 @@ export function computePushUrl(type: string, data?: unknown): string {
       return '/settlements';
 
     case 'friend_request':
+      return '/friends';
+
     case 'friend_accepted':
       return friendId ? `/friends/${friendId}` : '/notifications';
 

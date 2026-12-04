@@ -12,10 +12,17 @@ export interface PushNotificationPayload {
   body: string;
   url: string;
   tag?: string;
+  notificationId?: string;
+  type?: string;
+  unreadCount?: number;
 }
 
 interface SwExtendableEvent extends Event {
   waitUntil(promise: Promise<unknown>): void;
+}
+
+interface SwSyncEvent extends SwExtendableEvent {
+  readonly tag: string;
 }
 
 interface SwPushMessageData {
@@ -24,6 +31,11 @@ interface SwPushMessageData {
 
 interface SwPushEvent extends SwExtendableEvent {
   readonly data: SwPushMessageData | null;
+}
+
+interface SwPushSubscriptionChangeEvent extends SwExtendableEvent {
+  readonly oldSubscription?: PushSubscription | null;
+  readonly newSubscription?: PushSubscription | null;
 }
 
 interface SwNotification {
@@ -45,8 +57,11 @@ interface SwNotificationOptions {
 
 interface SwWindowClient {
   readonly url: string;
-  focus(): Promise<SwWindowClient>;
+  readonly visibilityState?: DocumentVisibilityState;
+  readonly focused?: boolean;
+  focus(): Promise<SwWindowClient | void>;
   navigate?(url: string): Promise<SwWindowClient | null>;
+  postMessage?(message: unknown): void;
 }
 
 interface SwClients {
@@ -59,6 +74,11 @@ interface SwClients {
 
 interface SwRegistration {
   showNotification(title: string, options?: SwNotificationOptions): Promise<void>;
+  setAppBadge?(contents?: number): Promise<void>;
+  clearAppBadge?(): Promise<void>;
+  pushManager?: {
+    subscribe(options: PushSubscriptionOptionsInit): Promise<PushSubscription>;
+  };
 }
 
 interface SwGlobal {
@@ -70,6 +90,11 @@ interface SwGlobal {
   addEventListener(type: 'install', listener: (event: SwExtendableEvent) => void): void;
   addEventListener(type: 'push', listener: (event: SwPushEvent) => void): void;
   addEventListener(type: 'notificationclick', listener: (event: SwNotificationEvent) => void): void;
+  addEventListener(
+    type: 'pushsubscriptionchange',
+    listener: (event: SwPushSubscriptionChangeEvent) => void
+  ): void;
+  addEventListener(type: 'sync', listener: (event: SwSyncEvent) => void): void;
 }
 
 declare const self: SwGlobal;
@@ -79,14 +104,22 @@ const DEFAULT_BODY = 'You have a new update.';
 const DEFAULT_URL = '/notifications';
 const NOTIFICATION_ICON = '/icons/icon-192x192.png';
 const NOTIFICATION_BADGE = '/icons/icon-72x72.png';
+const OUTBOX_SYNC_TAG = 'fall-split-outbox-sync';
+const MAX_TITLE_LEN = 120;
+const MAX_BODY_LEN = 300;
+const MAX_TAG_LEN = 64;
 
-function nonEmptyString(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+function nonEmptyString(value: unknown, fallback: string, maxLength?: number): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return fallback;
+  return maxLength ? trimmed.slice(0, maxLength) : trimmed;
 }
 
 /**
  * Validates that a notification target URL is a relative same-origin path.
- * Rejects external origins, protocol-relative URLs, and invalid values.
+ * Rejects external origins, protocol-relative URLs, backslashes, control chars,
+ * embedded whitespace, scheme patterns, and invalid values.
  */
 export function resolveNotificationUrl(rawUrl: unknown): string {
   if (typeof rawUrl !== 'string') {
@@ -96,11 +129,26 @@ export function resolveNotificationUrl(rawUrl: unknown): string {
   if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
     return DEFAULT_URL;
   }
+  if (trimmed.includes('\\')) {
+    return DEFAULT_URL;
+  }
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return DEFAULT_URL;
+    }
+  }
+  if (/\s/.test(trimmed)) {
+    return DEFAULT_URL;
+  }
+  if (/^\/[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return DEFAULT_URL;
+  }
   return trimmed;
 }
 
 /**
- * Parses a raw Web Push payload string into normalized notification fields.
+ * Parses a raw Web Push payload string into normalized, bounded notification fields.
  */
 export function parsePushPayload(rawText: string | null | undefined): PushNotificationPayload {
   const fallback: PushNotificationPayload = {
@@ -126,13 +174,26 @@ export function parsePushPayload(rawText: string | null | undefined): PushNotifi
 
   const record = parsed as Record<string, unknown>;
   const payload: PushNotificationPayload = {
-    title: nonEmptyString(record.title, DEFAULT_TITLE),
-    body: nonEmptyString(record.body, DEFAULT_BODY),
+    title: nonEmptyString(record.title, DEFAULT_TITLE, MAX_TITLE_LEN),
+    body: nonEmptyString(record.body, DEFAULT_BODY, MAX_BODY_LEN),
     url: resolveNotificationUrl(record.url),
   };
 
   if (typeof record.tag === 'string' && record.tag.trim().length > 0) {
-    payload.tag = record.tag.trim();
+    payload.tag = record.tag.trim().slice(0, MAX_TAG_LEN);
+  }
+  if (typeof record.notificationId === 'string' && record.notificationId.trim().length > 0) {
+    payload.notificationId = record.notificationId.trim().slice(0, MAX_TAG_LEN);
+  }
+  if (typeof record.type === 'string' && record.type.trim().length > 0) {
+    payload.type = record.type.trim().slice(0, MAX_TAG_LEN);
+  }
+  if (
+    typeof record.unreadCount === 'number' &&
+    Number.isInteger(record.unreadCount) &&
+    record.unreadCount >= 0
+  ) {
+    payload.unreadCount = record.unreadCount;
   }
 
   return payload;
@@ -146,9 +207,25 @@ function readPushEventText(event: SwPushEvent): string | null {
   }
 }
 
-function extractNotificationUrl(data: unknown): string {
-  const rawUrl = data && typeof data === 'object' ? (data as { url?: unknown }).url : undefined;
-  return resolveNotificationUrl(rawUrl);
+function extractNotificationMeta(data: unknown): {
+  url: string;
+  notificationId?: string;
+  notificationType?: string;
+} {
+  if (!data || typeof data !== 'object') {
+    return { url: DEFAULT_URL };
+  }
+  const record = data as Record<string, unknown>;
+  const url = resolveNotificationUrl(record.url);
+  const notificationId =
+    typeof record.notificationId === 'string' && record.notificationId.trim().length > 0
+      ? record.notificationId.trim()
+      : undefined;
+  const notificationType =
+    typeof record.type === 'string' && record.type.trim().length > 0
+      ? record.type.trim()
+      : undefined;
+  return { url, notificationId, notificationType };
 }
 
 function isSameOriginClient(clientUrl: string, origin: string): boolean {
@@ -159,17 +236,95 @@ function isSameOriginClient(clientUrl: string, origin: string): boolean {
   }
 }
 
-async function focusOrOpenWindow(targetUrl: string): Promise<void> {
+async function getSameOriginWindowClients(): Promise<SwWindowClient[]> {
   const windowClients = await self.clients.matchAll({
     type: 'window',
     includeUncontrolled: true,
   });
-  const existingClient = windowClients.find((client) =>
-    isSameOriginClient(client.url, self.location.origin)
+  return windowClients.filter((client) => isSameOriginClient(client.url, self.location.origin));
+}
+
+async function updateBadgeFromPush(payload: PushNotificationPayload): Promise<void> {
+  try {
+    if (typeof payload.unreadCount === 'number') {
+      if (payload.unreadCount > 0 && typeof self.registration?.setAppBadge === 'function') {
+        await self.registration.setAppBadge(payload.unreadCount);
+      } else if (
+        payload.unreadCount === 0 &&
+        typeof self.registration?.clearAppBadge === 'function'
+      ) {
+        await self.registration.clearAppBadge();
+      }
+      return;
+    }
+
+    if (payload.type !== 'test_push' && typeof self.registration?.setAppBadge === 'function') {
+      await self.registration.setAppBadge();
+    }
+  } catch {
+    // Badge API is best-effort progressive enhancement
+  }
+}
+
+async function handlePushEvent(payload: PushNotificationPayload): Promise<void> {
+  const sameOriginClients = await getSameOriginWindowClients();
+  for (const client of sameOriginClients) {
+    if (typeof client.postMessage === 'function') {
+      client.postMessage({ type: 'PUSH_RECEIVED', payload });
+    }
+  }
+
+  await updateBadgeFromPush(payload);
+
+  const hasFocusedVisibleClient = sameOriginClients.some(
+    (client) => client.visibilityState === 'visible' && client.focused === true
   );
+  if (hasFocusedVisibleClient && payload.type !== 'test_push') {
+    return;
+  }
+
+  const data: Record<string, unknown> = {
+    url: payload.url,
+    ...(payload.notificationId ? { notificationId: payload.notificationId } : {}),
+    ...(payload.type ? { type: payload.type } : {}),
+  };
+
+  const options: SwNotificationOptions = {
+    body: payload.body,
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
+    data,
+    ...(payload.tag ? { tag: payload.tag } : {}),
+  };
+
+  await self.registration.showNotification(payload.title, options);
+}
+
+async function focusOrOpenWindow(
+  targetUrl: string,
+  notificationId?: string,
+  notificationType?: string
+): Promise<void> {
+  const sameOriginClients = await getSameOriginWindowClients();
+  const existingClient = sameOriginClients[0];
 
   if (existingClient) {
-    await existingClient.focus();
+    const focusedResult = await existingClient.focus();
+    const targetClient = focusedResult ?? existingClient;
+    const messagePayload = {
+      type: 'PUSH_NAVIGATE',
+      url: targetUrl,
+      ...(notificationId ? { notificationId } : {}),
+      ...(notificationType ? { notificationType } : {}),
+    };
+    if (typeof targetClient.postMessage === 'function') {
+      targetClient.postMessage(messagePayload);
+      return;
+    }
+    if (typeof existingClient.postMessage === 'function') {
+      existingClient.postMessage(messagePayload);
+      return;
+    }
     if (typeof existingClient.navigate === 'function') {
       await existingClient.navigate(targetUrl);
     }
@@ -179,13 +334,60 @@ async function focusOrOpenWindow(targetUrl: string): Promise<void> {
   await self.clients.openWindow(targetUrl);
 }
 
+async function handlePushSubscriptionChange(event: SwPushSubscriptionChangeEvent): Promise<void> {
+  let subscription: PushSubscription | null = event.newSubscription ?? null;
+  if (
+    !subscription &&
+    event.oldSubscription?.options?.applicationServerKey &&
+    typeof self.registration?.pushManager?.subscribe === 'function'
+  ) {
+    try {
+      subscription = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: event.oldSubscription.options.applicationServerKey,
+      });
+    } catch {
+      subscription = null;
+    }
+  }
+
+  const sameOriginClients = await getSameOriginWindowClients();
+  const serialized =
+    subscription && typeof subscription.toJSON === 'function' ? subscription.toJSON() : null;
+  for (const client of sameOriginClients) {
+    if (typeof client.postMessage === 'function') {
+      client.postMessage({
+        type: 'PUSH_SUBSCRIPTION_CHANGED',
+        subscription: serialized,
+      });
+    }
+  }
+}
+
+async function handleOutboxSync(tag: string): Promise<void> {
+  if (tag !== OUTBOX_SYNC_TAG) return;
+  const sameOriginClients = await getSameOriginWindowClients();
+  for (const client of sameOriginClients) {
+    if (typeof client.postMessage === 'function') {
+      client.postMessage({ type: 'OFFLINE_SYNC_TRIGGER', tag });
+    }
+  }
+}
+
 if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in self) {
   cleanupOutdatedCaches();
   precacheAndRoute(self.__WB_MANIFEST ?? []);
 
   registerRoute(
     new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-      denylist: [/^\/api/, /^\/rest/],
+      denylist: [
+        /^\/api/,
+        /^\/rest/,
+        /^\/robots\.txt$/,
+        /^\/sitemap\.xml$/,
+        /^\/llms\.txt$/,
+        /^\/manifest\.webmanifest$/,
+      ],
     })
   );
 
@@ -197,20 +399,22 @@ if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in se
 
   self.addEventListener('push', (event) => {
     const payload = parsePushPayload(readPushEventText(event));
-    const options: SwNotificationOptions = {
-      body: payload.body,
-      icon: NOTIFICATION_ICON,
-      badge: NOTIFICATION_BADGE,
-      data: { url: payload.url },
-      ...(payload.tag ? { tag: payload.tag } : {}),
-    };
-
-    event.waitUntil(self.registration.showNotification(payload.title, options));
+    event.waitUntil(handlePushEvent(payload));
   });
 
   self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const targetUrl = extractNotificationUrl(event.notification.data);
-    event.waitUntil(focusOrOpenWindow(targetUrl));
+    const { url, notificationId, notificationType } = extractNotificationMeta(
+      event.notification.data
+    );
+    event.waitUntil(focusOrOpenWindow(url, notificationId, notificationType));
+  });
+
+  self.addEventListener('pushsubscriptionchange', (event) => {
+    event.waitUntil(handlePushSubscriptionChange(event));
+  });
+
+  self.addEventListener('sync', (event) => {
+    event.waitUntil(handleOutboxSync(event.tag));
   });
 }

@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Handshake, Plus, Check, X, ExternalLink, AlertCircle } from 'lucide-react';
+import { Handshake, Plus, Check, X, ExternalLink, AlertCircle, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { buildSafeUpiUrl } from '../../lib/errorMessages';
-import { formatINR } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -127,7 +127,7 @@ export function SettlementsPage() {
   );
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(() => load());
   }, [load]);
 
   const filteredSettlements = useMemo(() => {
@@ -268,14 +268,25 @@ export function SettlementsPage() {
         subtitle={refreshing ? 'Refreshing…' : undefined}
         back
         actions={
-          <button
-            onClick={() => navigate('/friends')}
-            className="btn-ghost rounded-full p-2"
-            aria-label="Settle up with a friend"
-            title="Settle up with a friend"
-          >
-            <Plus size={20} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Refresh settlements"
+              disabled={refreshing}
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={() => navigate('/friends')}
+              className="btn-ghost rounded-full p-2"
+              aria-label="Settle up with a friend"
+              title="Settle up with a friend"
+            >
+              <Plus size={20} />
+            </button>
+          </div>
         }
       />
       <div className="page-content pt-4">
@@ -372,6 +383,7 @@ export function SettlementsPage() {
                       </p>
                       <p className="text-muted text-xs">
                         {format(new Date(s.created_at), 'MMM d, yyyy')}
+                        {s.group_id ? ' · Group settlement' : ''}
                       </p>
                     </div>
                     <div className="flex-shrink-0 text-right">

@@ -17,20 +17,24 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  Edit3,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
-import { formatINR } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { evaluateAmountExpression } from '../../lib/money';
+import { CATEGORIES } from '../../lib/categories';
 import { parseLocalDate } from '../../lib/date';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
 import { SheetDialog } from '../../components/ui/SheetDialog';
+import { AmountExpressionInput } from '../../components/ui/AmountExpressionInput';
 import { format } from 'date-fns';
-import type { RecurringExpense } from '../../types';
+import type { RecurringExpense, RecurringFrequency } from '../../types';
 
 const SpendingInsights = lazy(() =>
   import('../../components/ui/SpendingInsights').then((m) => ({
@@ -40,17 +44,12 @@ const SpendingInsights = lazy(() =>
 
 type DateRangeFilter = 'all' | 'this_month' | 'last_30_days';
 
-const DEFAULT_CATEGORIES = [
-  'Food & Drink',
-  'Transport',
-  'Accommodation',
-  'Entertainment',
-  'Shopping',
-  'Utilities',
-  'Healthcare',
-  'Travel',
-  'Other',
-] as const;
+const RECURRING_FREQUENCIES: { value: RecurringFrequency; label: string }[] = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
+];
 
 interface ActivityItem {
   id: string;
@@ -146,6 +145,7 @@ export function ActivityPage() {
   const [localSearch, setLocalSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [hasMore, setHasMore] = useState(false);
+  const [filterReferenceDate] = useState(() => new Date());
 
   // Recurring bills state
   const [recurringBills, setRecurringBills] = useState<RecurringExpense[]>([]);
@@ -156,6 +156,16 @@ export function ActivityPage() {
   const [processingDue, setProcessingDue] = useState(false);
   const [togglingRecurringId, setTogglingRecurringId] = useState<string | null>(null);
   const [deletingRecurringId, setDeletingRecurringId] = useState<string | null>(null);
+  const [editingRecurring, setEditingRecurring] = useState<RecurringExpense | null>(null);
+  const [editRecurringTitle, setEditRecurringTitle] = useState('');
+  const [editRecurringAmountStr, setEditRecurringAmountStr] = useState('');
+  const [editRecurringFrequency, setEditRecurringFrequency] =
+    useState<RecurringFrequency>('monthly');
+  const [editRecurringNextDate, setEditRecurringNextDate] = useState('');
+  const [editRecurringCategory, setEditRecurringCategory] = useState('');
+  const [editRecurringNotes, setEditRecurringNotes] = useState('');
+  const [editRecurringSaving, setEditRecurringSaving] = useState(false);
+  const [editRecurringError, setEditRecurringError] = useState<string | null>(null);
   const processedDueOnMountRef = useRef(false);
 
   // Bulk delete state
@@ -359,8 +369,16 @@ export function ActivityPage() {
   }, [user]);
 
   useEffect(() => {
-    void load(PAGE_SIZE);
-    void loadRecurring();
+    let active = true;
+    const timer = setTimeout(() => {
+      if (!active) return;
+      void load(PAGE_SIZE);
+      void loadRecurring();
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [load, loadRecurring]);
 
   useEffect(() => {
@@ -463,8 +481,88 @@ export function ActivityPage() {
     }
   };
 
+  const openEditRecurring = (bill: RecurringExpense) => {
+    setEditingRecurring(bill);
+    setEditRecurringTitle(bill.title);
+    setEditRecurringAmountStr((bill.amount_paise / 100).toFixed(2));
+    setEditRecurringFrequency(bill.frequency);
+    setEditRecurringNextDate(bill.next_run_date.substring(0, 10));
+    setEditRecurringCategory(bill.category ?? '');
+    setEditRecurringNotes(bill.notes ?? '');
+    setEditRecurringError(null);
+  };
+
+  const handleSaveEditedRecurring = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const client = getDbClient();
+    if (
+      !user ||
+      !editingRecurring ||
+      editRecurringSaving ||
+      !client ||
+      typeof client.rpc !== 'function'
+    ) {
+      return;
+    }
+    const cleanTitle = editRecurringTitle.trim();
+    const { paise: amountPaise, error: amtError } =
+      evaluateAmountExpression(editRecurringAmountStr);
+    if (!cleanTitle) {
+      setEditRecurringError('Enter a title for this recurring bill.');
+      return;
+    }
+    if (amountPaise === null || amountPaise <= 0) {
+      setEditRecurringError(amtError ?? 'Enter a valid positive amount.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editRecurringNextDate)) {
+      setEditRecurringError('Select a valid next cycle date.');
+      return;
+    }
+
+    setEditRecurringSaving(true);
+    setEditRecurringError(null);
+    setRecurringStatus(null);
+    try {
+      const { error: rpcError } = await client.rpc('update_recurring_expense', {
+        p_recurring_id: editingRecurring.id,
+        p_title: cleanTitle,
+        p_amount_paise: amountPaise,
+        p_frequency: editRecurringFrequency,
+        p_next_run_date: editRecurringNextDate,
+        p_category: editRecurringCategory || null,
+        p_notes: editRecurringNotes.trim() || null,
+      });
+      if (rpcError) {
+        setEditRecurringError(toSafeErrorMessage(rpcError, 'Could not update recurring bill.'));
+        return;
+      }
+      setRecurringBills((prev) =>
+        prev.map((bill) =>
+          bill.id === editingRecurring.id
+            ? {
+                ...bill,
+                title: cleanTitle,
+                amount_paise: amountPaise,
+                frequency: editRecurringFrequency,
+                next_run_date: editRecurringNextDate,
+                category: editRecurringCategory || null,
+                notes: editRecurringNotes.trim() || null,
+              }
+            : bill
+        )
+      );
+      setEditingRecurring(null);
+      setRecurringStatus(`Updated "${cleanTitle}".`);
+    } catch (err) {
+      setEditRecurringError(toSafeErrorMessage(err, 'Could not update recurring bill.'));
+    } finally {
+      setEditRecurringSaving(false);
+    }
+  };
+
   const availableCategories = useMemo(() => {
-    const seen = new Set<string>(DEFAULT_CATEGORIES);
+    const seen = new Set<string>(CATEGORIES);
     const extras: string[] = [];
     for (const item of items) {
       const cat = item.category?.trim();
@@ -474,12 +572,11 @@ export function ActivityPage() {
       }
     }
     extras.sort((a, b) => a.localeCompare(b));
-    return [...DEFAULT_CATEGORIES, ...extras];
+    return [...CATEGORIES, ...extras];
   }, [items]);
 
   const filtered = useMemo(() => {
     const q = localSearch.trim().toLowerCase();
-    const now = new Date();
     return items.filter((i) => {
       if (filter !== 'all' && i.type !== (filter === 'expenses' ? 'expense' : 'settlement')) {
         return false;
@@ -493,7 +590,7 @@ export function ActivityPage() {
           return false;
         }
       }
-      if (!matchesDateRange(i.date, dateRange, now)) {
+      if (!matchesDateRange(i.date, dateRange, filterReferenceDate)) {
         return false;
       }
       if (q && !i.title.toLowerCase().includes(q)) {
@@ -501,7 +598,7 @@ export function ActivityPage() {
       }
       return true;
     });
-  }, [items, filter, categoryFilter, dateRange, localSearch]);
+  }, [items, filter, categoryFilter, dateRange, filterReferenceDate, localSearch]);
 
   // On-device financial summary computed from loaded items (zero server cost)
   const localSummary = useMemo(() => {
@@ -625,6 +722,18 @@ export function ActivityPage() {
               </button>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void load(limit, true);
+                    void loadRecurring();
+                  }}
+                  disabled={refreshing}
+                  className="btn-ghost rounded-full p-2"
+                  aria-label="Refresh activity"
+                >
+                  <RefreshCw size={20} className={refreshing ? 'animate-spin' : ''} />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -936,6 +1045,16 @@ export function ActivityPage() {
                               </span>
                               <button
                                 type="button"
+                                onClick={() => openEditRecurring(bill)}
+                                disabled={isToggling || isDeleting}
+                                className="btn-ghost rounded-lg p-1.5"
+                                aria-label={`Edit ${bill.title}`}
+                                title="Edit"
+                              >
+                                <Edit3 size={15} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleToggleRecurringActive(bill)}
                                 disabled={isToggling || isDeleting}
                                 className="btn-ghost rounded-lg p-1.5"
@@ -1116,6 +1235,123 @@ export function ActivityPage() {
           </div>
         )}
       </div>
+
+      {/* Edit recurring bill dialog */}
+      {editingRecurring && (
+        <SheetDialog
+          title="Edit recurring bill"
+          onClose={() => !editRecurringSaving && setEditingRecurring(null)}
+        >
+          <form onSubmit={(e) => void handleSaveEditedRecurring(e)} className="space-y-4 p-5">
+            <h2 className="text-primary text-base font-semibold">Edit recurring bill</h2>
+            <div>
+              <label htmlFor="recurring-edit-title" className="text-muted mb-1 block text-xs">
+                Title
+              </label>
+              <input
+                id="recurring-edit-title"
+                type="text"
+                value={editRecurringTitle}
+                onChange={(e) => setEditRecurringTitle(e.target.value)}
+                className="input text-sm"
+                maxLength={120}
+              />
+            </div>
+            <div>
+              <label htmlFor="recurring-edit-amount" className="text-muted mb-1 block text-xs">
+                Amount (₹)
+              </label>
+              <AmountExpressionInput
+                id="recurring-edit-amount"
+                compact
+                className="text-sm"
+                value={editRecurringAmountStr}
+                onChange={setEditRecurringAmountStr}
+                placeholder="0.00"
+              />
+            </div>
+            <div>
+              <p className="text-muted mb-1 text-xs">Frequency</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {RECURRING_FREQUENCIES.map((freq) => (
+                  <button
+                    key={freq.value}
+                    type="button"
+                    aria-pressed={editRecurringFrequency === freq.value}
+                    onClick={() => setEditRecurringFrequency(freq.value)}
+                    className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                      editRecurringFrequency === freq.value
+                        ? 'bg-[rgb(var(--color-accent))] text-white'
+                        : 'bg-tertiary text-secondary'
+                    }`}
+                  >
+                    {freq.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="recurring-edit-next-date" className="text-muted mb-1 block text-xs">
+                  Next cycle
+                </label>
+                <input
+                  id="recurring-edit-next-date"
+                  type="date"
+                  value={editRecurringNextDate}
+                  onChange={(e) => setEditRecurringNextDate(e.target.value)}
+                  className="input text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="recurring-edit-category" className="text-muted mb-1 block text-xs">
+                  Category
+                </label>
+                <select
+                  id="recurring-edit-category"
+                  value={editRecurringCategory}
+                  onChange={(e) => setEditRecurringCategory(e.target.value)}
+                  className="input text-sm"
+                >
+                  <option value="">No category</option>
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="recurring-edit-notes" className="text-muted mb-1 block text-xs">
+                Notes
+              </label>
+              <textarea
+                id="recurring-edit-notes"
+                value={editRecurringNotes}
+                onChange={(e) => setEditRecurringNotes(e.target.value)}
+                className="input text-sm"
+                rows={2}
+                maxLength={500}
+              />
+            </div>
+            {editRecurringError && <ErrorMessage message={editRecurringError} />}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setEditingRecurring(null)}
+                disabled={editRecurringSaving}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={editRecurringSaving} className="btn-primary flex-1">
+                {editRecurringSaving ? <Spinner size={16} /> : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        </SheetDialog>
+      )}
 
       {/* Bulk delete confirmation dialog */}
       {showDeleteConfirm && (

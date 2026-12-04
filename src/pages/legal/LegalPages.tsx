@@ -90,8 +90,8 @@ export function PrivacyPage() {
         <h2>Hosting and infrastructure</h2>
         <p>
           The application uses Supabase for authentication, database storage, and backend functions,
-          and Vercel for web hosting. Google Fonts may be requested by the browser to render
-          typography. Payment applications opened through UPI links operate under their own
+          and Vercel for web hosting. Typography uses system UI fonts without external third-party
+          font tracking. Payment applications opened through UPI links operate under their own
           independent terms and policies.
         </p>
       </section>

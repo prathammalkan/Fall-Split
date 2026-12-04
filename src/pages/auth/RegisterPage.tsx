@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../../context/AuthContext';
+import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { isSafeRedirect } from '../../lib/safeRedirect';
 import { Logo } from '../../components/brand/Logo';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -85,6 +86,11 @@ export function RegisterPage() {
 
   const onSubmit = async (data: FormData) => {
     setError(null);
+    const limitResult = consumeRateLimit('authSignIn', RATE_LIMITS.authSignIn);
+    if (!limitResult.allowed) {
+      setError(formatRateLimitMessage('registration attempts', limitResult.retryAfterSeconds));
+      return;
+    }
     const rawRedirect = searchParams.get('redirect');
     const redirectTo = isSafeRedirect(rawRedirect) ? rawRedirect : '/';
     if (redirectTo !== '/') {
@@ -138,7 +144,7 @@ export function RegisterPage() {
 
   if (registered) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
         <div className="w-full max-w-sm text-center">
           <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-[rgb(var(--color-positive)/0.1)]">
             <Mail size={32} className="text-[rgb(var(--color-positive))]" />
@@ -204,7 +210,7 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-8">
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-8">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <Logo size={40} className="mx-auto mb-4" />

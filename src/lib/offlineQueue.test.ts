@@ -2,6 +2,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearOperationsForUser,
+  deleteOperation,
   removeOperationsForExpense,
   getAllOperations,
   getPendingOperations,
@@ -9,10 +10,12 @@ import {
   hasOutboxOperations,
   pruneSyncedOperations,
   queueOfflineOperation,
+  retryOperation,
   syncPendingOperations,
   updateOperationState,
   checkQueueWarning,
   calculateRetryDelay,
+  MAX_RETRY_COUNT,
   QUEUE_WARNING_THRESHOLD,
   SYNCED_RETENTION_MS,
 } from './offlineQueue';
@@ -192,7 +195,7 @@ describe('offlineQueue', () => {
     expect(result.synced).toBe(0);
     expect(result.failed).toBe(1);
     expect(operation?.state).toBe('failed');
-    expect(operation?.lastError).toContain('write failed');
+    expect(operation?.lastError).toBe('Could not sync expense. Please review and try again.');
     expect(operation?.retryCount).toBe(1);
     expect(records.size).toBe(0);
   });
@@ -429,11 +432,68 @@ describe('offlineQueue', () => {
 
     const [operation] = await getAllOperations();
     expect(operation?.state).toBe('conflict');
-    expect(operation?.lastError).toContain('Active authenticated account required');
+    expect(operation?.lastError).toBe('You do not have permission to perform this action.');
 
     // Conflicted operations must NOT be returned in subsequent pending operations
     const pending = await getPendingOperations('user-1');
     expect(pending).toHaveLength(0);
+  });
+
+  it('caps transient retries at MAX_RETRY_COUNT, sanitizes Postgres details, and supports retryOperation/deleteOperation', async () => {
+    const op = await queuePayload('max-retry-cap-key');
+    const listener = vi.fn();
+    window.addEventListener('fs:offline-queue-changed', listener);
+
+    const client = {
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: 'user-1' } },
+          error: null,
+        }),
+      },
+      from: vi.fn(),
+      rpc: vi.fn().mockResolvedValue({
+        data: null,
+        error: {
+          code: '22P02',
+          message: 'invalid input syntax for type uuid in public.expenses',
+        },
+      }),
+    } as unknown as Parameters<typeof syncPendingOperations>[0];
+
+    for (let i = 1; i < MAX_RETRY_COUNT; i++) {
+      const res = await syncPendingOperations(client);
+      expect(res.failed).toBe(1);
+      expect(res.conflicts).toBe(0);
+    }
+
+    const finalFail = await syncPendingOperations(client);
+    expect(finalFail.conflicts).toBe(1);
+    expect(finalFail.failed).toBe(0);
+
+    const [conflicted] = await getAllOperations();
+    expect(conflicted?.state).toBe('conflict');
+    expect(conflicted?.retryCount).toBe(MAX_RETRY_COUNT);
+    expect(conflicted?.lastError).not.toContain('public.expenses');
+    expect(conflicted?.conflictInfo).toMatchObject({
+      exhaustedRetries: true,
+      reason: 'Could not sync expense. Please review and try again.',
+    });
+
+    // retryOperation resets state, retryCount, and clears conflictInfo/lastError
+    await retryOperation(op.id);
+    const [retried] = await getAllOperations();
+    expect(retried?.state).toBe('pending');
+    expect(retried?.retryCount).toBe(0);
+    expect(retried?.lastError).toBeUndefined();
+    expect(retried?.conflictInfo).toBeUndefined();
+
+    // deleteOperation removes the operation and dispatches change event
+    await deleteOperation(op.id);
+    expect(await getAllOperations()).toHaveLength(0);
+    expect(listener).toHaveBeenCalled();
+
+    window.removeEventListener('fs:offline-queue-changed', listener);
   });
 
   it('safely serializes concurrent sync calls', async () => {
@@ -569,5 +629,69 @@ describe('offlineQueue', () => {
     expect(summary.conflicts).toBe(1);
     expect(summary.nextRetryDelayMs).toBeGreaterThanOrEqual(0);
     expect(await hasOutboxOperations()).toBe(true);
+  });
+
+  it('sends itemized payloads atomically and fails legacy incomplete items visibly', async () => {
+    const userId = 'user-1';
+    const idempotencyKey = 'itemized-operation-1';
+    const expensePayload = {
+      title: 'Shared meal',
+      amount_paise: 100,
+      currency: 'INR',
+      split_method: 'itemized',
+      group_id: null,
+      creator_id: userId,
+      expense_date: '2026-01-01',
+      category: null,
+      notes: null,
+      payers: [{ userId, amountPaise: 100 }],
+      shares: [{ userId, amountPaise: 100 }],
+    };
+    const item = {
+      name: 'Meal',
+      quantity: 1,
+      unit_price_paise: 100,
+      total_paise: 100,
+      item_type: 'item' as const,
+      sort_order: 0,
+      allocations: [{ userId, amountPaise: 100 }],
+    };
+
+    await queueOfflineOperation({
+      type: 'create_expense',
+      idempotencyKey,
+      payload: { ...expensePayload, idempotency_key: idempotencyKey, items: [item] },
+    });
+    await queueOfflineOperation({
+      type: 'create_expense',
+      idempotencyKey: 'legacy-itemized-operation',
+      payload: { ...expensePayload, idempotency_key: 'legacy-itemized-operation' },
+    });
+
+    const rpc = vi.fn().mockResolvedValue({ data: 'expense-1', error: null });
+    const client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null }) },
+      rpc,
+    } as unknown as Parameters<typeof syncPendingOperations>[0];
+
+    const summary = await syncPendingOperations(client);
+    const operations = await getAllOperations();
+
+    expect(summary).toMatchObject({ synced: 1, failed: 1, conflicts: 0 });
+    expect(summary.errors[0]?.message).toContain('missing line items');
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('create_itemized_expense_with_records', {
+      p_expense: expect.objectContaining({ idempotency_key: idempotencyKey }),
+      p_payers: expensePayload.payers,
+      p_shares: expensePayload.shares,
+      p_items: [item],
+    });
+    expect(operations.find((operation) => operation.idempotencyKey === idempotencyKey)?.state).toBe(
+      'synced'
+    );
+    expect(
+      operations.find((operation) => operation.idempotencyKey === 'legacy-itemized-operation')
+        ?.state
+    ).toBe('failed');
   });
 });

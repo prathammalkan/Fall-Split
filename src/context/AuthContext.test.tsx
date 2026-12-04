@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
-import { AuthProvider, useAuth } from './AuthContext';
+import { AuthProvider, useAuth, useRequireVerified } from './AuthContext';
 import { db, supabase } from '../lib/supabase';
 import { CacheKey, readCache, writeCache } from '../lib/pageCache';
+import * as pushNotifications from '../lib/pushNotifications';
 import { checkRateLimit, consumeRateLimit, RATE_LIMITS } from '../lib/rateLimiter';
 
 function StateProbe() {
@@ -297,5 +298,110 @@ describe('AuthProvider session transitions', () => {
 
     expect(screen.getByText('signed-out:no-profile')).toBeTruthy();
     expect(signOutSpy).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('preserves active rate limits on initial unauthenticated page load', async () => {
+    consumeRateLimit('authSignIn', RATE_LIMITS.authSignIn, 'anon');
+    expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, 'anon').remaining).toBe(
+      RATE_LIMITS.authSignIn.maxRequests - 1
+    );
+
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session: null },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockReturnValueOnce({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>);
+
+    render(
+      <AuthProvider>
+        <StateProbe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText('signed-out:no-profile')).toBeTruthy());
+    expect(checkRateLimit('authSignIn', RATE_LIMITS.authSignIn, 'anon').remaining).toBe(
+      RATE_LIMITS.authSignIn.maxRequests - 1
+    );
+  });
+
+  it('attempts best-effort push unsubscription before signOut() revokes the session', async () => {
+    const userId = 'push-signout-user';
+    const session = makeSession(userId);
+    const unsubSpy = vi
+      .spyOn(pushNotifications, 'unsubscribeBrowserPush')
+      .mockResolvedValue({ ok: true, status: 'unsubscribed', message: 'Disabled' });
+
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockReturnValueOnce({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>);
+    vi.mocked(db.rpc).mockResolvedValueOnce({
+      data: [{ id: userId, display_name: 'Push User' }],
+      error: null,
+    } as never);
+    const signOutSpy = vi.fn().mockResolvedValue({ error: null });
+    (supabase.auth as unknown as { signOut: ReturnType<typeof vi.fn> }).signOut = signOutSpy;
+
+    let capturedContext: ReturnType<typeof useAuth> | null = null;
+    function CaptureAuth() {
+      const auth = useAuth();
+      useEffect(() => {
+        capturedContext = auth;
+      }, [auth]);
+      return <StateProbe />;
+    }
+
+    render(
+      <AuthProvider>
+        <CaptureAuth />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(`${userId}:Push User`)).toBeTruthy());
+
+    await act(async () => {
+      await capturedContext!.signOut();
+    });
+
+    expect(unsubSpy).toHaveBeenCalledTimes(1);
+    expect(signOutSpy).toHaveBeenCalledTimes(1);
+    expect(unsubSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      signOutSpy.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('reports verified state accurately via useRequireVerified', async () => {
+    function VerifiedProbe() {
+      const { ready, loading } = useRequireVerified();
+      return <span>{loading ? 'loading' : ready ? 'verified-ready' : 'not-verified'}</span>;
+    }
+
+    const unverifiedSession = makeSession('unverified-user');
+    unverifiedSession.user.email_confirmed_at = undefined;
+
+    vi.mocked(supabase.auth.getSession).mockResolvedValueOnce({
+      data: { session: unverifiedSession },
+      error: null,
+    } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+    vi.mocked(supabase.auth.onAuthStateChange).mockReturnValueOnce({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    } as unknown as ReturnType<typeof supabase.auth.onAuthStateChange>);
+    vi.mocked(db.rpc).mockResolvedValueOnce({
+      data: [{ id: 'unverified-user', display_name: 'Unverified' }],
+      error: null,
+    } as never);
+
+    render(
+      <AuthProvider>
+        <VerifiedProbe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText('not-verified')).toBeTruthy());
   });
 });

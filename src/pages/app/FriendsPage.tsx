@@ -16,6 +16,7 @@ import {
   Plus,
   Trash2,
   Receipt,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -27,7 +28,8 @@ import {
   SEARCH_CACHE_TTL_MS,
 } from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
-import { formatINR, evaluateAmountExpression } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
+import { evaluateAmountExpression } from '../../lib/money';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { Avatar } from '../../components/ui/Avatar';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -232,7 +234,7 @@ export function FriendsPage() {
   );
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(() => load());
   }, [load]);
 
   const loadGuests = useCallback(async () => {
@@ -271,7 +273,7 @@ export function FriendsPage() {
   }, [user]);
 
   useEffect(() => {
-    void loadGuests();
+    void Promise.resolve().then(() => loadGuests());
   }, [loadGuests]);
 
   const search = useCallback(
@@ -307,19 +309,34 @@ export function FriendsPage() {
 
       setSearching(true);
       try {
-        const escapedPrefix = trimmed.replace(/[\\%_]/g, '\\$&');
-        const { data, error } = await supabase
-          .from('discoverable_profiles')
-          .select('id, username, display_name, avatar_url')
-          .ilike('username', `${escapedPrefix}%`)
-          .neq('id', user?.id ?? '')
-          .limit(10);
+        let data: Profile[] | null = null;
+        let searchErr: unknown = null;
+
+        if (typeof db?.rpc === 'function') {
+          const rpcRes = await db.rpc('search_discoverable_profiles', { p_prefix: trimmed });
+          if (rpcRes.error) {
+            searchErr = rpcRes.error;
+          } else {
+            data = (rpcRes.data ?? []) as unknown as Profile[];
+          }
+        } else {
+          const escapedPrefix = trimmed.replace(/[\\%_]/g, '\\$&');
+          const res = await supabase
+            .from('discoverable_profiles')
+            .select('id, username, display_name, avatar_url')
+            .ilike('username', `${escapedPrefix}%`)
+            .neq('id', user?.id ?? '')
+            .limit(10);
+          data = (res.data ?? []) as unknown as Profile[];
+          searchErr = res.error;
+        }
+
         if (version !== searchVersion.current) return;
-        if (error) {
+        if (searchErr) {
           setSearchResults([]);
           setSearchError('Could not search users. Check your connection and try again.');
         } else {
-          const fresh = (data ?? []) as unknown as Profile[];
+          const fresh = (data ?? []).filter((p) => p.id !== (user?.id ?? ''));
           setSearchResults(fresh);
           if (user?.id) {
             writeCache(user.id, CacheKey.userSearch(trimmed), fresh);
@@ -354,12 +371,22 @@ export function FriendsPage() {
     setActionError(null);
     setRequestActionLoading(receiverId);
     try {
-      const { error } = await db
-        .from('friend_requests')
-        .insert({ sender_id: user.id, receiver_id: receiverId });
-      if (error) {
+      let sendErr: unknown = null;
+      if (typeof db?.rpc === 'function') {
+        const res = await db.rpc('send_friend_request', { p_receiver_id: receiverId });
+        sendErr = res.error;
+      } else {
+        const res = await db
+          .from('friend_requests')
+          .insert({ sender_id: user.id, receiver_id: receiverId });
+        sendErr = res.error;
+      }
+      if (sendErr) {
         setActionError(
-          'Could not send friend request. You may already have a connection with this person.'
+          toSafeErrorMessage(
+            sendErr,
+            'Could not send friend request. You may already have a connection with this person.'
+          )
         );
         return;
       }
@@ -631,15 +658,24 @@ export function FriendsPage() {
         actions={
           <div className="flex items-center gap-1">
             <button
+              type="button"
+              onClick={() => void load(true)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Refresh friends"
+              disabled={refreshing}
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
               onClick={() => setShowInviteScanner(true)}
-              className="btn-ghost rounded-full p-2"
+              className="btn-ghost min-h-10 rounded-full p-2"
               aria-label="Scan invitation QR code"
             >
               <Camera size={20} />
             </button>
             <button
               onClick={() => setShowInviteModal(true)}
-              className="btn-ghost rounded-full p-2"
+              className="btn-ghost min-h-10 rounded-full p-2"
               aria-label="Invite friends via QR code or link"
             >
               <Share2 size={20} />
@@ -683,7 +719,12 @@ export function FriendsPage() {
 
         {/* Search results */}
         {showSearch && (
-          <div className="card mb-4 overflow-hidden p-0" role="listbox" aria-label="Search results">
+          <div className="card mb-4 overflow-hidden p-0" aria-label="Search results">
+            <p className="sr-only" aria-live="polite">
+              {searching
+                ? 'Searching users'
+                : `${searchResults.length} user${searchResults.length === 1 ? '' : 's'} found`}
+            </p>
             {searchError && <ErrorMessage message={searchError} />}
             {searchResults.length === 0 && !searching && !searchError && (
               <p className="text-muted p-4 text-center text-sm">
@@ -695,24 +736,27 @@ export function FriendsPage() {
                 <Spinner size={20} />
               </div>
             )}
-            {searchResults.map((profile) => (
-              <div key={profile.id} className="list-item" role="option">
-                <Avatar src={profile.avatar_url} name={profile.display_name} size={36} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary text-sm font-medium">{profile.display_name}</p>
-                  <p className="text-muted text-xs">@{profile.username}</p>
-                </div>
-                <button
-                  onClick={() => void sendRequest(profile.id)}
-                  className="btn-primary px-3 py-1.5 text-xs"
-                  disabled={!emailVerified || requestActionLoading !== null}
-                  aria-label={`Send friend request to ${profile.display_name}`}
-                  title={!emailVerified ? 'Verify your email to send requests' : undefined}
-                >
-                  <UserPlus size={14} aria-hidden="true" /> Add
-                </button>
-              </div>
-            ))}
+            <ul className="divide-y divide-[rgb(var(--color-border))]">
+              {searchResults.map((profile) => (
+                <li key={profile.id} className="list-item">
+                  <Avatar src={profile.avatar_url} name={profile.display_name} size={36} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary text-sm font-medium">{profile.display_name}</p>
+                    <p className="text-muted text-xs">@{profile.username}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void sendRequest(profile.id)}
+                    className="btn-primary px-3 py-1.5 text-xs"
+                    disabled={!emailVerified || requestActionLoading !== null}
+                    aria-label={`Send friend request to ${profile.display_name}`}
+                    title={!emailVerified ? 'Verify your email to send requests' : undefined}
+                  >
+                    <UserPlus size={14} aria-hidden="true" /> Add
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

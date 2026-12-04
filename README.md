@@ -65,61 +65,26 @@ npm run dev
 - User-facing Privacy, Terms, and Support pages are available in the app at `/privacy`, `/terms`, and `/support`; these remain drafts until the bracketed operator details and legal review are complete.
 - Third-party production dependency licenses are summarized in [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md). Fall Split itself has no project-level license declared yet.
 
-## Existing Supabase project
+## Supabase & Edge Functions
 
-Use the existing Supabase project selected by the owner; do not create another
-project. Verify its Dashboard identity, API URL, `.env.local` project
-reference, and linked CLI target before any database operation. If the CLI is
-not authenticated, run `supabase login` locally; do not share an access token.
-
-The owner explicitly authorized permanent deletion of all application data in
-the existing production project. The 17 application tables and 3 Auth users
-are empty; the application schema remains and the repository migration ledger
-is not established. No backup was retained, as directed. Deleted application
-rows and Auth users cannot be restored from this repository or a code rollback.
-Do not apply migrations or run a linked reset until schema effects are
-reconciled, a disposable PostgreSQL run passes, a production maintenance barrier
-is in place, and the operator has explicit final authorization. See
-[`supabase/MIGRATION_RECONCILIATION.md`](supabase/MIGRATION_RECONCILIATION.md).
-The Supabase CLI is pinned as a development dependency. After those
-prerequisites are satisfied, use the supported CLI workflow:
+Use the linked Supabase project for the deployment (`supabase/migrations/` manages all schema, RLS, triggers, and RPCs cleanly through `supabase_migrations.schema_migrations`). Before any remote migration, link and verify the target project:
 
 ```bash
 npx supabase login
 npx supabase link --project-ref <verified-existing-project-ref>
 npm run db:migration:list
 npm run db:migrate
-npm run db:migration:list
 ```
 
-`npm run db:migrate` is preview-only and cannot apply migrations. No apply
-script is provided while the production baseline remains unreconciled.
+Configure the Auth Site URL to your deployed app origin and allow the app's `/auth/callback` and `/reset-password` redirects. Configure email verification, password recovery, and production SMTP before accepting real users.
 
-The reviewed repository chain currently runs through migration `018`, with
-`20261021223159_preserve_anonymized_ledger_identity.sql` and
-`20261021225434_revoke_excessive_app_table_privileges.sql` prepared as forward
-migrations but not yet applied. Stop if the migration list or dry run includes
-an unexpected version. Verify the resulting schema, policies, functions,
-grants, and triggers before application tests. The unsafe legacy runner was
-removed because it had no migration ledger and retried selected SQL errors.
+Deploy both Supabase Edge Functions with `--no-verify-jwt` (each function explicitly verifies caller ES256/HS256 JWTs or webhook secrets server-side using Supabase Admin credentials):
 
-Configure the Auth Site URL to the app origin and allow the app's
-`/auth/callback` and `/reset-password` redirects. Configure email verification,
-password recovery, and production-quality SMTP before accepting real users.
-Set up Google or Apple provider credentials and redirect allowlists only if
-those sign-in methods will be offered. Deploy the `delete-account` Edge
-Function with JWT verification enabled and its service-role secret available
-only server-side. Current application code does not require a Storage bucket
-or scheduled database job.
+- `delete-account`: Anonymizes identity/notes, cleans up storage objects in the private `receipts` bucket, and deletes the `auth.users` account.
+- `send-web-push`: Delivers OS Web Push alerts via VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_JWK`, `VAPID_SUBJECT`, `PUSH_WEBHOOK_SECRET`) with strict SSRF validation.
 
-The browser build needs only `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and
-the app's `VITE_APP_URL`; the anon key is public, but the service-role key is
-not. Configure matching production values only as a separately authorized
-cutover after staging flows pass. A frontend rollback cannot restore deleted
-database rows.
-Do not change project URLs as a workaround: accounts, passwords, sessions,
-invitations, expenses, and settlement history do not transfer automatically.
+The browser build needs only `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_APP_URL`, and optionally `VITE_VAPID_PUBLIC_KEY` (public push key); keep `SUPABASE_SERVICE_ROLE_KEY`, `VAPID_PRIVATE_JWK`, and `PUSH_WEBHOOK_SECRET` strictly server-side in Supabase secrets and `.env.local` only.
 
 ## Notes
 
-This repository includes a local migration set under `supabase/migrations/` and a set of operational scripts under `scripts/` for database and auth troubleshooting. These scripts now rely on environment variables instead of embedded credentials.
+Operational database helper scripts live under `scripts/` (`local-db-guard.mjs` protects local-only resets/flushes). All legacy schema repair snapshots were consolidated into versioned migrations under `supabase/migrations/`.

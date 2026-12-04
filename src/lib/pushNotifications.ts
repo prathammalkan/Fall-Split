@@ -96,8 +96,13 @@ export async function resolveVapidPublicKey(): Promise<string | null> {
 
   pendingVapidPromise = (async () => {
     try {
+      const signal =
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(6000)
+          : undefined;
       const response = await fetch(endpoint, {
         method: 'GET',
+        ...(signal ? { signal } : {}),
         ...(anonKey
           ? {
               headers: {
@@ -437,13 +442,21 @@ export async function unsubscribeBrowserPush(): Promise<PushActionResult> {
       }
     }
 
-    await subscription.unsubscribe();
+    const unsubscribed = await subscription.unsubscribe();
 
     if (backendError) {
       return {
         ok: false,
         status: 'error',
         message: backendError,
+      };
+    }
+
+    if (unsubscribed === false) {
+      return {
+        ok: false,
+        status: 'error',
+        message: 'Failed to unsubscribe from browser push notifications.',
       };
     }
 
@@ -596,5 +609,29 @@ export async function sendTestPushNotification(): Promise<{ ok: boolean; message
       ok: false,
       message: toFriendlyPushTestError(raw),
     };
+  }
+}
+
+/**
+ * Synchronize the PWA app icon badge with the user's current unread count.
+ * Never throws; acts as a safe no-op when the Badging API is unsupported.
+ */
+export async function syncAppBadge(unreadCount: number): Promise<void> {
+  if (typeof navigator === 'undefined') return;
+  const nav = navigator as Navigator & {
+    setAppBadge?: (contents?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+
+  try {
+    if (Number.isFinite(unreadCount) && unreadCount > 0) {
+      if (typeof nav.setAppBadge === 'function') {
+        await nav.setAppBadge(Math.floor(unreadCount));
+      }
+    } else if (typeof nav.clearAppBadge === 'function') {
+      await nav.clearAppBadge();
+    }
+  } catch {
+    // Badging API is a progressive enhancement; ignore unsupported/permission errors
   }
 }

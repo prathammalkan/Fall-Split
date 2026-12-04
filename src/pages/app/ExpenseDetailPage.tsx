@@ -12,12 +12,14 @@ import {
   MessageSquare,
   History,
   Send,
+  Copy,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
-import { formatINR } from '../../lib/money';
+import { formatINR } from '../../lib/formatINR';
 import { parseLocalDate } from '../../lib/date';
 import { removeOperationsForExpense } from '../../lib/offlineQueue';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -53,6 +55,22 @@ interface ApprovalRow {
   profile: { display_name: string; avatar_url: string | null } | null;
 }
 
+interface ItemizedAllocationRow {
+  user_id: string;
+  amount_paise: number;
+}
+
+interface ExpenseItemRow {
+  id: string;
+  name: string;
+  quantity: number;
+  unit_price_paise: number;
+  total_paise: number;
+  item_type: string;
+  sort_order: number;
+  allocations?: ItemizedAllocationRow[];
+}
+
 interface ExpenseData {
   id: string;
   title: string;
@@ -71,6 +89,7 @@ interface ExpenseData {
   group: { id: string; name: string } | null;
   expense_payers: PayerRow[];
   expense_shares: ShareRow[];
+  expense_items?: ExpenseItemRow[];
   expense_approvals?: ApprovalRow[];
   expense_comments?: ExpenseCommentWithAuthor[];
   expense_history?: ExpenseHistoryWithActor[];
@@ -134,7 +153,7 @@ export function ExpenseDetailPage() {
   const [history, setHistory] = useState<ExpenseHistoryWithActor[]>([]);
   const [showHistory, setShowHistory] = useState(false);
 
-  const load = useCallback(
+  const fetchExpense = useCallback(
     async (forceRefresh = false) => {
       if (!expenseId) return;
       const cacheUserId = user?.id ?? '';
@@ -150,7 +169,7 @@ export function ExpenseDetailPage() {
           return;
         }
         setRefreshing(true);
-      } else {
+      } else if (forceRefresh) {
         setLoading(true);
       }
       setLoadError(null);
@@ -168,6 +187,25 @@ export function ExpenseDetailPage() {
             setLoadError('Expense not found or access denied.');
           }
           return;
+        }
+
+        let loadedItems: ExpenseItemRow[] = [];
+        if ((data as unknown as ExpenseData).split_method === 'itemized') {
+          try {
+            const { data: itemsData, error: itemsErr } = await supabase
+              .from('expense_items')
+              .select(
+                'id, name, quantity, unit_price_paise, total_paise, item_type, sort_order, allocations:expense_item_allocations (user_id, amount_paise)'
+              )
+              .eq('expense_id', expenseId);
+            if (!itemsErr && Array.isArray(itemsData)) {
+              loadedItems = [...(itemsData as unknown as ExpenseItemRow[])].sort(
+                (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
+              );
+            }
+          } catch {
+            // Optional itemized detail table or minimal test mock
+          }
         }
 
         let approvals: ApprovalRow[] = [];
@@ -248,6 +286,7 @@ export function ExpenseDetailPage() {
 
         const fullExpense: ExpenseData = {
           ...(data as unknown as ExpenseData),
+          expense_items: loadedItems,
           expense_approvals: approvals,
           expense_comments: loadedComments,
           expense_history: loadedHistory,
@@ -271,9 +310,25 @@ export function ExpenseDetailPage() {
     [expenseId, user?.id]
   );
 
+  const load = useCallback(
+    async (forceRefresh = false) => {
+      await fetchExpense(forceRefresh);
+    },
+    [fetchExpense]
+  );
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) {
+        void fetchExpense(false);
+      }
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [fetchExpense]);
 
   const handleApprove = async () => {
     if (!expense || !user) return;
@@ -460,6 +515,23 @@ export function ExpenseDetailPage() {
     manual: 'Manual',
   };
 
+  const handleSplitAgain = () => {
+    if (!expense) return;
+    navigate('/expenses/new', {
+      state: {
+        duplicateFrom: {
+          title: expense.title,
+          amountPaise: expense.amount_paise,
+          category: expense.category,
+          notes: expense.notes,
+          groupId: expense.group?.id ?? null,
+          splitMethod:
+            expense.split_method === 'manual' ? 'adjustment' : (expense.split_method as 'equal'),
+        },
+      },
+    });
+  };
+
   return (
     <div>
       <PageHeader
@@ -467,24 +539,47 @@ export function ExpenseDetailPage() {
         subtitle={refreshing ? 'Refreshing…' : undefined}
         back
         actions={
-          isCreator ? (
-            <>
-              <Link
-                to={`/expenses/${expense.id}/edit`}
-                className="btn-ghost rounded-full p-2"
-                aria-label="Edit expense"
-              >
-                <Edit3 size={18} />
-              </Link>
+          <div className="flex items-center gap-0.5">
+            {user && (
               <button
-                onClick={() => setShowDeleteConfirm(true)}
-                className="btn-ghost rounded-full p-2 text-[rgb(var(--color-negative))]"
-                aria-label="Delete expense"
+                type="button"
+                onClick={handleSplitAgain}
+                className="btn-ghost min-h-10 min-w-10 rounded-full p-2"
+                aria-label="Split again"
+                title="Split again"
               >
-                <Trash2 size={18} />
+                <Copy size={18} />
               </button>
-            </>
-          ) : null
+            )}
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={refreshing}
+              className="btn-ghost min-h-10 min-w-10 rounded-full p-2"
+              aria-label="Refresh expense"
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            {isCreator && (
+              <>
+                <Link
+                  to={`/expenses/${expense.id}/edit`}
+                  className="btn-ghost min-h-10 min-w-10 rounded-full p-2"
+                  aria-label="Edit expense"
+                >
+                  <Edit3 size={18} />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(true)}
+                  className="btn-ghost min-h-10 min-w-10 rounded-full p-2 text-[rgb(var(--color-negative))]"
+                  aria-label="Delete expense"
+                >
+                  <Trash2 size={18} />
+                </button>
+              </>
+            )}
+          </div>
         }
       />
 
@@ -647,6 +742,49 @@ export function ExpenseDetailPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {(expense.expense_items?.length ?? 0) > 0 && (
+          <div>
+            <p className="section-title mb-2">Itemized breakdown</p>
+            <div className="card overflow-hidden p-0">
+              {expense.expense_items!.map((item) => {
+                const isDiscount = item.item_type === 'discount' || item.total_paise < 0;
+                const breakdown = (item.allocations ?? [])
+                  .filter((a) => a.amount_paise > 0)
+                  .map(
+                    (a) =>
+                      `${participantNameById.get(a.user_id) ?? a.user_id}: ${formatINR(a.amount_paise)}`
+                  )
+                  .join(' · ');
+                return (
+                  <div
+                    key={item.id}
+                    className="border-app flex items-start justify-between gap-3 border-b px-4 py-2.5 last:border-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-primary text-sm font-medium">{item.name}</p>
+                      {item.item_type === 'item' && item.quantity > 1 && (
+                        <p className="text-muted text-xs tabular-nums">
+                          {item.quantity} × {formatINR(item.unit_price_paise)}
+                        </p>
+                      )}
+                      {breakdown && <p className="text-muted mt-0.5 text-xs">{breakdown}</p>}
+                    </div>
+                    <span
+                      className={`shrink-0 text-sm font-semibold tabular-nums ${
+                        isDiscount ? 'text-[rgb(var(--color-positive))]' : 'text-primary'
+                      }`}
+                    >
+                      {isDiscount
+                        ? `-${formatINR(Math.abs(item.total_paise))}`
+                        : formatINR(item.total_paise)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -821,6 +959,7 @@ export function ExpenseDetailPage() {
         <div className="card p-3">
           <button
             type="button"
+            aria-expanded={showHistory}
             onClick={() => setShowHistory((v) => !v)}
             className="text-primary flex w-full items-center justify-between text-xs font-semibold"
           >
@@ -907,42 +1046,44 @@ export function ExpenseDetailPage() {
           </SheetDialog>
         )}
 
-        {/* Delete Confirmation Card */}
+        {/* Delete Confirmation Dialog */}
         {showDeleteConfirm && (
-          <div
+          <SheetDialog
+            title="Delete expense"
             role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="delete-dialog-title"
-            aria-describedby="delete-dialog-desc"
-            className="card border-[rgb(var(--color-negative)/0.3)] bg-[rgb(var(--color-negative)/0.05)] p-4"
+            onClose={() => {
+              if (!deleting) setShowDeleteConfirm(false);
+            }}
           >
-            <p id="delete-dialog-title" className="text-primary mb-1 text-sm font-semibold">
-              Delete &ldquo;{expense.title}&rdquo; ({formatINR(expense.amount_paise)})?
-            </p>
-            <p id="delete-dialog-desc" className="text-muted mb-4 text-xs">
-              This will permanently delete this expense and update all participant balances. This
-              action cannot be undone. Confirmed settlements will not be affected.
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirm(false)}
-                className="btn-secondary flex-1"
-                disabled={deleting}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                className="btn-danger inline-flex flex-1 items-center justify-center gap-2"
-                disabled={deleting}
-              >
-                {deleting ? <Spinner size={16} /> : <Trash2 size={16} />}
-                {deleting ? 'Deleting...' : 'Delete'}
-              </button>
+            <div className="space-y-4 p-5">
+              <p className="text-primary text-base font-semibold">
+                Delete &ldquo;{expense.title}&rdquo; ({formatINR(expense.amount_paise)})?
+              </p>
+              <p className="text-muted text-xs">
+                This will permanently delete this expense and update all participant balances. This
+                action cannot be undone. Confirmed settlements will not be affected.
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="btn-secondary flex-1"
+                  disabled={deleting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete()}
+                  className="btn-danger inline-flex flex-1 items-center justify-center gap-2"
+                  disabled={deleting}
+                >
+                  {deleting ? <Spinner size={16} /> : <Trash2 size={16} />}
+                  {deleting ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
             </div>
-          </div>
+          </SheetDialog>
         )}
 
         {/* Dispute Modal (Requirement B7) */}
@@ -972,10 +1113,11 @@ export function ExpenseDetailPage() {
                 ))}
               </div>
               <div>
-                <label className="text-muted mb-1 block text-xs">
+                <label htmlFor="dispute-reason-input" className="text-muted mb-1 block text-xs">
                   Reason for dispute <span className="text-[rgb(var(--color-negative))]">*</span>
                 </label>
                 <textarea
+                  id="dispute-reason-input"
                   value={disputeReason}
                   onChange={(e) => setDisputeReason(e.target.value)}
                   className="input min-h-[80px] w-full text-sm"

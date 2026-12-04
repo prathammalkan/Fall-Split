@@ -59,7 +59,7 @@ export function InvitePage() {
   }, [token]);
 
   useEffect(() => {
-    void loadInvite();
+    void Promise.resolve().then(() => loadInvite());
   }, [loadInvite]);
 
   const acceptInvite = async () => {
@@ -104,7 +104,7 @@ export function InvitePage() {
   if (loading) return <LoadingScreen />;
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
       <div className="w-full max-w-sm text-center">
         <Logo size={48} className="mx-auto mb-6" />
         {success ? (

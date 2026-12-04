@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../lib/supabase';
 import { Logo } from '../../components/brand/Logo';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
@@ -29,25 +30,23 @@ export function ResetPasswordPage() {
   const { updatePassword, session } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [error, setError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
-
-  useEffect(() => {
-    const rawHash = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
+  const [error, setError] = useState<string | null>(() => {
+    const rawHash =
+      typeof window !== 'undefined' && window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : '';
     const hashParams = new URLSearchParams(rawHash);
     const errParam = searchParams.get('error') || hashParams.get('error');
     const errCode = searchParams.get('error_code') || hashParams.get('error_code');
     const errDesc = searchParams.get('error_description') || hashParams.get('error_description');
     if (errParam || errCode || errDesc) {
-      setError(
-        errCode === 'otp_expired' || /expired|invalid/i.test(errDesc ?? '')
-          ? 'Your password reset link has expired or is invalid. Please request a new reset link.'
-          : errDesc || 'Could not validate the password reset link. Please request a new one.'
-      );
+      return errCode === 'otp_expired' || /expired|invalid/i.test(errDesc ?? '')
+        ? 'Your password reset link has expired or is invalid. Please request a new reset link.'
+        : 'Could not validate the password reset link. Please request a new one.';
     }
-  }, [searchParams]);
+    return null;
+  });
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -68,11 +67,12 @@ export function ResetPasswordPage() {
       setError('Could not update password. The link may have expired.');
       return;
     }
+    await supabase.auth.signOut({ scope: 'others' }).catch(() => {});
     navigate('/', { replace: true });
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <Logo size={36} className="mx-auto mb-4" />

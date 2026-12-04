@@ -282,5 +282,52 @@ describe('GroupDetailPage', () => {
     expect(screen.getAllByText('Regular Member').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('You')).toBeTruthy();
     expect(screen.getByText('₹500.00')).toBeTruthy();
+    const settleLink = screen.getByRole('link', { name: 'Settle' });
+    expect(settleLink.getAttribute('href')).toContain('groupId=group-100');
+  });
+
+  it('simplifies multi-member chains via get_group_member_balances and allows admin group edit', async () => {
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'get_group_balances') {
+        return Promise.resolve({
+          data: [{ other_user_id: 'member-user-id', net_paise: -50000 }],
+          error: null,
+        });
+      }
+      if (fn === 'get_group_member_balances') {
+        return Promise.resolve({
+          data: [
+            { from_user_id: 'admin-user-id', to_user_id: 'member-user-id', amount_paise: 50000 },
+          ],
+          error: null,
+        });
+      }
+      if (fn === 'update_group_details') {
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({ data: [], error: null });
+    });
+
+    renderPage();
+
+    const settleLink = await screen.findByRole('link', { name: 'Settle' });
+    expect(settleLink.getAttribute('href')).toBe(
+      '/friends/member-user-id?settle=1&amount=500.00&groupId=group-100'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit group' }));
+    const nameInput = await screen.findByLabelText(/Group name/i);
+    fireEvent.change(nameInput, { target: { value: 'Trip to Spiti' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }));
+
+    await waitFor(() => {
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'update_group_details',
+        expect.objectContaining({
+          p_group_id: 'group-100',
+          p_name: 'Trip to Spiti',
+        })
+      );
+    });
   });
 });

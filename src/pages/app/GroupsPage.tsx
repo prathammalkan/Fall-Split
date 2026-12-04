@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Layers, Search, Archive } from 'lucide-react';
+import { Plus, Layers, Search, Archive, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { readCache, writeCache, CacheKey } from '../../lib/pageCache';
@@ -74,7 +74,7 @@ export function GroupsPage() {
   );
 
   useEffect(() => {
-    void load();
+    void Promise.resolve().then(() => load());
   }, [load]);
 
   const activeGroups = useMemo(
@@ -105,13 +105,25 @@ export function GroupsPage() {
         title="Groups"
         subtitle={refreshing ? 'Refreshing…' : undefined}
         actions={
-          <button
-            onClick={() => navigate('/groups/new')}
-            className="btn-ghost rounded-full p-2"
-            aria-label="New group"
-          >
-            <Plus size={20} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Refresh groups"
+              disabled={refreshing}
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/groups/new')}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="New group"
+            >
+              <Plus size={20} />
+            </button>
+          </div>
         }
       />
       <div className="page-content pt-4">

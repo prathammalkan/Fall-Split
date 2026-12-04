@@ -23,15 +23,16 @@ export function PageHeader({ title, subtitle, back, actions }: PageHeaderProps) 
   };
 
   return (
-    <header className="bg-app border-app sticky top-0 z-30 border-b">
+    <header className="bg-app border-app sticky top-[env(safe-area-inset-top)] z-30 border-b">
       <div className="flex items-center gap-3 px-4 py-3">
         {back && (
           <button
+            type="button"
             onClick={handleBack}
-            className="btn-ghost -ml-2 rounded-full p-2"
+            className="btn-ghost -ml-2 min-h-10 min-w-10 rounded-full p-2"
             aria-label="Go back"
           >
-            <ArrowLeft size={20} />
+            <ArrowLeft size={20} aria-hidden="true" />
           </button>
         )}
         <div className="min-w-0 flex-1">

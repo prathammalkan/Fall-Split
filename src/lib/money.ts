@@ -11,77 +11,15 @@
  */
 
 import Decimal from 'decimal.js';
+import { formatINR, formatINRCompact, parseINR, type Paise, type SignedPaise } from './formatINR';
+
+export { formatINR, formatINRCompact, parseINR, type Paise, type SignedPaise };
 
 const MoneyDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
 const MAX_EXPRESSION_LENGTH = 120;
 const MAX_EXPRESSION_TOKENS = 64;
 const MAX_PAREN_DEPTH = 12;
 const MAX_EXPRESSION_PAISE = 100_000_000_000;
-
-/** Format paise as an INR string: 10050 → "₹100.50" */
-export function formatINR(paise: number): string {
-  if (!Number.isSafeInteger(paise)) {
-    throw new Error(`formatINR: paise must be a safe integer, got ${paise}`);
-  }
-  const isNegative = paise < 0;
-  const abs = Math.abs(paise);
-  const rupees = Math.floor(abs / 100);
-  const paiseRemainder = abs % 100;
-  const formattedRupees = new Intl.NumberFormat('en-IN', {
-    maximumFractionDigits: 0,
-  }).format(rupees);
-  const formattedPaise = String(paiseRemainder).padStart(2, '0');
-  return `${isNegative ? '-' : ''}₹${formattedRupees}.${formattedPaise}`;
-}
-
-/** Format paise as compact form: 150000 → "₹1,500" */
-export function formatINRCompact(paise: number): string {
-  if (!Number.isSafeInteger(paise)) {
-    throw new Error(`formatINRCompact: paise must be a safe integer, got ${paise}`);
-  }
-  const isNegative = paise < 0;
-  const abs = Math.abs(paise);
-  const rupees = abs / 100;
-  const prefix = isNegative ? '-' : '';
-  if (rupees >= 100000) {
-    return `${prefix}₹${(rupees / 100000).toFixed(1)}L`;
-  }
-  if (rupees >= 1000) {
-    return `${prefix}₹${(rupees / 1000).toFixed(1)}K`;
-  }
-  return `${prefix}${formatINR(abs).replace(/^-/, '')}`;
-}
-
-/**
- * Parse a rupee string to paise.
- * Accepts: "100", "100.50", "₹100.50", "1,00,000"
- * Returns null for invalid input.
- */
-export function parseINR(value: string): number | null {
-  if (typeof value !== 'string') return null;
-  const rupeeSymbolIndex = value.indexOf('₹');
-  if (rupeeSymbolIndex > 0 || value.indexOf('₹', rupeeSymbolIndex + 1) !== -1) return null;
-  const normalized = value.replace(/[₹\s]/g, '').trim();
-  const hasCommas = normalized.includes(',');
-  const validGroupedAmount =
-    /^-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{0,2})?$/.test(normalized);
-  if (hasCommas ? !validGroupedAmount : !/^-?\d+(\.\d{0,2})?$/.test(normalized)) return null;
-  const cleaned = normalized.replace(/,/g, '');
-  if (cleaned.startsWith('-')) return null; // amounts cannot be negative in normal flow
-  // Convert to paise using integer math to avoid floating point errors
-  const parts = cleaned.split('.');
-  const rupeeStr = parts[0] ?? '0';
-  const significantRupees = rupeeStr.replace(/^0+(?=\d)/, '');
-  if (significantRupees.length > 14) return null;
-  const paiseStr = (parts[1] ?? '00').padEnd(2, '0').substring(0, 2);
-  try {
-    const totalPaise = BigInt(significantRupees) * 100n + BigInt(paiseStr);
-    if (totalPaise > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-    return Number(totalPaise);
-  } catch {
-    return null;
-  }
-}
 
 export interface AmountExpressionResult {
   paise: number | null;
@@ -151,10 +89,10 @@ function tokenizeAmountExpression(raw: string): ExprToken[] {
       }
       const numStr = raw.slice(start, i);
       const hasCommas = numStr.includes(',');
-      const validWithCommas = /^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?$/.test(
+      const validWithCommas = /^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d*)?$/.test(
         numStr
       );
-      const validPlain = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(numStr);
+      const validPlain = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(numStr);
       if (hasCommas ? !validWithCommas : !validPlain) {
         throw new ExpressionError(`Invalid number "${numStr}"`);
       }
@@ -206,7 +144,7 @@ function evaluateTokens(tokens: ExprToken[]): Decimal {
       }
       consume();
       parenDepth--;
-      return { value: inner, isRawPercent: false };
+      return inner;
     }
     throw new ExpressionError('Invalid expression syntax');
   };
@@ -218,7 +156,7 @@ function evaluateTokens(tokens: ExprToken[]): Decimal {
       if (peek()?.type === 'PERCENT') {
         throw new ExpressionError('Invalid consecutive percentage operators');
       }
-      return { value: node.value, isRawPercent: true };
+      return { value: resolveValue(node), isRawPercent: true };
     }
     return node;
   };
@@ -254,25 +192,38 @@ function evaluateTokens(tokens: ExprToken[]): Decimal {
     return left;
   };
 
-  const parseExpr = (): Decimal => {
-    let acc = resolveValue(parseTerm());
+  const parseExpr = (): { value: Decimal; isRawPercent: boolean } => {
+    let acc = parseTerm();
     while (peek()?.type === 'PLUS' || peek()?.type === 'MINUS') {
       const op = consume();
       const right = parseTerm();
-      if (right.isRawPercent) {
+      if (acc.isRawPercent && right.isRawPercent) {
+        acc = {
+          value: op.type === 'PLUS' ? acc.value.plus(right.value) : acc.value.minus(right.value),
+          isRawPercent: true,
+        };
+      } else if (right.isRawPercent) {
         const rate = right.value.div(100);
-        acc =
-          op.type === 'PLUS'
-            ? acc.times(new MoneyDecimal(1).plus(rate))
-            : acc.times(new MoneyDecimal(1).minus(rate));
+        const base = resolveValue(acc);
+        acc = {
+          value:
+            op.type === 'PLUS'
+              ? base.times(new MoneyDecimal(1).plus(rate))
+              : base.times(new MoneyDecimal(1).minus(rate)),
+          isRawPercent: false,
+        };
       } else {
-        acc = op.type === 'PLUS' ? acc.plus(right.value) : acc.minus(right.value);
+        const leftVal = resolveValue(acc);
+        acc = {
+          value: op.type === 'PLUS' ? leftVal.plus(right.value) : leftVal.minus(right.value),
+          isRawPercent: false,
+        };
       }
     }
     return acc;
   };
 
-  const result = parseExpr();
+  const result = resolveValue(parseExpr());
   if (pos !== tokens.length) {
     throw new ExpressionError('Unexpected token in expression');
   }

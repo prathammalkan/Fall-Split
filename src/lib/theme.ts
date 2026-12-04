@@ -21,6 +21,9 @@ export function getThemePreference(): ThemePreference {
   return 'system';
 }
 
+let activeMediaQuery: MediaQueryList | null = null;
+let activeMediaListener: (() => void) | null = null;
+
 export function applyTheme(preference: ThemePreference): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -39,9 +42,16 @@ export function applyTheme(preference: ThemePreference): void {
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches));
 
-  const themeMeta = document.querySelector('meta[name="theme-color"]:not([media])');
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
     themeMeta.setAttribute('content', resolvedDark ? '#0a0a0a' : '#ffffff');
+  }
+
+  const statusBarMeta = document.querySelector(
+    'meta[name="apple-mobile-web-app-status-bar-style"]'
+  );
+  if (statusBarMeta) {
+    statusBarMeta.setAttribute('content', resolvedDark ? 'black-translucent' : 'default');
   }
 }
 
@@ -58,8 +68,42 @@ export function setThemePreference(preference: ThemePreference): void {
   applyTheme(preference);
 }
 
+export function cleanupThemeListener(): void {
+  if (activeMediaQuery && activeMediaListener) {
+    if (typeof activeMediaQuery.removeEventListener === 'function') {
+      activeMediaQuery.removeEventListener('change', activeMediaListener);
+    } else if (typeof activeMediaQuery.removeListener === 'function') {
+      activeMediaQuery.removeListener(activeMediaListener);
+    }
+  }
+  activeMediaQuery = null;
+  activeMediaListener = null;
+}
+
 export function initTheme(): ThemePreference {
   const pref = getThemePreference();
   applyTheme(pref);
+
+  cleanupThemeListener();
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mediaQuery) {
+      const handleChange = () => {
+        if (getThemePreference() === 'system') {
+          applyTheme('system');
+        }
+      };
+      if (typeof mediaQuery.addEventListener === 'function') {
+        mediaQuery.addEventListener('change', handleChange);
+        activeMediaQuery = mediaQuery;
+        activeMediaListener = handleChange;
+      } else if (typeof mediaQuery.addListener === 'function') {
+        mediaQuery.addListener(handleChange);
+        activeMediaQuery = mediaQuery;
+        activeMediaListener = handleChange;
+      }
+    }
+  }
+
   return pref;
 }

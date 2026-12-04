@@ -4,7 +4,10 @@
  * and totals using pure regex/line scanning with zero external dependencies or eval.
  */
 
-import { parseINR } from './money';
+import Decimal from 'decimal.js';
+import { parseINR } from './formatINR';
+
+const ReceiptDecimal = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
 
 export interface ParsedReceiptItem {
   name: string;
@@ -21,6 +24,7 @@ export interface ParsedReceiptResult {
   discountPaise: number | null;
   tipPaise: number | null;
   tipPercent: number | null;
+  roundOffPaise: number | null;
   grandTotalPaise: number | null;
   itemSubtotalPaise: number;
   skippedLines: string[];
@@ -35,7 +39,9 @@ const DATE_OR_TIME_RE =
   /^(?:date|time)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b/i;
 
 const HEADER_NOISE_RE =
-  /\b(?:thank\s*you|thanks|visit\s*again|welcome|have\s*a\s*(?:nice|great)\s*day|gstin|fssai|cin\b|pan\b|tin\b|tax\s*invoice|invoice|receipt|bill\s*(?:no|num|#)|order\s*(?:no|num|id|#)|token\s*(?:no|#)?|table\s*(?:no|#)?|seat\b|cashier|server\b|waiter|tel\b|phone|mobile|mob\b|fax\b|email|www\.|https?:\/\/|pin\s*code|pincode|road\b|street\b|avenue\b|floor\b|sector\b|phase\b|block\b|opp\.?\b|near\b|address|cash\b|card\b|visa\b|mastercard|rupay|upi\b|gpay|phonepe|paytm|paid\b|change\b|balance\b|round\s*off|roundoff|rounding|total\s*items|total\s*qty|you\s*saved|savings|particulars|description|hsn\b|sac\b)\b/i;
+  /\b(?:thank\s*you|thanks|visit\s*again|welcome|have\s*a\s*(?:nice|great)\s*day|gstin|fssai|cin\b|pan\b|tin\b|tax\s*invoice|invoice|receipt|bill\s*(?:no|num|#)|order\s*(?:no|num|id|#)|token\s*(?:no|#)?|table\s*(?:no|#)?|seat\b|cashier|server\b|waiter|tel\b|phone|mobile|mob\b|fax\b|email|www\.|https?:\/\/|pin\s*code|pincode|road\b|street\b|avenue\b|floor\b|sector\b|phase\b|block\b|opp\.?\b|near\b|address|cash\b|card\b|visa\b|mastercard|rupay|upi\b|gpay|phonepe|paytm|paid\b|change\b|balance\b|total\s*items|total\s*qty|you\s*saved|savings|particulars|description|hsn\b|sac\b)\b/i;
+
+const ROUND_OFF_RE = /\b(?:round[\s-]*off|roundoff|rounding(?:\s+adj(?:ustment)?)?)\b/i;
 
 const ADDRESS_CITY_RE =
   /\b(?:bengaluru|bangalore|mumbai|delhi|new\s*delhi|hyderabad|chennai|pune|kolkata|ahmedabad|jaipur|karnataka|maharashtra|tamil\s*nadu|telangana|india)\b/i;
@@ -55,7 +61,8 @@ const TAX_RE = /\b(?:cgst|sgst|igst|utgst|gst|vat|tax)\b/i;
 const TAX_NOISE_RE = /\b(?:gstin|tax\s*invoice|tax\s*id|tax\s*no|tax\s*summary|hsn|sac)\b/i;
 const TOTAL_TAX_SUMMARY_RE = /\b(?:total\s*(?:gst|tax)|gst\s*total|tax\s*total)\b/i;
 
-const DISCOUNT_RE = /\b(?:discount|disc\.?|coupon|promo(?:\s*code)?|voucher|cashback)\b/i;
+const DISCOUNT_RE =
+  /\b(?:discount|disc\.?|coupon|promo(?:\s*code)?|voucher|cashback)\b|\b\d+(?:\.\d{1,2})?\s*%\s*off\b/i;
 const DISCOUNT_NOISE_RE = /\b(?:after\s*discount|before\s*discount|pre[\s-]*discount)\b/i;
 
 const TIP_RE = /\b(?:tip|gratuity|service\s*charge|s\.?\s*charge|srv\.?\s*chg)\b/i;
@@ -88,7 +95,7 @@ function parseMoneyToken(rawToken: string): ParsedMoney | null {
     .replace(/^(?:₹|rs\.?|inr)\s*/i, '')
     .replace(/₹/g, '')
     .trim();
-  if (!stripped || !/^\d/.test(stripped)) return null;
+  if (!stripped || !/^(?:\d|\.\d)/.test(stripped)) return null;
 
   const paise = parseINR(stripped);
   if (paise === null) return null;
@@ -101,7 +108,7 @@ function parseMoneyToken(rawToken: string): ParsedMoney | null {
  */
 function extractTrailingMoney(line: string): { prefix: string; money: ParsedMoney } | null {
   const match = line.match(
-    /^(.*?)(?:\s+|\.{2,}|[-:|]\s*)(\(?\s*-?(?:₹|rs\.?|inr)?\s*(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?:\.\d{1,2})?\s*\)?)\s*(?!%)$/i
+    /^(.*?)(?:\s+|\.{2,}|[-:|]\s*)(\(?\s*[+-]?(?:₹|rs\.?|inr)?\s*(?:(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?:\.\d{1,2})?|\.\d{1,2})\s*\)?)\s*(?!%)$/i
   );
   if (!match) return null;
 
@@ -131,8 +138,8 @@ function extractPercentages(line: string): number[] {
   return percents;
 }
 
-function roundPercent(value: number): number {
-  return Math.round(value * 100) / 100;
+function roundPercent(value: Decimal): number {
+  return value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
 }
 
 function parseItemLine(line: string): ParsedReceiptItem | null {
@@ -239,6 +246,7 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
     discountPaise: null,
     tipPaise: null,
     tipPercent: null,
+    roundOffPaise: null,
     grandTotalPaise: null,
     itemSubtotalPaise: 0,
     skippedLines: [],
@@ -257,14 +265,17 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
   let subtotalPaise: number | null = null;
   let taxPaiseAccum = 0;
   let hasTaxAmount = false;
-  let taxPercentAccum = 0;
+  let taxPercentAccum = new ReceiptDecimal(0);
   let hasTaxPercent = false;
   let discountPaiseAccum = 0;
+  let discountPercentAccum = new ReceiptDecimal(0);
   let hasDiscount = false;
   let tipPaiseAccum = 0;
   let hasTipAmount = false;
-  let tipPercentAccum = 0;
+  let tipPercentAccum = new ReceiptDecimal(0);
   let hasTipPercent = false;
+  let roundOffAccum = 0;
+  let hasRoundOff = false;
   let grandTotalPaise: number | null = null;
 
   for (const rawLine of lines) {
@@ -276,12 +287,31 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
       continue;
     }
 
+    // 0. Round off / rounding adjustment lines
+    if (ROUND_OFF_RE.test(line)) {
+      const trailing = extractTrailingMoney(line);
+      if (trailing) {
+        const signed = trailing.money.isNegative ? -trailing.money.paise : trailing.money.paise;
+        roundOffAccum += signed;
+        hasRoundOff = true;
+      }
+      skippedLines.push(line);
+      continue;
+    }
+
     // 1. Discount lines
     if (DISCOUNT_RE.test(line) && !DISCOUNT_NOISE_RE.test(line)) {
       const trailing = extractTrailingMoney(line);
       if (trailing && trailing.money.paise > 0) {
         discountPaiseAccum += trailing.money.paise;
         hasDiscount = true;
+      } else {
+        const percents = extractPercentages(line);
+        if (percents.length > 0) {
+          for (const p of percents) {
+            discountPercentAccum = discountPercentAccum.plus(p.toString());
+          }
+        }
       }
       skippedLines.push(line);
       continue;
@@ -291,7 +321,9 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
     if (TIP_RE.test(line)) {
       const percents = extractPercentages(line);
       if (percents.length > 0) {
-        tipPercentAccum += percents.reduce((sum, p) => sum + p, 0);
+        for (const p of percents) {
+          tipPercentAccum = tipPercentAccum.plus(p.toString());
+        }
         hasTipPercent = true;
       }
       const trailing = extractTrailingMoney(line);
@@ -315,7 +347,9 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
       }
 
       if (percents.length > 0 && !(isSummaryTaxLine && hasTaxPercent)) {
-        taxPercentAccum += percents.reduce((sum, p) => sum + p, 0);
+        for (const p of percents) {
+          taxPercentAccum = taxPercentAccum.plus(p.toString());
+        }
         hasTaxPercent = true;
       }
 
@@ -369,6 +403,22 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
 
   const itemSubtotalPaise = items.reduce((sum, item) => sum + item.totalPaise, 0);
 
+  if (discountPercentAccum.gt(0)) {
+    const discountBase =
+      subtotalPaise !== null && subtotalPaise > 0 ? subtotalPaise : itemSubtotalPaise;
+    if (discountBase > 0) {
+      const pctDiscountPaise = new ReceiptDecimal(discountBase)
+        .times(discountPercentAccum)
+        .div(100)
+        .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+        .toNumber();
+      if (pctDiscountPaise > 0) {
+        discountPaiseAccum += pctDiscountPaise;
+        hasDiscount = true;
+      }
+    }
+  }
+
   return {
     items,
     subtotalPaise,
@@ -377,6 +427,7 @@ export function parseReceiptText(raw: string): ParsedReceiptResult {
     discountPaise: hasDiscount ? discountPaiseAccum : null,
     tipPaise: hasTipAmount ? tipPaiseAccum : null,
     tipPercent: hasTipPercent ? roundPercent(tipPercentAccum) : null,
+    roundOffPaise: hasRoundOff ? roundOffAccum : null,
     grandTotalPaise,
     itemSubtotalPaise,
     skippedLines,

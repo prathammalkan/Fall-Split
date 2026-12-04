@@ -30,7 +30,7 @@ function sumSafePaise<T>(values: T[], getAmount: (value: T) => number, operation
   return sum;
 }
 
-function allocateProportionally<T>(
+export function allocateProportionally<T>(
   totalPaise: number,
   assignments: T[],
   getWeight: (assignment: T) => number,
@@ -147,6 +147,19 @@ export function unequalSplit(
     allocations: assignments.map((a) => ({ userId: a.userId, amountPaise: a.amountPaise })),
     reconciled: true,
   };
+}
+
+/**
+ * Sum percentage values with high-precision Decimal arithmetic to prevent IEEE-754 drift
+ * (e.g. 33.333 + 33.333 + 33.334 === 100, 14.1 + 14.2 + 71.7 === 100).
+ */
+export function sumPercentagesDecimal(values: number[]): number {
+  let total = new CalculationDecimal(0);
+  for (const value of values) {
+    if (!Number.isFinite(value)) continue;
+    total = total.plus(value.toString());
+  }
+  return total.toNumber();
 }
 
 /**
@@ -375,10 +388,12 @@ function calculatePercentPaise(basePaise: number, percent: number, label: string
 
 /**
  * F. Itemized split with discount, tax, and tip/service charge.
- * Distributes discount (0 <= discountPaise < itemSubtotalPaise), tax (flat or % on
- * discounted or pre-discount subtotal), and tip (flat or % on discounted subtotal)
+ * Distributes discount (0 <= discountPaise <= itemSubtotalPaise, with grandTotalPaise > 0),
+ * tax (flat or % on discounted or pre-discount subtotal), and tip (flat or % on discounted subtotal)
  * proportionally using Hamilton largest-remainder so SUM(allocations) === grandTotalPaise
  * with zero paise leak and every share >= 0.
+ * Under a 100% discount (discountedSubtotalPaise === 0) with flat tax/tip > 0, post-discount
+ * extras fall back to pre-discount item shares (or equal weights if all are zero).
  */
 export function calculateItemizedWithExtras(
   input: ItemizedWithExtrasInput
@@ -431,9 +446,9 @@ export function calculateItemizedWithExtras(
   const itemShares = participantIds.map((userId) => itemSubtotalByUser.get(userId) ?? 0);
 
   const discountPaise = input.discountPaise ?? 0;
-  if (!isSafePaise(discountPaise) || discountPaise >= itemSubtotalPaise) {
+  if (!isSafePaise(discountPaise) || discountPaise > itemSubtotalPaise) {
     throw new Error(
-      'calculateItemizedWithExtras: discountPaise must satisfy 0 <= discountPaise < itemSubtotalPaise'
+      'calculateItemizedWithExtras: discountPaise must satisfy 0 <= discountPaise <= itemSubtotalPaise'
     );
   }
   const discountedSubtotalPaise = itemSubtotalPaise - discountPaise;
@@ -468,9 +483,7 @@ export function calculateItemizedWithExtras(
 
   const grandTotalPaise = discountedSubtotalPaise + taxPaise + tipPaise;
   if (!Number.isSafeInteger(grandTotalPaise) || grandTotalPaise <= 0) {
-    throw new Error(
-      'calculateItemizedWithExtras: grandTotalPaise exceeds the safe integer paise range'
-    );
+    throw new Error('calculateItemizedWithExtras: grandTotalPaise must be a positive safe integer');
   }
 
   const discountShares =
@@ -486,7 +499,12 @@ export function calculateItemizedWithExtras(
   const discountedShares = participantIds.map(
     (_, index) => itemShares[index]! - discountShares[index]!
   );
-  const taxWeights = applyTaxBeforeDiscount ? itemShares : discountedShares;
+  const hasDiscountedWeights = discountedShares.some((weight) => weight > 0);
+  const hasItemWeights = itemShares.some((weight) => weight > 0);
+  const fallbackWeights = hasItemWeights ? itemShares : participantIds.map(() => 1);
+  const postDiscountWeights = hasDiscountedWeights ? discountedShares : fallbackWeights;
+  const preDiscountWeights = hasItemWeights ? itemShares : participantIds.map(() => 1);
+  const taxWeights = applyTaxBeforeDiscount ? preDiscountWeights : postDiscountWeights;
 
   const taxShares =
     taxPaise > 0
@@ -502,7 +520,7 @@ export function calculateItemizedWithExtras(
     tipPaise > 0
       ? allocateProportionally(
           tipPaise,
-          discountedShares,
+          postDiscountWeights,
           (weight) => weight,
           'calculateItemizedWithExtras(tip)'
         )
