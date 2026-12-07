@@ -3,18 +3,27 @@ import {
   ensureCameraPermission,
   ensurePhotosPermission,
   getDevicePermissionsSnapshot,
+  isNativePushConfigured,
   pickNativeReceiptImage,
   requestDevicePermission,
+  triggerNativeLocalTestNotification,
 } from '../permissions';
 import { getConfiguredInviteOrigin } from '../env';
+import { registerNativePushNotifications, unregisterNativePushToken } from '../nativeLifecycle';
 
 const mocks = vi.hoisted(() => ({
   isNative: false,
+  platform: 'android' as 'android' | 'ios' | 'web',
   checkAllPermissions: vi.fn(),
   requestPermission: vi.fn(),
   pickImage: vi.fn(),
+  isPushConfigured: vi.fn(),
+  createNotificationChannel: vi.fn(),
+  sendLocalTestNotification: vi.fn(),
   openAppSettings: vi.fn(),
   openNotificationSettings: vi.fn(),
+  pushRegister: vi.fn(),
+  pushUnregister: vi.fn(),
 }));
 
 vi.mock('../env', async (importOriginal) => {
@@ -22,14 +31,30 @@ vi.mock('../env', async (importOriginal) => {
   return {
     ...actual,
     isNativePlatform: () => mocks.isNative,
+    isAndroidNative: () => mocks.isNative && mocks.platform === 'android',
+    getAppPlatform: () => (mocks.isNative ? mocks.platform : 'web'),
   };
 });
+
+vi.mock('@capacitor/push-notifications', () => ({
+  PushNotifications: {
+    register: mocks.pushRegister,
+    unregister: mocks.pushUnregister,
+    addListener: vi.fn(),
+    checkPermissions: vi.fn(),
+    requestPermissions: vi.fn(),
+    createChannel: vi.fn(),
+  },
+}));
 
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
     checkAllPermissions: mocks.checkAllPermissions,
     requestPermission: mocks.requestPermission,
     pickImage: mocks.pickImage,
+    isPushConfigured: mocks.isPushConfigured,
+    createNotificationChannel: mocks.createNotificationChannel,
+    sendLocalTestNotification: mocks.sendLocalTestNotification,
     openAppSettings: mocks.openAppSettings,
     openNotificationSettings: mocks.openNotificationSettings,
   }),
@@ -141,5 +166,40 @@ describe('platform permissions helper', () => {
     expect(typeof getConfiguredInviteOrigin() === 'string' || getConfiguredInviteOrigin() === undefined).toBe(
       true
     );
+  });
+
+  it('enables Android OS notification channel cleanly without calling Firebase PushNotifications.register when google-services.json is absent', async () => {
+    mocks.isNative = true;
+    mocks.platform = 'android';
+    mocks.requestPermission.mockResolvedValue({
+      permission: 'notifications',
+      state: 'granted',
+      snapshot: {
+        contacts: 'granted',
+        camera: 'granted',
+        notifications: 'granted',
+        photos: 'granted',
+      },
+    });
+    mocks.isPushConfigured.mockResolvedValue({ configured: false });
+    mocks.createNotificationChannel.mockResolvedValue({ ok: true });
+    mocks.sendLocalTestNotification.mockResolvedValue({
+      ok: true,
+      message: 'Test alert posted to your Android notification shade.',
+    });
+
+    await expect(isNativePushConfigured()).resolves.toBe(false);
+    const reg = await registerNativePushNotifications();
+    expect(reg.ok).toBe(true);
+    expect(reg.status).toBe('os_only');
+    expect(mocks.createNotificationChannel).toHaveBeenCalledOnce();
+    expect(mocks.pushRegister).not.toHaveBeenCalled();
+
+    const testAlert = await triggerNativeLocalTestNotification();
+    expect(testAlert.ok).toBe(true);
+
+    const unreg = await unregisterNativePushToken({ skipRemoteDelete: true });
+    expect(unreg.ok).toBe(true);
+    expect(mocks.pushUnregister).not.toHaveBeenCalled();
   });
 });

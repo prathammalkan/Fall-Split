@@ -610,10 +610,10 @@ export function ExpenseDetailPage() {
                   name={p.profile?.display_name ?? 'Unknown'}
                   size={32}
                 />
-                <span className="text-primary flex-1 text-sm">
+                <span className="text-primary min-w-0 flex-1 truncate text-sm">
                   {p.profile?.display_name ?? 'Unknown'}
                 </span>
-                <span className="text-primary text-sm font-semibold tabular-nums">
+                <span className="text-primary flex-shrink-0 text-sm font-semibold tabular-nums">
                   {formatINR(p.amount_paise)}
                 </span>
               </div>
@@ -635,14 +635,16 @@ export function ExpenseDetailPage() {
                     name={s.profile?.display_name ?? 'Unknown'}
                     size={32}
                   />
-                  <div className="flex-1">
-                    <p className="text-primary text-sm">{s.profile?.display_name ?? 'Unknown'}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary truncate text-sm">
+                      {s.profile?.display_name ?? 'Unknown'}
+                    </p>
                     {s.percentage != null && <p className="text-muted text-xs">{s.percentage}%</p>}
                     {s.share_weight != null && (
                       <p className="text-muted text-xs">{s.share_weight} shares</p>
                     )}
                   </div>
-                  <div className="text-right">
+                  <div className="flex-shrink-0 text-right">
                     <p className="text-primary text-sm font-semibold tabular-nums">
                       {formatINR(s.amount_paise)}
                     </p>

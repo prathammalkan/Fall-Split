@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hideBottomNav = shouldHideBottomNav(pathname);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${hideBottomNav ? ' app-shell-no-nav' : ''}`}>
       <div
         aria-hidden="true"
         className="chrome-bar pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)]"

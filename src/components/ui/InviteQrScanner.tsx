@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Camera, Link2, X } from 'lucide-react';
 import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint } from '@capacitor/barcode-scanner';
 import { parseInviteUrl } from '../../lib/inviteUrl';
@@ -326,18 +327,18 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
     return <div>{scannerContent}</div>;
   }
 
-  return (
+  const modal = (
     <div
       ref={dialogRef}
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-end justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
+      className="fixed inset-0 z-[60] flex items-end justify-center px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:items-center sm:pb-0"
       role="dialog"
       aria-modal="true"
       aria-label="Scan invitation QR code"
     >
       <button
         type="button"
-        className="absolute inset-0 bg-black/50"
+        className="absolute inset-0 bg-black/50 backdrop-blur-[4px]"
         onClick={onClose}
         aria-label="Close scanner"
       />
@@ -352,4 +353,6 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

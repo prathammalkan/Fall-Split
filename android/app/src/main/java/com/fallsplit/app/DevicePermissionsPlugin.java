@@ -2,6 +2,9 @@ package com.fallsplit.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,6 +16,7 @@ import android.provider.Settings;
 import android.util.Base64;
 
 import androidx.activity.result.ActivityResult;
+import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.getcapacitor.JSObject;
@@ -27,6 +31,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -57,7 +63,40 @@ import java.util.concurrent.Executors;
 )
 public class DevicePermissionsPlugin extends Plugin {
     private static final int MAX_PICKED_IMAGE_BYTES = 12 * 1024 * 1024;
+    private static final String DEFAULT_CHANNEL_ID = "fallsplit_updates";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    private void ensureUpdatesChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        Context context = getContext();
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        NotificationChannel existing = manager.getNotificationChannel(DEFAULT_CHANNEL_ID);
+        if (existing != null) return;
+        NotificationChannel channel = new NotificationChannel(
+            DEFAULT_CHANNEL_ID,
+            "Expense & Settlement Updates",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        channel.setDescription("New shared expenses, reminders, and settled balances");
+        manager.createNotificationChannel(channel);
+    }
+
+    private boolean isFirebaseReady() {
+        Context context = getContext();
+        int appIdRes = context.getResources().getIdentifier("google_app_id", "string", context.getPackageName());
+        if (appIdRes == 0) return false;
+        String appId = context.getString(appIdRes);
+        if (appId == null || appId.trim().isEmpty()) return false;
+        try {
+            Class<?> firebaseAppClass = Class.forName("com.google.firebase.FirebaseApp");
+            Method getAppsMethod = firebaseAppClass.getMethod("getApps", Context.class);
+            Object appsObj = getAppsMethod.invoke(null, context);
+            return (appsObj instanceof List<?>) && !((List<?>) appsObj).isEmpty();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     private String resolveAlias(String key) {
         if ("photos".equals(key)) {
@@ -229,6 +268,71 @@ public class DevicePermissionsPlugin extends Plugin {
                 call.reject("Could not load selected image.", ex);
             }
         });
+    }
+
+    @PluginMethod
+    public void isPushConfigured(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("configured", isFirebaseReady());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void createNotificationChannel(PluginCall call) {
+        ensureUpdatesChannel();
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void sendLocalTestNotification(PluginCall call) {
+        Context context = getContext();
+        if (!"granted".equals(resolveState("notifications"))) {
+            JSObject denied = new JSObject();
+            denied.put("ok", false);
+            denied.put("message", "Enable Android notifications permission first.");
+            call.resolve(denied);
+            return;
+        }
+
+        try {
+            ensureUpdatesChannel();
+            Intent launchIntent = new Intent(context, MainActivity.class);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pendingIntent = PendingIntent.getActivity(context, 1001, launchIntent, flags);
+
+            int smallIcon = context.getApplicationInfo().icon;
+            if (smallIcon == 0) {
+                smallIcon = android.R.drawable.ic_dialog_info;
+            }
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, DEFAULT_CHANNEL_ID)
+                .setSmallIcon(smallIcon)
+                .setContentTitle("Fall Split")
+                .setContentText("Device alerts are active on this phone.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+            NotificationManagerCompat.from(context).notify(1001, builder.build());
+
+            JSObject ok = new JSObject();
+            ok.put("ok", true);
+            ok.put("message", "Test alert posted to your Android notification shade.");
+            call.resolve(ok);
+        } catch (SecurityException secEx) {
+            JSObject secErr = new JSObject();
+            secErr.put("ok", false);
+            secErr.put("message", "Notifications permission is required to post alerts.");
+            call.resolve(secErr);
+        } catch (Exception ex) {
+            JSObject err = new JSObject();
+            err.put("ok", false);
+            err.put("message", "Could not display test alert on this device.");
+            call.resolve(err);
+        }
     }
 
     @PluginMethod

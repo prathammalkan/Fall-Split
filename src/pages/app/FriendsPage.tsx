@@ -673,11 +673,20 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
     if (guestExpSplitMode === 'half') {
       guestSharePaise = Math.ceil(totalEval.paise / 2);
     } else if (guestExpSplitMode === 'full') {
-      guestSharePaise = totalEval.paise;
+      // If you paid, friend owes all of total_paise; if friend paid, their own share is 0 so you owe total_paise.
+      guestSharePaise = guestExpPaidByOwner ? totalEval.paise : 0;
     } else {
       const shareEval = evaluateAmountExpression(guestExpCustomShare);
-      if (!shareEval.paise || shareEval.paise <= 0) {
-        setGuestExpError(shareEval.error ?? 'Enter a valid guest share greater than zero.');
+      if (shareEval.paise === null || shareEval.paise < 0) {
+        setGuestExpError(shareEval.error ?? 'Enter a valid guest share amount.');
+        return;
+      }
+      if (guestExpPaidByOwner && shareEval.paise === 0) {
+        setGuestExpError('When you pay, guest share must be greater than zero.');
+        return;
+      }
+      if (!guestExpPaidByOwner && shareEval.paise >= totalEval.paise) {
+        setGuestExpError('When your friend pays, your share must be greater than zero.');
         return;
       }
       if (shareEval.paise > totalEval.paise) {
@@ -918,8 +927,8 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   <li key={profile.id} className="fs-list-item">
                     <Avatar src={profile.avatar_url} name={profile.display_name} size={36} />
                     <div className="min-w-0 flex-1">
-                      <p className="text-primary text-sm font-medium">{profile.display_name}</p>
-                      <p className="text-muted text-xs">@{profile.username}</p>
+                      <p className="text-primary truncate text-sm font-medium">{profile.display_name}</p>
+                      <p className="text-muted truncate text-xs">@{profile.username}</p>
                     </div>
                     {alreadyFriend ? (
                       <Link
@@ -1018,15 +1027,15 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <div key={req.id} className="fs-list-item" role="listitem">
                   <Avatar src={req.profile.avatar_url} name={req.profile.display_name} size={36} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-primary text-sm font-medium">{req.profile.display_name}</p>
-                    <p className="text-muted text-xs">
+                    <p className="text-primary truncate text-sm font-medium">{req.profile.display_name}</p>
+                    <p className="text-muted truncate text-xs">
                       {req.direction === 'received'
                         ? 'Wants to connect with you'
                         : 'Request sent — waiting for them'}
                     </p>
                   </div>
                   {req.direction === 'received' && (
-                    <div className="flex gap-2">
+                    <div className="flex flex-shrink-0 gap-2">
                       <button
                         onClick={() => void respondToRequest(req.id, 'accepted')}
                         className="flex h-8 w-8 items-center justify-center rounded-full bg-[rgb(var(--color-positive)/0.1)] text-[rgb(var(--color-positive))]"
@@ -1046,7 +1055,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     </div>
                   )}
                   {req.direction === 'sent' && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-shrink-0 items-center gap-2">
                       <span className="badge-neutral flex items-center gap-1 text-xs">
                         <Clock size={10} aria-hidden="true" /> Pending
                       </span>
@@ -1118,11 +1127,11 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     >
                       <Avatar src={f.profile.avatar_url} name={f.profile.display_name} size={36} />
                       <div className="min-w-0 flex-1">
-                        <p className="text-primary text-sm font-medium">{f.profile.display_name}</p>
-                        <p className="text-muted text-xs">@{f.profile.username}</p>
+                        <p className="text-primary truncate text-sm font-medium">{f.profile.display_name}</p>
+                        <p className="text-muted truncate text-xs">@{f.profile.username}</p>
                       </div>
                       {f.netPaise !== 0 ? (
-                        <div className="text-right">
+                        <div className="flex-shrink-0 text-right">
                           <p
                             className={`text-sm font-semibold tabular-nums ${f.netPaise > 0 ? 'text-[rgb(var(--color-positive))]' : 'text-[rgb(var(--color-negative))]'}`}
                           >
@@ -1538,6 +1547,15 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     Custom
                   </button>
                 </div>
+                <p className="text-muted mt-1.5 text-[11px]">
+                  {guestExpSplitMode === 'half'
+                    ? 'Split 50 / 50 evenly'
+                    : guestExpSplitMode === 'full'
+                      ? guestExpPaidByOwner
+                        ? `${expenseTargetGuest.display_name} owes 100% of this bill`
+                        : `You owe ${expenseTargetGuest.display_name} 100% of this bill`
+                      : `Enter ${expenseTargetGuest.display_name}'s exact share`}
+                </p>
 
                 {guestExpSplitMode === 'custom' && (
                   <div className="relative mt-2">

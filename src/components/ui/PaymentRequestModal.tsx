@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
 import { Check, Info, ShieldAlert, X } from 'lucide-react';
 import { formatINR } from '../../lib/formatINR';
@@ -50,11 +51,11 @@ export function PaymentRequestModal({
     ? `${payerName} says they paid you ${formatINR(amountPaise)}.`
     : `You are sending ${formatINR(amountPaise)} to ${recipientName}.`;
 
-  return (
+  const modal = (
     <div
       ref={dialogRef}
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center px-4 pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-0 z-[60] flex items-center justify-center px-4 pb-[env(safe-area-inset-bottom)]"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -160,4 +161,6 @@ export function PaymentRequestModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

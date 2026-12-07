@@ -43,10 +43,12 @@ import {
   exportTextDocument,
   getDevicePermissionsSnapshot,
   hasNativePushToken,
+  hasRegisteredRemotePushToken,
   isNativePlatform,
   openNativeAppSettings,
   registerNativePushNotifications,
   requestDevicePermission,
+  triggerNativeLocalTestNotification,
   unregisterNativePushToken,
   type DevicePermissionKey,
   type DevicePermissionState,
@@ -337,30 +339,21 @@ export function ProfilePage() {
           }
           setPushFeedback(res.message);
         } else {
-          const permRes = await requestDevicePermission('notifications');
-          setDevicePerms(permRes.snapshot);
-          setPermissionState(
-            permRes.granted ? 'granted' : permRes.permanentlyDenied ? 'denied' : 'default'
-          );
-          if (!permRes.granted) {
-            setPushFeedback(
-              permRes.permanentlyDenied
-                ? 'Notifications are blocked in Android settings. Tap Settings below to allow them.'
-                : 'Notification permission is required to receive alerts.'
-            );
-            return;
-          }
           const res = await registerNativePushNotifications();
+          const refreshed = await getDevicePermissionsSnapshot();
+          setDevicePerms(refreshed);
+          setPermissionState(
+            refreshed.notifications === 'granted'
+              ? 'granted'
+              : refreshed.notifications === 'denied'
+                ? 'denied'
+                : 'default'
+          );
           if (res.ok) {
             setPushSubscribed(true);
-            setPushFeedback(res.message);
-          } else {
-            setPushFeedback(
-              res.status === 'denied'
-                ? res.message
-                : 'OS notification permission allowed. Background push registration requires Firebase google-services.json in this build.'
-            );
+            setPushJustSubscribed(true);
           }
+          setPushFeedback(res.message);
         }
         return;
       }
@@ -397,7 +390,11 @@ export function ProfilePage() {
           );
           if (res.granted) {
             const reg = await registerNativePushNotifications();
-            if (reg.ok) setPushSubscribed(true);
+            if (reg.ok) {
+              setPushSubscribed(true);
+              setPushJustSubscribed(true);
+              setPushFeedback(reg.message);
+            }
           }
         } else {
           setPermissionState(safeGetPermissionState());
@@ -413,6 +410,11 @@ export function ProfilePage() {
     setSendingTestPush(true);
     setTestPushFeedback(null);
     try {
+      if (nativeApp) {
+        const nativeRes = await triggerNativeLocalTestNotification();
+        setTestPushFeedback(nativeRes);
+        return;
+      }
       await syncExistingPushSubscription({ userId: user.id });
       const result = await sendTestPushNotification();
       setTestPushFeedback(result);
@@ -427,11 +429,11 @@ export function ProfilePage() {
   };
 
   const canSendTestPush =
-    !nativeApp &&
     pushSupported &&
-    pushConfigured &&
     permissionState !== 'denied' &&
-    (pushJustSubscribed || (permissionState === 'granted' && pushSubscribed));
+    (nativeApp
+      ? permissionState === 'granted' && (pushSubscribed || pushJustSubscribed)
+      : pushConfigured && (pushJustSubscribed || (permissionState === 'granted' && pushSubscribed)));
 
   const handleTogglePref = async (key: keyof NotificationPrefsState) => {
     if (!user || savingPrefKey) return;
@@ -747,10 +749,16 @@ export function ProfilePage() {
                         : !pushConfigured
                           ? 'Web push key not configured'
                           : permissionState === 'denied'
-                            ? 'Blocked in browser settings'
+                            ? nativeApp
+                              ? 'Blocked in Android settings'
+                              : 'Blocked in browser settings'
                             : pushSubscribed
-                              ? 'Push alerts active on this device'
-                              : 'Enable device push below to receive alerts when Fall Split is closed'}
+                              ? nativeApp && !hasRegisteredRemotePushToken()
+                                ? 'OS alerts active on this device (foreground & local alerts ready)'
+                                : 'Push alerts active on this device'
+                              : nativeApp
+                                ? 'Enable device notifications below for system alerts'
+                                : 'Enable device push below to receive alerts when Fall Split is closed'}
                   </p>
                 </div>
               </div>

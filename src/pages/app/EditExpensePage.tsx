@@ -1055,7 +1055,9 @@ export function EditExpensePage() {
                     <div className="space-y-2 pt-1">
                       {editPayers.map((payer) => (
                         <div key={payer.userId} className="flex items-center gap-2">
-                          <span className="text-primary flex-1 text-sm">{payer.displayName}</span>
+                          <span className="text-primary min-w-0 flex-1 truncate text-sm">
+                            {payer.displayName}
+                          </span>
                           <AmountExpressionInput
                             compact
                             wrapperClassName="w-32"
@@ -1174,7 +1176,7 @@ export function EditExpensePage() {
                     <div className="space-y-2 pt-1">
                       {activeShareParticipants.map((participant) => (
                         <div key={participant.userId} className="flex items-center gap-2">
-                          <span className="text-primary flex-1 text-sm">
+                          <span className="text-primary min-w-0 flex-1 truncate text-sm">
                             {participant.displayName}
                           </span>
                           <AmountExpressionInput
@@ -1214,7 +1216,7 @@ export function EditExpensePage() {
                     <div className="space-y-2 pt-1">
                       {activeShareParticipants.map((participant) => (
                         <div key={participant.userId} className="flex items-center gap-2">
-                          <span className="text-primary flex-1 text-sm">
+                          <span className="text-primary min-w-0 flex-1 truncate text-sm">
                             {participant.displayName}
                           </span>
                           <div className="relative w-24">
@@ -1287,7 +1289,7 @@ export function EditExpensePage() {
                     <div className="space-y-2 pt-1">
                       {activeShareParticipants.map((participant) => (
                         <div key={participant.userId} className="flex items-center gap-2">
-                          <span className="text-primary flex-1 text-sm">
+                          <span className="text-primary min-w-0 flex-1 truncate text-sm">
                             {participant.displayName}
                           </span>
                           <div className="flex items-center gap-1">
@@ -1380,15 +1382,17 @@ export function EditExpensePage() {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          className="btn-primary w-full"
-          disabled={saving || !canSave}
-        >
-          {saving ? <Spinner size={18} /> : null}
-          Save changes
-        </button>
+        <div className="chrome-footer sticky bottom-0 z-20 -mx-4 border-t border-[var(--surface-glass-border)] px-4 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            className="btn-primary w-full rounded-2xl"
+            disabled={saving || !canSave}
+          >
+            {saving ? <Spinner size={18} /> : null}
+            Save changes
+          </button>
+        </div>
       </div>
     </div>
   );

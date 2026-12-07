@@ -57,6 +57,9 @@ interface DevicePermissionsPlugin {
     mimeType?: string;
     fileName?: string;
   }>;
+  isPushConfigured(): Promise<{ configured?: boolean }>;
+  createNotificationChannel(): Promise<{ ok?: boolean }>;
+  sendLocalTestNotification(): Promise<{ ok?: boolean; message?: string }>;
   openAppSettings(): Promise<{ opened?: boolean }>;
   openNotificationSettings(): Promise<{ opened?: boolean }>;
 }
@@ -268,6 +271,49 @@ export async function pickNativeReceiptImage(): Promise<NativeReceiptPickOutcome
     return { cancelled: false, file: new File([bytes], fileName, { type: mimeType }) };
   } catch {
     return { cancelled: true, error: 'Could not read selected receipt photo.' };
+  }
+}
+
+/** Returns true when Firebase Cloud Messaging / APNs native configuration is present in the app binary. */
+export async function isNativePushConfigured(): Promise<boolean> {
+  if (!isNativePlatform()) return false;
+  try {
+    const res = await DevicePermissions.isPushConfigured();
+    return Boolean(res.configured);
+  } catch {
+    // On iOS native (where DevicePermissions may not yet exist), APNs configuration is handled by iOS entitlements.
+    return false;
+  }
+}
+
+/** Ensures the Android notification channel exists without calling Firebase APIs. */
+export async function ensureNativeNotificationChannel(): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    await DevicePermissions.createNotificationChannel();
+  } catch {
+    // Ignore on platforms without the Android channel helper.
+  }
+}
+
+/** Posts an OS-level test notification on Android when notifications permission is granted. */
+export async function triggerNativeLocalTestNotification(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  if (!isNativePlatform()) {
+    return { ok: false, message: 'Native local notifications require the mobile app.' };
+  }
+  try {
+    const res = await DevicePermissions.sendLocalTestNotification();
+    return {
+      ok: Boolean(res.ok),
+      message:
+        res.message ||
+        (res.ok ? 'Test alert posted on this device.' : 'Could not post test alert.'),
+    };
+  } catch {
+    return { ok: false, message: 'Could not display test alert on this device.' };
   }
 }
 

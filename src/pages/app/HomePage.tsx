@@ -704,7 +704,7 @@ export function HomePage() {
                           {item.isGuest ? 'Off-app contact · tap to invite' : `@${item.profile.username}`}
                         </p>
                       </div>
-                      <div className="text-right">
+                      <div className="flex-shrink-0 text-right">
                         <p
                           className={`text-sm font-semibold tabular-nums ${
                             theyOweYou ? 'amount-positive' : 'amount-negative'
@@ -759,12 +759,12 @@ export function HomePage() {
               <div className="card overflow-hidden p-0">
                 {data.groups.map((g) => (
                   <Link key={g.id} to={`/groups/${g.id}`} className="fs-list-item">
-                    <GroupBadge type={g.type} size={38} />
+                    <GroupBadge type={g.type} size={40} />
                     <p className="text-primary min-w-0 flex-1 truncate text-[14.5px] font-medium">
                       {g.name}
                     </p>
                     {g.netPaise !== 0 ? (
-                      <div className="text-right">
+                      <div className="flex-shrink-0 text-right">
                         <p
                           className={`text-sm font-semibold tabular-nums ${
                             g.netPaise > 0 ? 'amount-positive' : 'amount-negative'
@@ -777,7 +777,7 @@ export function HomePage() {
                         </p>
                       </div>
                     ) : (
-                      <span className="text-muted text-xs font-medium">Settled</span>
+                      <span className="text-muted flex-shrink-0 text-xs font-medium">Settled</span>
                     )}
                     <ChevronRight
                       size={16}
@@ -833,7 +833,7 @@ export function HomePage() {
                         </p>
                       </div>
                       {exp.userNetPaise !== 0 ? (
-                        <div className="text-right">
+                        <div className="flex-shrink-0 text-right">
                           <p
                             className={`text-sm font-semibold tabular-nums ${
                               exp.userNetPaise > 0 ? 'amount-positive' : 'amount-negative'
@@ -846,7 +846,7 @@ export function HomePage() {
                           </p>
                         </div>
                       ) : (
-                        <span className="text-muted text-xs">Personal</span>
+                        <span className="text-muted flex-shrink-0 text-xs">Personal</span>
                       )}
                     </Link>
                   );

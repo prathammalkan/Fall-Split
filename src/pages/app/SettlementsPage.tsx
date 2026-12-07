@@ -333,15 +333,15 @@ export function SettlementsPage() {
                   key={settlement.id}
                   className="flex items-center justify-between gap-3 rounded-lg bg-[rgb(var(--color-pending)/0.06)] px-2.5 py-2"
                 >
-                  <div>
-                    <p className="text-primary text-sm font-medium">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary truncate text-sm font-medium">
                       {settlement.payer?.display_name ?? 'Deleted User'}
                     </p>
                     <p className="text-muted text-[11px]">
                       {STATUS_LABELS[settlement.status] ?? settlement.status}
                     </p>
                   </div>
-                  <p className="text-primary text-sm font-semibold tabular-nums">
+                  <p className="text-primary flex-shrink-0 text-sm font-semibold tabular-nums">
                     {formatINR(settlement.amount_paise)}
                   </p>
                 </div>

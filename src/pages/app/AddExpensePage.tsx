@@ -2485,7 +2485,9 @@ export function AddExpensePage() {
             {participants.map((p) => (
               <div key={p.userId} className="flex items-center gap-2">
                 <Avatar src={p.profile.avatar_url} name={p.profile.display_name} size={28} />
-                <span className="text-primary flex-1 text-sm">{p.profile.display_name}</span>
+                <span className="text-primary min-w-0 flex-1 truncate text-sm">
+                  {p.profile.display_name}
+                </span>
                 <AmountExpressionInput
                   compact
                   wrapperClassName="w-32"
@@ -2535,7 +2537,9 @@ export function AddExpensePage() {
             {participants.map((p) => (
               <div key={p.userId} className="flex items-center gap-2">
                 <Avatar src={p.profile.avatar_url} name={p.profile.display_name} size={28} />
-                <span className="text-primary flex-1 text-sm">{p.profile.display_name}</span>
+                <span className="text-primary min-w-0 flex-1 truncate text-sm">
+                  {p.profile.display_name}
+                </span>
                 <div className="relative w-24">
                   <input
                     type="number"
@@ -2599,8 +2603,10 @@ export function AddExpensePage() {
             {participants.map((p) => (
               <div key={p.userId} className="flex items-center gap-2">
                 <Avatar src={p.profile.avatar_url} name={p.profile.display_name} size={28} />
-                <span className="text-primary flex-1 text-sm">{p.profile.display_name}</span>
-                <div className="flex items-center gap-1">
+                <span className="text-primary min-w-0 flex-1 truncate text-sm">
+                  {p.profile.display_name}
+                </span>
+                <div className="flex flex-shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() =>

@@ -14,8 +14,14 @@ import {
   NATIVE_AUTH_CALLBACK_URL,
   NATIVE_CUSTOM_SCHEME,
 } from './env';
+import {
+  ensureNativeNotificationChannel,
+  isNativePushConfigured,
+  requestDevicePermission,
+} from './permissions';
 
 const NATIVE_PUSH_TOKEN_KEY = 'fs_native_push_token';
+const NATIVE_OS_ALERTS_KEY = 'fs_native_os_alerts_enabled';
 let initialized = false;
 let currentDeepLinkNavigator: ((path: string) => void) | null = null;
 let pendingDeepLinkPath: string | null = null;
@@ -47,6 +53,17 @@ export function registerDeepLinkNavigator(navigateFn: (path: string) => void): (
 }
 
 export function hasNativePushToken(): boolean {
+  try {
+    return Boolean(
+      localStorage.getItem(NATIVE_PUSH_TOKEN_KEY)?.trim() ||
+        localStorage.getItem(NATIVE_OS_ALERTS_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function hasRegisteredRemotePushToken(): boolean {
   try {
     return Boolean(localStorage.getItem(NATIVE_PUSH_TOKEN_KEY)?.trim());
   } catch {
@@ -204,7 +221,7 @@ async function handleNativeUrlOpen(rawUrl: string): Promise<void> {
 
 export async function registerNativePushNotifications(): Promise<{
   ok: boolean;
-  status: 'registered' | 'denied' | 'unsupported' | 'error';
+  status: 'registered' | 'os_only' | 'denied' | 'unsupported' | 'error';
   message: string;
 }> {
   if (!isNativePlatform()) {
@@ -217,26 +234,37 @@ export async function registerNativePushNotifications(): Promise<{
   }
 
   try {
-    let perms = await PushNotifications.checkPermissions();
-    if (perms.receive === 'prompt' || perms.receive === 'prompt-with-rationale') {
-      perms = await PushNotifications.requestPermissions();
-    }
-    if (perms.receive !== 'granted') {
+    const permRes = await requestDevicePermission('notifications');
+    if (!permRes.granted) {
       return {
         ok: false,
         status: 'denied',
-        message: 'Notification permission was denied in system settings.',
+        message: permRes.permanentlyDenied
+          ? 'Notifications are blocked in Android settings. Tap Open Notification Settings to allow them.'
+          : 'Notification permission was denied.',
       };
     }
 
     if (isAndroidNative()) {
-      await PushNotifications.createChannel({
-        id: 'fallsplit_updates',
-        name: 'Expense & Settlement Updates',
-        description: 'New shared expenses, reminders, and settled balances',
-        importance: 4,
-        visibility: 1,
-      });
+      await ensureNativeNotificationChannel();
+    }
+
+    try {
+      localStorage.setItem(NATIVE_OS_ALERTS_KEY, '1');
+    } catch {
+      // Ignore unavailable storage
+    }
+
+    // Crucial: calling Firebase PushNotifications.register() on Android when google-services.json
+    // is missing throws IllegalStateException ("Default FirebaseApp is not initialized") and crashes the app!
+    const firebaseReady = isAndroidNative() ? await isNativePushConfigured() : true;
+    if (!firebaseReady) {
+      return {
+        ok: true,
+        status: 'os_only',
+        message:
+          'Device notifications enabled on Android. Remote background push requires adding Firebase google-services.json in store builds.',
+      };
     }
 
     let resolved = false;
@@ -336,10 +364,14 @@ export async function unregisterNativePushToken(options?: {
     }
     try {
       localStorage.removeItem(NATIVE_PUSH_TOKEN_KEY);
+      localStorage.removeItem(NATIVE_OS_ALERTS_KEY);
     } catch {
       // Ignore unavailable storage
     }
-    await PushNotifications.unregister().catch(() => undefined);
+    const firebaseReady = isAndroidNative() ? await isNativePushConfigured() : true;
+    if (firebaseReady) {
+      await PushNotifications.unregister().catch(() => undefined);
+    }
     return { ok: true, message: 'Device notifications disabled.' };
   } catch {
     return { ok: false, message: 'Could not disable device notifications.' };
@@ -405,12 +437,15 @@ export async function initNativeLifecycle(): Promise<void> {
       }).catch(() => undefined);
     }
 
-    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-      const url = (action.notification.data as { url?: unknown } | undefined)?.url;
-      if (typeof url === 'string' && isSafeRedirect(url)) {
-        dispatchDeepLink(url);
-      }
-    }).catch(() => undefined);
+    const pushConfigured = isAndroidNative() ? await isNativePushConfigured() : true;
+    if (pushConfigured) {
+      await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+        const url = (action.notification.data as { url?: unknown } | undefined)?.url;
+        if (typeof url === 'string' && isSafeRedirect(url)) {
+          dispatchDeepLink(url);
+        }
+      }).catch(() => undefined);
+    }
   } catch {
     // Ignore initialization failures on partial plugin setups
   }
