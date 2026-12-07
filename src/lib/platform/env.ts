@@ -41,9 +41,37 @@ export function isUpiAppLaunchSupported(): boolean {
   return !/iPhone|iPad|iPod/i.test(ua);
 }
 
-export function getPublicAppOrigin(): string {
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    return (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      /^127(?:\.\d{1,3}){3}$/.test(host)
+    );
+  } catch {
+    return true;
+  }
+}
+
+export function getConfiguredInviteOrigin(): string | undefined {
   const envUrl = (import.meta.env['VITE_APP_URL'] as string | undefined)?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, '');
+  const isProdBuild = Boolean(import.meta.env.PROD);
+  if (isProdBuild) {
+    if (envUrl && !isLocalhostUrl(envUrl) && envUrl.startsWith('https://')) {
+      return envUrl.replace(/\/+$/, '');
+    }
+    return isNativePlatform() ? DEFAULT_PUBLIC_APP_ORIGIN : undefined;
+  }
+  return envUrl ? envUrl.replace(/\/+$/, '') : undefined;
+}
+
+export function getPublicAppOrigin(): string {
+  const configured = getConfiguredInviteOrigin();
+  if (configured) return configured;
   if (isNativePlatform()) return DEFAULT_PUBLIC_APP_ORIGIN;
   if (typeof window !== 'undefined' && window.location?.origin) {
     return window.location.origin;

@@ -12,7 +12,13 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
 import { getInviteUrl } from '../../lib/inviteUrl';
-import { getPublicAppOrigin, shareLinkOrText } from '../../lib/platform';
+import {
+  getConfiguredInviteOrigin,
+  getPublicAppOrigin,
+  isNativePlatform,
+  openNativeAppSettings,
+  shareLinkOrText,
+} from '../../lib/platform';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import {
   buildContactHashesForInput,
@@ -231,7 +237,7 @@ export function ContactsImportSheet({
       if (tErr || !token) throw tErr ?? new Error('Could not create invite link');
       const url = getInviteUrl(
         token,
-        import.meta.env['VITE_APP_URL'] as string | undefined,
+        getConfiguredInviteOrigin(),
         getPublicAppOrigin(),
         import.meta.env.PROD
       );
@@ -314,13 +320,24 @@ export function ContactsImportSheet({
         {error && <ErrorMessage message={error} />}
 
         {permissionDenied && (
-          <button
-            type="button"
-            onClick={() => void loadFromPhonebook()}
-            className="btn-primary w-full text-xs"
-          >
-            Grant Contacts Access
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void loadFromPhonebook()}
+              className="btn-primary min-w-0 flex-1 text-xs"
+            >
+              Allow Contacts
+            </button>
+            {isNativePlatform() && (
+              <button
+                type="button"
+                onClick={() => void openNativeAppSettings()}
+                className="btn-secondary min-w-0 flex-1 text-xs"
+              >
+                Open App Settings
+              </button>
+            )}
+          </div>
         )}
 
         {loading && (
@@ -460,7 +477,7 @@ export function ContactsImportSheet({
               type="text"
               value={manualName}
               onChange={(e) => setManualName(e.target.value)}
-              placeholder="Friend's name (optional if searching phone/email)"
+              placeholder="Friend's name (optional)"
               className="input text-sm"
               maxLength={60}
             />
@@ -468,7 +485,7 @@ export function ContactsImportSheet({
               type="text"
               value={manualContact}
               onChange={(e) => setManualContact(e.target.value)}
-              placeholder="Phone (+91...) or email (friend@gmail.com)"
+              placeholder="Phone or email"
               className="input text-sm"
               maxLength={100}
               required

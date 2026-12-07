@@ -18,7 +18,7 @@ import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 import { Spinner } from './Spinner';
 import { getInviteUrl } from '../../lib/inviteUrl';
 import { copyTextToClipboard } from '../../lib/clipboard';
-import { getPublicAppOrigin, shareLinkOrText } from '../../lib/platform';
+import { getConfiguredInviteOrigin, getPublicAppOrigin, shareLinkOrText } from '../../lib/platform';
 import { buildWhatsAppUrl } from '../../lib/contacts';
 
 const InviteQrScanner = lazy(() =>
@@ -63,7 +63,7 @@ export function ShareInviteModal({
   const buildUrlForToken = useCallback((token: string): string => {
     return getInviteUrl(
       token,
-      import.meta.env['VITE_APP_URL'] as string | undefined,
+      getConfiguredInviteOrigin(),
       getPublicAppOrigin(),
       import.meta.env.PROD
     );

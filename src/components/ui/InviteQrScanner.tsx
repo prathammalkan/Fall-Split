@@ -4,7 +4,13 @@ import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint } from '@capac
 import { parseInviteUrl } from '../../lib/inviteUrl';
 import { ErrorMessage } from './ErrorMessage';
 import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
-import { getPublicAppOrigin, isNativePlatform } from '../../lib/platform';
+import {
+  ensureCameraPermission,
+  getConfiguredInviteOrigin,
+  getPublicAppOrigin,
+  isNativePlatform,
+  openNativeAppSettings,
+} from '../../lib/platform';
 
 interface InviteQrScannerProps {
   onScan: (token: string) => void;
@@ -35,6 +41,7 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
   const lastInvalidValueRef = useRef<string | null>(null);
   const onCloseRef = useRef(onClose);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [unsupportedBrowser, setUnsupportedBrowser] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [manualUrl, setManualUrl] = useState('');
@@ -65,10 +72,22 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
 
     const start = async () => {
       setCameraError(null);
+      setCameraPermissionDenied(false);
       setUnsupportedBrowser(false);
       setScanError(null);
 
       if (isNativePlatform()) {
+        const cameraPerm = await ensureCameraPermission();
+        if (disposed || scannedRef.current) return;
+        if (!cameraPerm.granted) {
+          setCameraPermissionDenied(cameraPerm.permanentlyDenied);
+          setCameraError(
+            cameraPerm.permanentlyDenied
+              ? 'Camera permission is blocked. Open App Settings → Permissions → Camera to scan QR codes.'
+              : 'Camera permission is needed to scan invite QR codes.'
+          );
+          return;
+        }
         try {
           const result = await CapacitorBarcodeScanner.scanBarcode({
             hint: CapacitorBarcodeScannerTypeHint.QR_CODE,
@@ -79,7 +98,7 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
           if (raw) {
             const token = parseInviteUrl(
               raw,
-              import.meta.env['VITE_APP_URL'] as string | undefined,
+              getConfiguredInviteOrigin(),
               getPublicAppOrigin(),
               import.meta.env.PROD
             );
@@ -160,7 +179,7 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
             try {
               const token = parseInviteUrl(
                 barcode.rawValue,
-                import.meta.env['VITE_APP_URL'] as string | undefined,
+                getConfiguredInviteOrigin(),
                 getPublicAppOrigin(),
                 import.meta.env.PROD
               );
@@ -206,7 +225,7 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
     try {
       const token = parseInviteUrl(
         trimmed,
-        import.meta.env['VITE_APP_URL'] as string | undefined,
+        getConfiguredInviteOrigin(),
         getPublicAppOrigin(),
         import.meta.env.PROD
       );
@@ -228,10 +247,21 @@ export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrS
             <p className="text-secondary leading-relaxed">{cameraError}</p>
           </div>
         ) : (
-          <ErrorMessage
-            message={cameraError}
-            retry={() => setRetryAttempt((attempt) => attempt + 1)}
-          />
+          <div className="space-y-2.5">
+            <ErrorMessage
+              message={cameraError}
+              retry={() => setRetryAttempt((attempt) => attempt + 1)}
+            />
+            {isNativePlatform() && cameraPermissionDenied && (
+              <button
+                type="button"
+                onClick={() => void openNativeAppSettings()}
+                className="btn-secondary w-full text-xs"
+              >
+                Open App Settings
+              </button>
+            )}
+          </div>
         )
       ) : (
         <>

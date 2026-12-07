@@ -218,7 +218,7 @@ export async function registerNativePushNotifications(): Promise<{
 
   try {
     let perms = await PushNotifications.checkPermissions();
-    if (perms.receive === 'prompt') {
+    if (perms.receive === 'prompt' || perms.receive === 'prompt-with-rationale') {
       perms = await PushNotifications.requestPermissions();
     }
     if (perms.receive !== 'granted') {

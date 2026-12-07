@@ -1,4 +1,9 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import {
+  isNativePlatform,
+  openNativeAppSettings,
+  pickNativeReceiptImage,
+} from '../../lib/platform';
 import { useParams, useNavigate } from 'react-router-dom';
 import Decimal from 'decimal.js';
 import { ChevronDown, Plus, Minus, Camera } from 'lucide-react';
@@ -125,9 +130,11 @@ export function EditExpensePage() {
   const [editPayers, setEditPayers] = useState<EditablePayer[]>([]);
   const [editShares, setEditShares] = useState<EditableShare[]>([]);
   const [extraProfilesLoaded, setExtraProfilesLoaded] = useState(false);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [existingReceiptSignedUrl, setExistingReceiptSignedUrl] = useState<string | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [photosPermissionBlocked, setPhotosPermissionBlocked] = useState(false);
   const [removeReceiptRequested, setRemoveReceiptRequested] = useState(false);
 
   const receiptPreviewUrl = useMemo(() => {
@@ -304,8 +311,7 @@ export function EditExpensePage() {
     };
   }, [receiptPreviewUrl]);
 
-  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
+  const applyPickedReceiptFile = (file: File | null) => {
     setReceiptError(null);
     if (!file) {
       setReceiptFile(null);
@@ -319,6 +325,30 @@ export function EditExpensePage() {
     }
     setRemoveReceiptRequested(false);
     setReceiptFile(file);
+  };
+
+  const handlePickReceipt = async () => {
+    setReceiptError(null);
+    setPhotosPermissionBlocked(false);
+    if (isNativePlatform()) {
+      const picked = await pickNativeReceiptImage();
+      if (picked.cancelled) {
+        if (picked.denied) {
+          setPhotosPermissionBlocked(Boolean(picked.permanentlyDenied));
+        }
+        if (picked.error) {
+          setReceiptError(picked.error);
+        }
+        return;
+      }
+      applyPickedReceiptFile(picked.file);
+      return;
+    }
+    receiptInputRef.current?.click();
+  };
+
+  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    applyPickedReceiptFile(event.target.files?.[0] ?? null);
   };
 
   const handleAutoFillEditedPercentage = () => {
@@ -807,12 +837,19 @@ export function EditExpensePage() {
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="edit-expense-receipt-input"
+              onClick={(event) => {
+                if (isNativePlatform()) {
+                  event.preventDefault();
+                  void handlePickReceipt();
+                }
+              }}
               className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
             >
               <Camera size={16} className="text-[rgb(var(--color-accent))]" />
               <span>Receipt photo</span>
             </label>
             <input
+              ref={receiptInputRef}
               id="edit-expense-receipt-input"
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -820,14 +857,15 @@ export function EditExpensePage() {
               className="sr-only"
             />
             <div className="flex items-center gap-2">
-              <label
-                htmlFor="edit-expense-receipt-input"
+              <button
+                type="button"
+                onClick={() => void handlePickReceipt()}
                 className="chip cursor-pointer text-xs font-medium"
               >
                 {receiptFile || (original.receipt_url && !removeReceiptRequested)
                   ? 'Replace'
                   : 'Choose image'}
-              </label>
+              </button>
               {(receiptFile || (original.receipt_url && !removeReceiptRequested)) && (
                 <button
                   type="button"
@@ -881,7 +919,18 @@ export function EditExpensePage() {
             </p>
           )}
           {receiptError && (
-            <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+            <div className="mt-2 space-y-1.5">
+              <p className="text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+              {isNativePlatform() && photosPermissionBlocked && (
+                <button
+                  type="button"
+                  onClick={() => void openNativeAppSettings()}
+                  className="btn-secondary min-h-8 px-3 py-1 text-xs"
+                >
+                  Open App Settings
+                </button>
+              )}
+            </div>
           )}
         </div>
 

@@ -16,6 +16,10 @@ import {
   Wallet,
   Inbox,
   Download,
+  BookUser,
+  Camera,
+  Image as ImageIcon,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
@@ -37,10 +41,16 @@ import { detectIosDevice, detectStandalonePwa } from '../../hooks/usePwaInstall'
 import { copyTextToClipboard } from '../../lib/clipboard';
 import {
   exportTextDocument,
+  getDevicePermissionsSnapshot,
   hasNativePushToken,
   isNativePlatform,
+  openNativeAppSettings,
   registerNativePushNotifications,
+  requestDevicePermission,
   unregisterNativePushToken,
+  type DevicePermissionKey,
+  type DevicePermissionState,
+  type DevicePermissionsSnapshot,
 } from '../../lib/platform';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
@@ -122,6 +132,8 @@ export function ProfilePage() {
   const [pushJustSubscribed, setPushJustSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [devicePerms, setDevicePerms] = useState<DevicePermissionsSnapshot | null>(null);
+  const [requestingPermKey, setRequestingPermKey] = useState<DevicePermissionKey | null>(null);
   const [sendingTestPush, setSendingTestPush] = useState(false);
   const [testPushFeedback, setTestPushFeedback] = useState<{ ok: boolean; message: string } | null>(
     null
@@ -132,12 +144,41 @@ export function ProfilePage() {
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
+    const refreshPermissions = async () => {
+      const snapshot = await getDevicePermissionsSnapshot();
+      if (cancelled) return;
+      setDevicePerms(snapshot);
+      if (nativeApp) {
+        const mapped: PushPermissionState =
+          snapshot.notifications === 'granted'
+            ? 'granted'
+            : snapshot.notifications === 'denied'
+              ? 'denied'
+              : snapshot.notifications === 'unsupported'
+                ? 'unsupported'
+                : 'default';
+        setPermissionState(mapped);
+      } else {
         setPermissionState(safeGetPermissionState());
       }
-    });
-    if (!pushSupported) return;
+    };
+
+    void refreshPermissions();
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshPermissions();
+      }
+    };
+    window.addEventListener('focus', refreshPermissions);
+    document.addEventListener('visibilitychange', onResume);
+
+    if (!pushSupported) {
+      return () => {
+        cancelled = true;
+        window.removeEventListener('focus', refreshPermissions);
+        document.removeEventListener('visibilitychange', onResume);
+      };
+    }
     if (nativeApp) {
       void Promise.resolve().then(() => {
         if (!cancelled) {
@@ -147,6 +188,8 @@ export function ProfilePage() {
       });
       return () => {
         cancelled = true;
+        window.removeEventListener('focus', refreshPermissions);
+        document.removeEventListener('visibilitychange', onResume);
       };
     }
     void (async () => {
@@ -294,11 +337,30 @@ export function ProfilePage() {
           }
           setPushFeedback(res.message);
         } else {
+          const permRes = await requestDevicePermission('notifications');
+          setDevicePerms(permRes.snapshot);
+          setPermissionState(
+            permRes.granted ? 'granted' : permRes.permanentlyDenied ? 'denied' : 'default'
+          );
+          if (!permRes.granted) {
+            setPushFeedback(
+              permRes.permanentlyDenied
+                ? 'Notifications are blocked in Android settings. Tap Settings below to allow them.'
+                : 'Notification permission is required to receive alerts.'
+            );
+            return;
+          }
           const res = await registerNativePushNotifications();
           if (res.ok) {
             setPushSubscribed(true);
+            setPushFeedback(res.message);
+          } else {
+            setPushFeedback(
+              res.status === 'denied'
+                ? res.message
+                : 'OS notification permission allowed. Background push registration requires Firebase google-services.json in this build.'
+            );
           }
-          setPushFeedback(res.message);
         }
         return;
       }
@@ -319,6 +381,30 @@ export function ProfilePage() {
       setPushFeedback('Could not update push notification settings on this device.');
     } finally {
       setPushBusy(false);
+    }
+  };
+
+  const handleRequestDevicePermission = async (key: DevicePermissionKey) => {
+    if (requestingPermKey) return;
+    setRequestingPermKey(key);
+    try {
+      const res = await requestDevicePermission(key);
+      setDevicePerms(res.snapshot);
+      if (key === 'notifications') {
+        if (nativeApp) {
+          setPermissionState(
+            res.granted ? 'granted' : res.permanentlyDenied ? 'denied' : 'default'
+          );
+          if (res.granted) {
+            const reg = await registerNativePushNotifications();
+            if (reg.ok) setPushSubscribed(true);
+          }
+        } else {
+          setPermissionState(safeGetPermissionState());
+        }
+      }
+    } finally {
+      setRequestingPermKey(null);
     }
   };
 
@@ -708,6 +794,15 @@ export function ProfilePage() {
               )}
 
               {pushFeedback && <p className="text-secondary text-xs">{pushFeedback}</p>}
+              {nativeApp && permissionState === 'denied' && (
+                <button
+                  type="button"
+                  onClick={() => void openNativeAppSettings('notifications')}
+                  className="btn-secondary w-full rounded-xl text-xs"
+                >
+                  Open Notification Settings
+                </button>
+              )}
               {testPushFeedback && (
                 <p
                   role="status"
@@ -791,6 +886,113 @@ export function ProfilePage() {
               {prefFeedback && (
                 <p className="text-xs text-[rgb(var(--color-negative))]">{prefFeedback}</p>
               )}
+            </div>
+          </section>
+        )}
+
+        {!deletionBlocked && user && (
+          <section className="mb-5 space-y-2" aria-label="Device permissions">
+            <div className="flex items-center justify-between px-1">
+              <p className="section-title">Device permissions</p>
+              <span className="text-muted text-[11px]">
+                {nativeApp ? 'Android OS access' : 'Browser access'}
+              </span>
+            </div>
+            <div className="card divide-y divide-[var(--surface-glass-border)] overflow-hidden p-0">
+              {(
+                [
+                  {
+                    key: 'notifications',
+                    label: 'Notifications',
+                    description: 'Alerts for expenses, reminders, and settlements',
+                    icon: Bell,
+                  },
+                  {
+                    key: 'contacts',
+                    label: 'Contacts',
+                    description: 'Match friends securely from your phonebook',
+                    icon: BookUser,
+                  },
+                  {
+                    key: 'camera',
+                    label: 'Camera',
+                    description: 'Scan friend and group QR invitations',
+                    icon: Camera,
+                  },
+                  {
+                    key: 'photos',
+                    label: 'Photos & media',
+                    description: 'Attach receipt images when logging bills',
+                    icon: ImageIcon,
+                  },
+                ] as const
+              ).map(({ key, label, description, icon: Icon }) => {
+                const state: DevicePermissionState = devicePerms?.[key] ?? 'prompt';
+                const canRequest =
+                  nativeApp
+                    ? state === 'prompt' || state === 'prompt-with-rationale'
+                    : key === 'notifications' && state === 'prompt';
+                const badgeText =
+                  state === 'granted'
+                    ? 'Allowed'
+                    : state === 'denied'
+                      ? 'Blocked'
+                      : state === 'unsupported'
+                        ? nativeApp
+                          ? 'Unavailable'
+                          : 'App only'
+                        : 'Ask on tap';
+                return (
+                  <div key={key} className="flex items-center justify-between gap-3 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
+                        <Icon
+                          size={15}
+                          className="text-[rgb(var(--color-accent-text))]"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-primary text-sm font-medium">{label}</p>
+                        <p className="text-muted truncate text-[11px]">{description}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-shrink-0 items-center gap-2">
+                      {state === 'granted' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[rgb(var(--color-positive)/0.14)] px-2.5 py-1 text-[11px] font-semibold text-[rgb(var(--color-positive))]">
+                          <ShieldCheck size={12} aria-hidden="true" />
+                          Allowed
+                        </span>
+                      ) : canRequest ? (
+                        <button
+                          type="button"
+                          disabled={requestingPermKey === key}
+                          onClick={() => void handleRequestDevicePermission(key)}
+                          className="btn-secondary min-h-8 rounded-full px-3 py-1 text-xs"
+                        >
+                          {requestingPermKey === key ? 'Asking…' : 'Allow'}
+                        </button>
+                      ) : state === 'denied' && nativeApp ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openNativeAppSettings(
+                              key === 'notifications' ? 'notifications' : 'app'
+                            )
+                          }
+                          className="btn-secondary min-h-8 rounded-full px-3 py-1 text-xs text-[rgb(var(--color-negative))]"
+                        >
+                          Settings
+                        </button>
+                      ) : (
+                        <span className="bg-tertiary text-secondary rounded-full px-2.5 py-1 text-[11px] font-medium">
+                          {badgeText}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}

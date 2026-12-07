@@ -28,7 +28,14 @@ import {
   type SuggestedFriendProfile,
 } from '../../lib/contacts';
 import { getInviteUrl } from '../../lib/inviteUrl';
-import { getPublicAppOrigin, triggerSuccessHaptic } from '../../lib/platform';
+import {
+  getConfiguredInviteOrigin,
+  getPublicAppOrigin,
+  isNativePlatform,
+  openNativeAppSettings,
+  pickNativeReceiptImage,
+  triggerSuccessHaptic,
+} from '../../lib/platform';
 import {
   equalSplit,
   unequalSplit,
@@ -592,9 +599,11 @@ export function AddExpensePage() {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Receipt photo attachment state
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [photosPermissionBlocked, setPhotosPermissionBlocked] = useState(false);
 
   // Recurring bill state
   const [repeatEnabled, setRepeatEnabled] = useState(() => Boolean(restoredDraft?.repeatEnabled));
@@ -1528,8 +1537,7 @@ export function AddExpensePage() {
     }
   }, [splitMethod, effectiveTotalPaise, participants]);
 
-  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
+  const applyPickedReceiptFile = (file: File | null) => {
     setReceiptError(null);
     if (!file) {
       setReceiptFile(null);
@@ -1542,6 +1550,30 @@ export function AddExpensePage() {
       return;
     }
     setReceiptFile(file);
+  };
+
+  const handlePickReceipt = async () => {
+    setReceiptError(null);
+    setPhotosPermissionBlocked(false);
+    if (isNativePlatform()) {
+      const picked = await pickNativeReceiptImage();
+      if (picked.cancelled) {
+        if (picked.denied) {
+          setPhotosPermissionBlocked(Boolean(picked.permanentlyDenied));
+        }
+        if (picked.error) {
+          setReceiptError(picked.error);
+        }
+        return;
+      }
+      applyPickedReceiptFile(picked.file);
+      return;
+    }
+    receiptInputRef.current?.click();
+  };
+
+  const handleReceiptFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    applyPickedReceiptFile(event.target.files?.[0] ?? null);
   };
 
   const handleSave = async (
@@ -1657,7 +1689,7 @@ export function AddExpensePage() {
               if (typeof tok === 'string' && tok.length >= 16) {
                 inviteUrl = getInviteUrl(
                   tok,
-                  import.meta.env['VITE_APP_URL'] as string | undefined,
+                  getConfiguredInviteOrigin(),
                   getPublicAppOrigin(),
                   import.meta.env.PROD
                 );
@@ -2832,12 +2864,19 @@ export function AddExpensePage() {
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="expense-receipt-input"
+                    onClick={(event) => {
+                      if (isNativePlatform()) {
+                        event.preventDefault();
+                        void handlePickReceipt();
+                      }
+                    }}
                     className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
                   >
                     <Camera size={16} className="text-[rgb(var(--color-accent-text))]" />
                     <span>Attach receipt</span>
                   </label>
                   <input
+                    ref={receiptInputRef}
                     id="expense-receipt-input"
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -2850,18 +2889,20 @@ export function AddExpensePage() {
                       onClick={() => {
                         setReceiptFile(null);
                         setReceiptError(null);
+                        setPhotosPermissionBlocked(false);
                       }}
                       className="text-muted text-xs hover:underline"
                     >
                       Remove
                     </button>
                   ) : (
-                    <label
-                      htmlFor="expense-receipt-input"
+                    <button
+                      type="button"
+                      onClick={() => void handlePickReceipt()}
                       className="chip cursor-pointer text-xs font-medium"
                     >
                       Choose image
-                    </label>
+                    </button>
                   )}
                 </div>
                 {receiptFile && (
@@ -2882,7 +2923,18 @@ export function AddExpensePage() {
                   </div>
                 )}
                 {receiptError && (
-                  <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+                  <div className="mt-2 space-y-1.5">
+                    <p className="text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+                    {isNativePlatform() && photosPermissionBlocked && (
+                      <button
+                        type="button"
+                        onClick={() => void openNativeAppSettings()}
+                        className="btn-secondary min-h-8 px-3 py-1 text-xs"
+                      >
+                        Open App Settings
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 

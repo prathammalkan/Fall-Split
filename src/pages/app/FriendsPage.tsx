@@ -806,7 +806,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setSearchError(null);
                 }
               }}
-              placeholder="Search name, @username, phone, or email…"
+              placeholder="Name, @handle or phone"
               className="input pr-9 pl-10"
               autoComplete="off"
               aria-label="Search users by name or username"
@@ -832,14 +832,14 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
               )
             )}
           </div>
-          <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5">
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setShowContactsSheet(true)}
-              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+              className="btn-secondary min-h-8 justify-center gap-1.5 rounded-full px-2 py-1.5 text-xs whitespace-nowrap"
             >
-              <BookUser size={13} className="text-accent-label" aria-hidden="true" />
-              From contacts
+              <BookUser size={13} className="text-accent-label flex-shrink-0" aria-hidden="true" />
+              Contacts
             </button>
             <button
               type="button"
@@ -848,10 +848,10 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 setInviteSheetTab('qr');
                 setShowInviteModal(true);
               }}
-              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+              className="btn-secondary min-h-8 justify-center gap-1.5 rounded-full px-2 py-1.5 text-xs whitespace-nowrap"
             >
-              <QrCode size={13} aria-hidden="true" />
-              My QR &amp; Scan
+              <QrCode size={13} className="flex-shrink-0" aria-hidden="true" />
+              QR &amp; Scan
             </button>
             <button
               type="button"
@@ -859,10 +859,10 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 setAddGuestError(null);
                 setShowAddGuestModal(true);
               }}
-              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+              className="btn-secondary min-h-8 justify-center gap-1.5 rounded-full px-2 py-1.5 text-xs whitespace-nowrap"
             >
-              <UserPlus size={13} aria-hidden="true" />
-              Add off-app
+              <UserPlus size={13} className="flex-shrink-0" aria-hidden="true" />
+              Off-app
             </button>
           </div>
         </div>

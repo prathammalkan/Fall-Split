@@ -1043,18 +1043,18 @@ export function GroupDetailPage() {
 
         {/* Group Ledger Hero */}
         <div className="balance-hero">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-3">
               <GroupBadge type={group.type} size={40} />
-              <div>
-                <p className="text-xs font-medium text-white/65">Group expenses</p>
+              <div className="min-w-0">
+                <p className="text-xs font-medium whitespace-nowrap text-white/65">Group expenses</p>
                 <p className="text-[26px] leading-tight font-extrabold tracking-[-0.03em] text-white tabular-nums">
                   {formatINR(confirmedTotalPaise)}
                 </p>
               </div>
             </div>
             <span
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap tabular-nums ${
                 myNetPaise > 0
                   ? 'bg-emerald-500/20 text-emerald-300'
                   : myNetPaise < 0
