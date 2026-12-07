@@ -6,6 +6,7 @@ import { invalidateLedgerCaches } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { LoadingScreen } from '../../components/ui/LoadingScreen';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
+import { CheckCircle2 } from 'lucide-react';
 import { Logo } from '../../components/brand/Logo';
 import { Spinner } from '../../components/ui/Spinner';
 
@@ -106,60 +107,62 @@ export function InvitePage() {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center px-4 py-6">
       <div className="w-full max-w-sm text-center">
-        <Logo size={48} className="mx-auto mb-6" />
-        {success ? (
-          <>
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[rgb(var(--color-positive)/0.1)]">
-              <span className="text-3xl">🎉</span>
-            </div>
-            <h1 className="text-primary mb-2 text-xl font-bold">You're connected!</h1>
-            <p className="text-secondary">Redirecting you now…</p>
-          </>
-        ) : error ? (
-          <>
-            <ErrorMessage message={error} />
-            <button onClick={() => navigate('/')} className="btn-secondary mt-4 w-full">
-              Go home
-            </button>
-          </>
-        ) : (
-          <>
-            <h1 className="text-primary mb-2 text-xl font-bold">You're invited!</h1>
-            <p className="text-secondary mb-2">
-              <strong>{creatorName}</strong> invited you to connect on Fall Split.
-            </p>
-            <p className="text-muted mb-6 text-sm">
-              {inviteType === 'group'
-                ? 'Accept to join their group.'
-                : 'Accept to become friends and split expenses together.'}
-            </p>
-            {!user ? (
-              <>
-                <Link
-                  to={`/login?redirect=${encodeURIComponent(`/invite/${token}`)}`}
-                  className="btn-primary w-full"
-                >
-                  Sign in to accept
-                </Link>
-                <Link
-                  to={`/register?redirect=${encodeURIComponent(`/invite/${token}`)}`}
-                  className="btn-secondary mt-2 w-full"
-                >
-                  Create an account
-                </Link>
-              </>
-            ) : (
-              <button
-                onClick={() => void acceptInvite()}
-                className="btn-primary w-full"
-                disabled={accepting}
-              >
-                {accepting ? <Spinner size={18} /> : null}
-                Accept invitation
+        <div className="card-elevated rounded-3xl p-6">
+          <Logo size={44} className="mx-auto mb-5" />
+          {success ? (
+            <>
+              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-positive)/0.14)] text-[rgb(var(--color-positive))]">
+                <CheckCircle2 size={28} aria-hidden="true" />
+              </div>
+              <h1 className="text-primary mb-2 text-xl font-bold">You're connected!</h1>
+              <p className="text-secondary text-sm">Redirecting you now…</p>
+            </>
+          ) : error ? (
+            <>
+              <ErrorMessage message={error} />
+              <button onClick={() => navigate('/')} className="btn-secondary mt-4 w-full">
+                Go home
               </button>
-            )}
-          </>
-        )}
+            </>
+          ) : (
+            <>
+              <h1 className="text-primary mb-2 text-xl font-bold">You're invited!</h1>
+              <p className="text-secondary mb-2 text-sm">
+                <strong className="text-primary">{creatorName}</strong> invited you to connect on Fall Split.
+              </p>
+              <p className="text-muted mb-6 text-xs">
+                {inviteType === 'group'
+                  ? 'Accept to join their group.'
+                  : 'Accept to become friends and split expenses together.'}
+              </p>
+              {!user ? (
+                <>
+                  <Link
+                    to={`/login?redirect=${encodeURIComponent(`/invite/${token}`)}`}
+                    className="btn-primary w-full"
+                  >
+                    Sign in to accept
+                  </Link>
+                  <Link
+                    to={`/register?redirect=${encodeURIComponent(`/invite/${token}`)}`}
+                    className="btn-secondary mt-2.5 w-full"
+                  >
+                    Create an account
+                  </Link>
+                </>
+              ) : (
+                <button
+                  onClick={() => void acceptInvite()}
+                  className="btn-primary w-full"
+                  disabled={accepting}
+                >
+                  {accepting ? <Spinner size={18} /> : null}
+                  Accept invitation
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

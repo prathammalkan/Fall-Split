@@ -2,7 +2,7 @@ import { createCanvas } from 'canvas';
 import { writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const BG = '#120b08';
+const BG = '#09090b';
 const ACCENT = '#ea580c';
 
 function drawBolt(ctx, x, y, w, h) {

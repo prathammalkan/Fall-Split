@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Users, Layers, Plus, Share2, QrCode, Camera } from 'lucide-react';
+import { Users, Layers, Plus, Share2, Camera } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Spinner } from '../../components/ui/Spinner';
 import { FriendsPage } from './FriendsPage';
@@ -40,25 +40,24 @@ export function PeoplePage() {
       <PageHeader
         title="People"
         actions={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             {activeTab === 'friends' ? (
               <>
                 <button
                   type="button"
                   onClick={() => setShowInviteScanner(true)}
-                  className="btn-ghost min-h-10 rounded-full p-2"
+                  className="btn-ghost h-9 min-h-9 w-9 min-w-9 rounded-full p-0"
                   aria-label="Scan invitation QR code"
                 >
-                  <Camera size={19} />
+                  <Camera size={18} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowInviteModal(true)}
-                  className="btn-secondary min-h-9 gap-1.5 rounded-full px-3 py-1.5 text-xs"
+                  className="btn-primary min-h-9 gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
                   aria-label="Invite friends via QR code or link"
                 >
                   <Share2 size={14} aria-hidden="true" />
-                  <QrCode size={13} aria-hidden="true" />
                   <span>Invite</span>
                 </button>
               </>
@@ -114,7 +113,7 @@ export function PeoplePage() {
 
       <Suspense
         fallback={
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
             <Spinner size={28} />
           </div>
         }

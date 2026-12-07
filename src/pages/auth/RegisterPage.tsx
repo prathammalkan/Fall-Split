@@ -232,7 +232,7 @@ export function RegisterPage() {
       <div className="relative w-full max-w-[390px]">
         <div className="mb-6 text-center">
           <Logo size={42} className="mx-auto mb-3 shadow-md" />
-          <h1 className="text-primary text-2xl font-extrabold tracking-tight">Create account</h1>
+          <h1 className="text-primary text-2xl font-bold tracking-[-0.025em]">Create account</h1>
           <p className="text-muted mt-1 text-sm">Split bills fairly with friends</p>
         </div>
 
@@ -320,14 +320,14 @@ export function RegisterPage() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   className="input pr-10 pl-10"
-                  placeholder="Min 8 chars, 1 uppercase, 1 number"
+                  placeholder="8+ chars, 1 uppercase, 1 number"
                   aria-invalid={!!errors.password}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="text-muted hover:text-primary absolute top-1/2 right-3 -translate-y-1/2 p-1"
-                  aria-label="Toggle password"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
@@ -372,14 +372,14 @@ export function RegisterPage() {
               By creating an account, you agree to our{' '}
               <Link
                 to="/terms"
-                className="font-medium text-[rgb(var(--color-accent-text))] underline underline-offset-2"
+                className="font-medium whitespace-nowrap text-[rgb(var(--color-accent-text))] underline underline-offset-2"
               >
                 Terms &amp; Conditions
               </Link>{' '}
               and{' '}
               <Link
                 to="/privacy"
-                className="font-medium text-[rgb(var(--color-accent-text))] underline underline-offset-2"
+                className="font-medium whitespace-nowrap text-[rgb(var(--color-accent-text))] underline underline-offset-2"
               >
                 Privacy Policy
               </Link>

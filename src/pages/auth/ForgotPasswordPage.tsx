@@ -94,7 +94,7 @@ export function ForgotPasswordPage() {
       <div className="w-full max-w-[390px]">
         <div className="mb-6 text-center">
           <Logo size={40} className="mx-auto mb-3 shadow-md" />
-          <h1 className="text-primary text-2xl font-extrabold tracking-tight">Forgot password</h1>
+          <h1 className="text-primary text-2xl font-bold tracking-[-0.025em]">Forgot password</h1>
           <p className="text-muted mt-1 text-sm">We'll send a reset link</p>
         </div>
 

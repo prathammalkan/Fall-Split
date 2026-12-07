@@ -15,7 +15,6 @@ import {
   Camera,
   Plus,
   Trash2,
-  Receipt,
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -32,6 +31,7 @@ import { formatINR } from '../../lib/formatINR';
 import { evaluateAmountExpression } from '../../lib/money';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { Avatar } from '../../components/ui/Avatar';
+import { CategoryBadge } from '../../components/ui/CategoryIcon';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Spinner } from '../../components/ui/Spinner';
@@ -733,12 +733,12 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
         {actionError && <ErrorMessage message={actionError} />}
         {loadError && <ErrorMessage message={loadError} retry={() => void load(true)} />}
 
-        {/* Unified Splitwise-style Friend Search + Quick Actions */}
-        <div className="mb-4 space-y-2.5">
+        {/* Unified Splitwise-style Spotlight Search */}
+        <div className="mb-4">
           <div className="relative">
             <Search
               size={16}
-              className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
+              className="text-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
               aria-hidden="true"
             />
             <input
@@ -753,37 +753,30 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 }
               }}
               placeholder="Search name or @username…"
-              className="input pl-9"
+              className="input pr-9 pl-10"
               autoComplete="off"
               aria-label="Search users by name or username"
             />
-            {searching && (
+            {searching ? (
               <div className="absolute top-1/2 right-3 -translate-y-1/2">
                 <Spinner size={16} />
               </div>
+            ) : (
+              searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSearchError(null);
+                  }}
+                  className="text-muted hover:text-primary absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1"
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              )
             )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setAddGuestError(null);
-                setShowAddGuestModal(true);
-              }}
-              className="btn-secondary min-h-9 justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
-            >
-              <UserPlus size={14} aria-hidden="true" />
-              Quick add off-app
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowInviteModal(true)}
-              className="btn-secondary min-h-9 justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
-            >
-              <Share2 size={14} aria-hidden="true" />
-              Share invite link
-            </button>
           </div>
         </div>
 
@@ -869,14 +862,14 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
               })}
             </ul>
             {searchResults.length > 0 && !searching && (
-              <div className="border-t border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-tertiary)/0.4)] px-4 py-2.5">
                 <span className="text-muted text-xs">Don&apos;t see them?</span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
                     disabled={addingGuest}
                     onClick={() => void handleQuickAddGuestFromSearch()}
-                    className="text-xs font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
+                    className="accent text-xs font-semibold hover:underline"
                   >
                     + Add off-app
                   </button>
@@ -959,21 +952,25 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <EmptyState
             icon={Users}
             title="No friends yet"
-            description="Search by name or @username above, add an off-app contact immediately, or share your invite link"
+            description="Search by name or @username above, share an invite link, or add an off-app contact"
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-primary rounded-full px-4 text-xs"
+                  onClick={() => setShowInviteModal(true)}
+                >
+                  <QrCode size={15} aria-hidden="true" /> Share invite link
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary rounded-full px-4 text-xs"
                   onClick={() => {
                     setAddGuestError(null);
                     setShowAddGuestModal(true);
                   }}
                 >
-                  <UserPlus size={16} aria-hidden="true" /> Add off-app friend
-                </button>
-                <button className="btn-primary" onClick={() => setShowInviteModal(true)}>
-                  <QrCode size={16} aria-hidden="true" /> Share invite link
+                  <UserPlus size={15} aria-hidden="true" /> Add off-app friend
                 </button>
               </div>
             }
@@ -1024,22 +1021,24 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </div>
         )}
 
-        {/* Guest Contacts (Not on Fall Split yet) */}
+        {/* Off-app / Guest Contacts */}
         {!loading && !loadError && (
-          <section className="mt-6 space-y-3" aria-label="Guest Contacts (Not on Fall Split yet)">
-            <div className="flex items-center justify-between gap-2">
+          <section className="mt-6 space-y-3" aria-label="Off-app friends">
+            <div className="flex items-center justify-between gap-2 px-0.5">
               <button
                 type="button"
                 onClick={() => setGuestSectionOpen((prev) => !prev)}
                 aria-expanded={guestSectionOpen}
-                className="text-primary flex items-center gap-1.5 text-left text-xs font-semibold tracking-wider uppercase"
+                className="flex min-w-0 items-center gap-2 text-left"
               >
-                <span>Guest Contacts (Not on Fall Split yet)</span>
-                <span className="text-muted font-normal">({guestsWithExpenses.length})</span>
+                <span className="text-primary text-[13px] font-semibold">Off-app friends</span>
+                <span className="badge-neutral px-2 py-0.5 text-[11px] font-semibold tabular-nums">
+                  {guestsWithExpenses.length}
+                </span>
                 {guestSectionOpen ? (
-                  <ChevronUp size={14} className="text-muted" aria-hidden="true" />
+                  <ChevronUp size={15} className="text-muted" aria-hidden="true" />
                 ) : (
-                  <ChevronDown size={14} className="text-muted" aria-hidden="true" />
+                  <ChevronDown size={15} className="text-muted" aria-hidden="true" />
                 )}
               </button>
               <button
@@ -1048,7 +1047,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setAddGuestError(null);
                   setShowAddGuestModal(true);
                 }}
-                className="btn-secondary inline-flex min-h-8 flex-shrink-0 items-center gap-1 whitespace-nowrap px-2.5 py-1 text-xs"
+                className="btn-secondary inline-flex min-h-8 flex-shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap"
               >
                 <UserPlus size={13} aria-hidden="true" />
                 Add guest
@@ -1118,12 +1117,8 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                   key={exp.id}
                                   className="bg-tertiary flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
                                 >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <Receipt
-                                      size={14}
-                                      className="text-muted flex-shrink-0"
-                                      aria-hidden="true"
-                                    />
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <CategoryBadge size={30} />
                                     <div className="min-w-0">
                                       <p className="text-primary truncate font-medium">
                                         {exp.title}

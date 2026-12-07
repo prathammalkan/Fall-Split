@@ -10,17 +10,19 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon: Icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="card flex flex-col items-center justify-center gap-4 px-6 py-12 text-center">
-      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[rgb(var(--color-accent)/0.1)] ring-1 ring-[rgb(var(--color-accent)/0.2)]">
-        <Icon size={28} className="text-[rgb(var(--color-accent-text))]" strokeWidth={1.65} />
+    <div className="card flex flex-col items-center justify-center gap-3.5 px-6 py-10 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent-text))]">
+        <Icon size={24} strokeWidth={1.8} />
       </div>
-      <div>
-        <h3 className="text-primary text-base font-semibold">{title}</h3>
+      <div className="space-y-1">
+        <h3 className="text-primary text-[15px] font-semibold tracking-tight">{title}</h3>
         {description && (
-          <p className="text-muted mt-1 max-w-xs text-sm leading-relaxed">{description}</p>
+          <p className="text-muted mx-auto max-w-[260px] text-[13px] leading-relaxed">
+            {description}
+          </p>
         )}
       </div>
-      {action && <div>{action}</div>}
+      {action && <div className="pt-1">{action}</div>}
     </div>
   );
 }

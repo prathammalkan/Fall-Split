@@ -530,7 +530,7 @@ export function ExpenseDetailPage() {
               </p>
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-dashed border-[rgb(var(--color-border))] pt-4">
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[var(--surface-glass-border)] pt-4">
             <div>
               <p className="text-muted text-[11px] font-semibold tracking-wide uppercase">Date</p>
               <p className="text-primary mt-0.5 text-sm font-medium">

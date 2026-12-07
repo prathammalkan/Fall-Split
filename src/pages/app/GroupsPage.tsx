@@ -1,26 +1,25 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Layers, Search, Archive, RefreshCw } from 'lucide-react';
+import { Plus, Layers, Search, Archive, RefreshCw, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { readCache, writeCache, CacheKey } from '../../lib/pageCache';
+import { formatINR } from '../../lib/formatINR';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { GroupBadge } from '../../components/ui/CategoryIcon';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import type { Group } from '../../types';
 
-const GROUP_ICONS: Record<string, string> = {
-  trip: '🌊',
-  household: '🏠',
-  event: '🎉',
-  custom: '📋',
-};
+interface GroupWithBalance extends Group {
+  netPaise?: number;
+}
 
 export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [groups, setGroups] = useState<GroupWithBalance[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +30,7 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
     async (forceRefresh = false) => {
       if (!user) return;
       const userId = user.id;
-      const cached = readCache<Group[]>(userId, CacheKey.groupsList);
+      const cached = readCache<GroupWithBalance[]>(userId, CacheKey.groupsList);
       if (cached.data !== null) {
         setGroups(cached.data);
         setLoading(false);
@@ -44,20 +43,40 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
       }
       setError(null);
       try {
-        const { data, error: loadError } = await supabase
-          .from('group_members')
-          .select('group_id, groups (*)')
-          .eq('user_id', user.id)
-          .is('removed_at', null);
-        if (loadError) {
+        const [membersRes, balancesRes] = await Promise.all([
+          supabase
+            .from('group_members')
+            .select('group_id, groups (*)')
+            .eq('user_id', user.id)
+            .is('removed_at', null),
+          Promise.resolve(supabase.rpc('get_user_group_net_balances')).catch(() => ({
+            data: [],
+            error: null,
+          })),
+        ]);
+        if (membersRes.error) {
           if (cached.data === null) {
             setGroups([]);
             setError('Groups could not be loaded. Please try again.');
           }
           return;
         }
-        const rows = (data ?? []) as unknown as { groups: Group | null }[];
-        const freshGroups = rows.map((d) => d.groups).filter((g): g is Group => g !== null);
+        const netMap = new Map<string, number>();
+        for (const row of (
+          (balancesRes as { data?: { group_id: string; net_paise: number }[] | null }).data ?? []
+        )) {
+          netMap.set(row.group_id, row.net_paise);
+        }
+
+        const rows = (membersRes.data ?? []) as unknown as { groups: Group | null }[];
+        const freshGroups: GroupWithBalance[] = rows
+          .map((d) => d.groups)
+          .filter((g): g is Group => g !== null)
+          .map((g) => ({
+            ...g,
+            netPaise: netMap.get(g.id) ?? 0,
+          }))
+          .sort((a, b) => Math.abs(b.netPaise ?? 0) - Math.abs(a.netPaise ?? 0));
         setGroups(freshGroups);
         writeCache(userId, CacheKey.groupsList, freshGroups);
       } catch {
@@ -110,19 +129,19 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
               <button
                 type="button"
                 onClick={() => void load(true)}
-                className="btn-ghost min-h-10 rounded-full p-2"
+                className="btn-ghost h-9 min-h-9 w-9 min-w-9 rounded-full p-0"
                 aria-label="Refresh groups"
                 disabled={refreshing}
               >
-                <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+                <RefreshCw size={17} className={refreshing ? 'animate-spin' : ''} />
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/groups/new')}
-                className="btn-ghost min-h-10 rounded-full p-2"
+                className="btn-primary min-h-9 gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
                 aria-label="New group"
               >
-                <Plus size={20} />
+                <Plus size={15} /> New
               </button>
             </div>
           }
@@ -141,14 +160,13 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
             title="No groups yet"
             description="Create a group for trips, roommates, events, or anything"
             action={
-              <button onClick={() => navigate('/groups/new')} className="btn-primary">
+              <button onClick={() => navigate('/groups/new')} className="btn-primary rounded-full">
                 <Plus size={16} /> Create group
               </button>
             }
           />
         ) : (
-          <div className="space-y-3">
-            {/* On-device Active / Archived segmented control */}
+          <div className="space-y-3.5">
             <div className="segmented grid-cols-2" role="tablist" aria-label="Group status filter">
               <button
                 type="button"
@@ -178,8 +196,8 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
             {groups.length >= 4 && (
               <div className="relative">
                 <Search
-                  size={16}
-                  className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
+                  size={15}
+                  className="text-muted absolute top-1/2 left-3.5 -translate-y-1/2"
                   aria-hidden="true"
                 />
                 <input
@@ -205,7 +223,7 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   <button
                     type="button"
                     onClick={() => setStatusFilter('archived')}
-                    className="mt-2 text-xs font-semibold text-[rgb(var(--color-accent))] hover:underline"
+                    className="accent mt-2 text-xs font-semibold hover:underline"
                   >
                     View {archivedGroups.length} archived group
                     {archivedGroups.length !== 1 ? 's' : ''}
@@ -214,24 +232,50 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </div>
             ) : (
               <div className="card overflow-hidden p-0">
-                {filteredGroups.map((g) => (
-                  <Link key={g.id} to={`/groups/${g.id}`} className="fs-list-item">
-                    <div className="bg-tertiary flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl text-xl">
-                      {GROUP_ICONS[g.type] ?? '⚡'}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="text-primary truncate text-sm font-medium">{g.name}</p>
-                        {g.archived_at && (
-                          <span className="badge-neutral flex-shrink-0 text-[10px]">Archived</span>
+                {filteredGroups.map((g) => {
+                  const net = g.netPaise ?? 0;
+                  return (
+                    <Link key={g.id} to={`/groups/${g.id}`} className="fs-list-item">
+                      <GroupBadge type={g.type} size={40} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="text-primary truncate text-[14.5px] font-medium">
+                            {g.name}
+                          </p>
+                          {g.archived_at && (
+                            <span className="badge-neutral flex-shrink-0 text-[10px]">
+                              Archived
+                            </span>
+                          )}
+                        </div>
+                        {g.description && (
+                          <p className="text-muted truncate text-xs">{g.description}</p>
                         )}
                       </div>
-                      {g.description && (
-                        <p className="text-muted truncate text-xs">{g.description}</p>
+                      {net !== 0 ? (
+                        <div className="text-right">
+                          <p
+                            className={`text-sm font-semibold tabular-nums ${
+                              net > 0 ? 'amount-positive' : 'amount-negative'
+                            }`}
+                          >
+                            {formatINR(Math.abs(net))}
+                          </p>
+                          <p className="text-muted text-[11px]">
+                            {net > 0 ? 'owed' : 'you owe'}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="text-muted text-xs">Settled</span>
                       )}
-                    </div>
-                  </Link>
-                ))}
+                      <ChevronRight
+                        size={16}
+                        className="text-muted/70 flex-shrink-0"
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  );
+                })}
               </div>
             )}
           </div>

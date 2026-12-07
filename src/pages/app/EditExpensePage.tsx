@@ -981,10 +981,10 @@ export function EditExpensePage() {
                             });
                             setSplitEdited(true);
                           }}
-                          className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all active:scale-96 ${
                             isPayer
-                              ? 'bg-[rgb(var(--color-positive)/0.9)] text-white'
-                              : 'bg-tertiary text-secondary'
+                              ? 'bg-[rgb(var(--color-positive)/0.16)] text-[rgb(var(--color-positive))] ring-1 ring-[rgb(var(--color-positive)/0.45)]'
+                              : 'bg-tertiary text-secondary hover:text-primary'
                           }`}
                         >
                           <Avatar
@@ -1044,7 +1044,7 @@ export function EditExpensePage() {
                 {/* Split Method Selector */}
                 <div className="border-app space-y-2 border-t pt-3">
                   <p className="text-muted text-xs font-medium">Split method</p>
-                  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                  <div className="segmented grid-cols-3 gap-1 sm:grid-cols-5">
                     {EDIT_SPLIT_METHODS.map((m) => (
                       <button
                         key={m.value}
@@ -1054,10 +1054,10 @@ export function EditExpensePage() {
                           setEditSplitMethod(m.value);
                           setSplitEdited(true);
                         }}
-                        className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                        className={`segmented-item px-2 py-1.5 text-xs transition-all ${
                           editSplitMethod === m.value
-                            ? 'bg-[rgb(var(--color-accent))] text-white'
-                            : 'bg-tertiary text-secondary'
+                            ? 'segmented-item-active'
+                            : 'text-secondary hover:text-primary'
                         }`}
                       >
                         {m.label}

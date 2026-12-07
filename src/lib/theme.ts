@@ -46,7 +46,7 @@ export function applyTheme(preference: ThemePreference): void {
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.setAttribute('content', resolvedDark ? '#120b08' : '#fffaf4');
+    themeMeta.setAttribute('content', resolvedDark ? '#09090b' : '#f5f5f7');
   }
 
   const statusBarMeta = document.querySelector(

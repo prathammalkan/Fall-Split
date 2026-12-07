@@ -1741,11 +1741,11 @@ export function AddExpensePage() {
           </div>
         )}
 
-        {/* Core Amount & Description Card */}
-        <div className="card space-y-3">
+        {/* Core Amount & Description Composer */}
+        <div className="card space-y-4 rounded-3xl p-5">
           {splitMethod !== 'itemized' && (
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <label htmlFor="expense-amount" className="section-title">
                   Amount
                 </label>
@@ -1755,10 +1755,10 @@ export function AddExpensePage() {
                 id="expense-amount"
                 value={amountStr}
                 onChange={setAmountStr}
-                className="h-12 text-2xl font-bold tracking-tight"
+                className="h-14 text-[28px] font-extrabold tracking-[-0.03em] sm:text-[28px]"
                 placeholder="0.00"
               />
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {QUICK_AMOUNTS.map((amt) => (
                   <button
                     key={amt}
@@ -1774,7 +1774,7 @@ export function AddExpensePage() {
           )}
 
           <div>
-            <label htmlFor="expense-title" className="text-muted mb-1 block text-xs">
+            <label htmlFor="expense-title" className="section-title mb-1.5 block">
               Description
             </label>
             <input
@@ -1787,7 +1787,7 @@ export function AddExpensePage() {
               maxLength={120}
             />
             {!title && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {QUICK_TITLES.map((qt) => (
                   <button
                     key={qt.label}
@@ -1805,7 +1805,7 @@ export function AddExpensePage() {
 
           {!groupIdParam && availableGroups.length > 0 && (
             <div>
-              <label htmlFor="expense-group" className="text-muted mb-1 block text-xs">
+              <label htmlFor="expense-group" className="section-title mb-1.5 block">
                 Group (optional)
               </label>
               <select
@@ -1825,22 +1825,22 @@ export function AddExpensePage() {
           )}
         </div>
 
-        {/* Participants */}
-        <div className="card space-y-3">
+        {/* Participants & Payers */}
+        <div className="card space-y-4">
           <div className="flex items-center justify-between">
             <label className="section-title flex items-center gap-1.5">
               <Users size={12} aria-hidden="true" />
               Participants ({participants.length})
             </label>
             {availableProfiles.length > 1 && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 {participants.length < availableProfiles.length && (
                   <button
                     type="button"
                     onClick={() =>
                       setParticipants(availableProfiles.map((p) => ({ userId: p.id, profile: p })))
                     }
-                    className="text-xs font-medium text-[rgb(var(--color-accent-text))]"
+                    className="accent text-xs font-semibold hover:underline"
                   >
                     Select all
                   </button>
@@ -1852,7 +1852,7 @@ export function AddExpensePage() {
                       setParticipants([]);
                       setLineItems((prev) => prev.map((item) => ({ ...item, participants: [] })));
                     }}
-                    className="text-muted text-xs font-medium"
+                    className="text-muted hover:text-primary text-xs font-medium"
                   >
                     Clear
                   </button>
@@ -1865,13 +1865,13 @@ export function AddExpensePage() {
             <div className="relative">
               <Search
                 size={14}
-                className="text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+                className="text-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
               />
               <input
                 type="text"
                 value={participantQuery}
                 onChange={(e) => setParticipantQuery(e.target.value)}
-                className="input pl-8 text-sm"
+                className="input pl-9 text-sm"
                 placeholder="Filter friends…"
                 aria-label="Filter participants"
               />
@@ -1887,10 +1887,10 @@ export function AddExpensePage() {
                   type="button"
                   aria-pressed={selected}
                   onClick={() => toggleParticipant(p)}
-                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-all active:scale-96 ${
                     selected
-                      ? 'bg-[rgb(var(--color-accent))] text-white'
-                      : 'bg-tertiary text-secondary border border-[rgb(var(--color-border))]'
+                      ? 'bg-[rgb(var(--color-accent))] text-white shadow-xs'
+                      : 'bg-tertiary text-secondary hover:text-primary'
                   }`}
                 >
                   <Avatar src={p.avatar_url} name={p.display_name} size={20} />
@@ -1906,7 +1906,7 @@ export function AddExpensePage() {
                 setFriendSearchError(null);
                 setShowQuickAddFriend(true);
               }}
-              className="flex items-center gap-1.5 rounded-full border border-dashed border-[rgb(var(--color-accent)/0.55)] bg-[rgb(var(--color-accent)/0.08)] px-3 py-1.5 text-sm font-medium text-[rgb(var(--color-accent-text))] transition-colors hover:bg-[rgb(var(--color-accent)/0.14)]"
+              className="flex items-center gap-1.5 rounded-full border border-dashed border-[rgb(var(--color-accent)/0.5)] bg-[rgb(var(--color-accent)/0.08)] px-3 py-1.5 text-[13px] font-semibold text-[rgb(var(--color-accent-text))] transition-colors hover:bg-[rgb(var(--color-accent)/0.14)] active:scale-96"
             >
               <UserPlus size={14} aria-hidden="true" />
               Add friend
@@ -1914,17 +1914,14 @@ export function AddExpensePage() {
           </div>
 
           {availableProfiles.length <= 1 && !contactsLoading && (
-            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] p-3 text-xs">
-              <p className="text-secondary">
-                No friends in this split yet — tap{' '}
-                <strong className="text-primary">Add friend</strong> above to find someone or send
-                an instant invite link without losing this expense.
-              </p>
-            </div>
+            <p className="text-muted text-xs leading-relaxed">
+              Tap <span className="text-primary font-semibold">Add friend</span> above to include
+              someone or send a quick invite link without losing your draft.
+            </p>
           )}
 
-          <div className="border-t border-[rgb(var(--color-border))] pt-3">
-            <p className="section-title mb-2">Paid by</p>
+          <div className="border-t border-[var(--surface-glass-border)] pt-3.5">
+            <p className="section-title mb-2.5">Paid by</p>
             <div className="flex flex-wrap gap-2">
               {availableProfiles.map((p) => {
                 const selected = payers.some((x) => x.userId === p.id);
@@ -1934,10 +1931,10 @@ export function AddExpensePage() {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => togglePayer(p)}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-all active:scale-96 ${
                       selected
-                        ? 'bg-[rgb(var(--color-positive))] text-white'
-                        : 'bg-tertiary text-secondary border border-[rgb(var(--color-border))]'
+                        ? 'bg-[rgb(var(--color-positive)/0.16)] text-[rgb(var(--color-positive))] ring-1 ring-[rgb(var(--color-positive)/0.45)]'
+                        : 'bg-tertiary text-secondary hover:text-primary'
                     }`}
                   >
                     <Avatar src={p.avatar_url} name={p.display_name} size={20} />
@@ -1947,7 +1944,7 @@ export function AddExpensePage() {
               })}
             </div>
             {payers.length > 1 && (
-              <div className="mt-3 space-y-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] p-3">
+              <div className="mt-3 space-y-2 rounded-2xl bg-[rgb(var(--color-bg-tertiary)/0.5)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p
                     className={`text-xs font-medium tabular-nums ${
@@ -2003,20 +2000,20 @@ export function AddExpensePage() {
           </div>
         </div>
 
-        {/* Inline Split Method Bar (3 simple modes upfront + More modes tucked cleanly) */}
-        <div className="card space-y-3">
+        {/* Inline Split Method Bar */}
+        <div className="card space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="section-title">Split method</span>
             <button
               type="button"
               onClick={() => setShowExtraSplitModes((v) => !v)}
-              className="text-xs font-medium text-[rgb(var(--color-accent-text))]"
+              className="accent text-xs font-semibold hover:underline"
               aria-expanded={showExtraSplitModes || isAdvancedSplit}
             >
               {showExtraSplitModes || isAdvancedSplit ? 'Simple splits' : 'More split modes'}
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="segmented grid-cols-3 gap-1">
             {SPLIT_METHODS.filter(
               (m) =>
                 m.value === 'equal' ||
@@ -2030,10 +2027,10 @@ export function AddExpensePage() {
                 type="button"
                 aria-pressed={splitMethod === m.value}
                 onClick={() => setSplitMethod(m.value)}
-                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`segmented-item px-2 py-2 text-xs transition-all ${
                   splitMethod === m.value
-                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white'
-                    : 'text-secondary border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary))]'
+                    ? 'segmented-item-active'
+                    : 'text-secondary hover:text-primary'
                 }`}
               >
                 {m.label}
@@ -2480,19 +2477,30 @@ export function AddExpensePage() {
               </div>
 
               {/* Recurring Expense Toggle */}
-              <div className="rounded-xl border border-[rgb(var(--color-border))] p-3">
+              <div className="rounded-xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-tertiary)/0.35)] p-3">
                 <label className="flex cursor-pointer items-center justify-between gap-2">
                   <span className="text-primary flex items-center gap-2 text-sm font-medium">
                     <Repeat size={16} className="text-[rgb(var(--color-accent-text))]" />
                     Repeat bill
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={repeatEnabled && splitMethod !== 'itemized'}
-                    disabled={splitMethod === 'itemized'}
-                    onChange={(e) => setRepeatEnabled(e.target.checked)}
-                    aria-label="Repeat bill"
-                  />
+                  <span className="relative inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={repeatEnabled && splitMethod !== 'itemized'}
+                      disabled={splitMethod === 'itemized'}
+                      onChange={(e) => setRepeatEnabled(e.target.checked)}
+                      aria-label="Repeat bill"
+                      className="peer sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="h-6 w-11 rounded-full bg-[rgb(var(--color-bg-tertiary))] transition-colors peer-checked:bg-[rgb(var(--color-accent))] peer-disabled:opacity-50"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5"
+                    />
+                  </span>
                 </label>
                 {splitMethod === 'itemized' ? (
                   <p className="text-muted mt-2 text-[11px]">
@@ -2531,17 +2539,11 @@ export function AddExpensePage() {
 
         {error && <ErrorMessage message={error} />}
 
-        <div
-          className="sticky bottom-0 z-20 -mx-4 border-t px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-md"
-          style={{
-            background: 'var(--surface-glass-elevated)',
-            borderColor: 'var(--surface-glass-edge)',
-          }}
-        >
+        <div className="chrome-footer sticky bottom-0 z-20 -mx-4 border-t border-[var(--surface-glass-border)] px-4 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={() => void handleSave()}
-            className="btn-primary w-full"
+            className="btn-primary w-full rounded-2xl"
             disabled={saving || contactsLoading || !!contactsError || !reconciled}
           >
             {saving ? <Spinner size={18} /> : null}

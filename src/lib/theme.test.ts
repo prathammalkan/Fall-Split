@@ -15,7 +15,7 @@ describe('theme — on-device appearance preference', () => {
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.style.colorScheme = '';
     document.head.innerHTML =
-      '<meta name="theme-color" content="#120b08" /><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />';
+      '<meta name="theme-color" content="#09090b" /><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />';
   });
 
   afterEach(() => {
@@ -39,14 +39,14 @@ describe('theme — on-device appearance preference', () => {
     expect(getThemePreference()).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#120b08'
+      '#09090b'
     );
 
     setThemePreference('light');
     expect(getThemePreference()).toBe('light');
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#fffaf4'
+      '#f5f5f7'
     );
 
     setThemePreference('system');
@@ -82,7 +82,7 @@ describe('theme — on-device appearance preference', () => {
 
     initTheme();
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#fffaf4'
+      '#f5f5f7'
     );
 
     darkMatches = true;
@@ -90,19 +90,19 @@ describe('theme — on-device appearance preference', () => {
       listener();
     }
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#120b08'
+      '#09090b'
     );
 
     // Explicit light overrides OS changes
     setThemePreference('light');
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#fffaf4'
+      '#f5f5f7'
     );
     for (const listener of listeners) {
       listener();
     }
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#fffaf4'
+      '#f5f5f7'
     );
   });
 });

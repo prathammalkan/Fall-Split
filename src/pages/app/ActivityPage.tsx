@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } fro
 import { Link } from 'react-router-dom';
 import {
   Activity,
-  Receipt,
   Handshake,
   Download,
   Trash2,
@@ -31,6 +30,7 @@ import { CATEGORIES } from '../../lib/categories';
 import { parseLocalDate } from '../../lib/date';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { CategoryBadge } from '../../components/ui/CategoryIcon';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
 import { SheetDialog } from '../../components/ui/SheetDialog';
@@ -871,7 +871,7 @@ export function ActivityPage() {
             )}
 
             {showMoreTools && (
-              <div className="space-y-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+              <div className="card space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -1184,16 +1184,16 @@ export function ActivityPage() {
                           <Square size={18} className="text-muted" aria-hidden="true" />
                         )
                       ) : (
-                        <div
-                          className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg"
-                          aria-hidden="true"
-                        >
-                          {item.type === 'expense' ? (
-                            <Receipt size={16} className="text-muted" />
-                          ) : (
-                            <Handshake size={16} className="text-muted" />
-                          )}
-                        </div>
+                        item.type === 'expense' ? (
+                          <CategoryBadge category={item.category} size={36} />
+                        ) : (
+                          <div
+                            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-500"
+                            aria-hidden="true"
+                          >
+                            <Handshake size={16} />
+                          </div>
+                        )
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1214,13 +1214,16 @@ export function ActivityPage() {
                   </button>
                 ) : (
                   <Link key={item.id} to={item.link ?? '#'} className="fs-list-item">
-                    <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
-                      {item.type === 'expense' ? (
-                        <Receipt size={16} className="text-muted" />
-                      ) : (
-                        <Handshake size={16} className="text-muted" />
-                      )}
-                    </div>
+                    {item.type === 'expense' ? (
+                      <CategoryBadge category={item.category} size={38} />
+                    ) : (
+                      <div
+                        className="flex h-[38px] w-[38px] flex-shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-500"
+                        aria-hidden="true"
+                      >
+                        <Handshake size={17} />
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <p className="text-primary truncate text-sm font-medium">{item.title}</p>
                       <p className="text-muted text-xs">

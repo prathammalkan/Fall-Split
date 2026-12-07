@@ -28,7 +28,6 @@ export function SheetDialog({ title, onClose, children, role = 'dialog' }: Sheet
       dialog.showModal();
       dialog.focus({ preventScroll: true });
     } else {
-      // Keep the content usable in DOM test environments without <dialog> APIs.
       dialog.setAttribute('open', '');
       dialog.focus({ preventScroll: true });
     }
@@ -61,7 +60,7 @@ export function SheetDialog({ title, onClose, children, role = 'dialog' }: Sheet
       role={role}
       tabIndex={-1}
       aria-label={title}
-      className="sheet-dialog-surface fixed inset-x-0 top-auto bottom-0 m-0 mt-auto max-h-[85dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.92)] p-0 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur-2xl backdrop-saturate-150 backdrop:bg-black/60 backdrop:backdrop-blur-[4px] md:inset-0 md:top-0 md:m-auto md:max-h-[90dvh] md:rounded-2xl md:pb-0"
+      className="sheet-dialog-surface fixed inset-x-0 top-auto bottom-0 m-0 mt-auto max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary))] p-0 pb-[env(safe-area-inset-bottom)] text-[rgb(var(--color-text-primary))] shadow-2xl backdrop:bg-black/65 backdrop:backdrop-blur-[6px] md:inset-0 md:top-0 md:m-auto md:max-h-[90dvh] md:rounded-3xl md:pb-0"
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -70,8 +69,8 @@ export function SheetDialog({ title, onClose, children, role = 'dialog' }: Sheet
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex justify-center pt-2.5 md:hidden" aria-hidden="true">
-        <span className="h-1 w-10 rounded-full bg-[rgb(var(--color-text-muted)/0.3)]" />
+      <div className="flex justify-center pt-2.5 pb-0.5 md:hidden" aria-hidden="true">
+        <span className="h-1 w-9 rounded-full bg-[rgb(var(--color-text-muted)/0.32)]" />
       </div>
       {children}
     </dialog>

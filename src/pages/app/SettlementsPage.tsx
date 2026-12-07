@@ -309,10 +309,10 @@ export function SettlementsPage() {
                 key={tab.value}
                 type="button"
                 onClick={() => setStatusFilter(tab.value)}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all active:scale-96 ${
                   statusFilter === tab.value
-                    ? 'bg-[rgb(var(--color-accent))] text-white'
-                    : 'bg-tertiary text-secondary'
+                    ? 'bg-[rgb(var(--color-accent))] text-white shadow-xs'
+                    : 'bg-tertiary text-secondary hover:text-primary'
                 }`}
               >
                 {tab.label}

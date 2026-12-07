@@ -59,7 +59,7 @@ export async function syncNativeStatusBar(isDark: boolean): Promise<void> {
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
     if (isAndroidNative()) {
-      await StatusBar.setBackgroundColor({ color: isDark ? '#120b08' : '#fffaf4' });
+      await StatusBar.setBackgroundColor({ color: isDark ? '#09090b' : '#f5f5f7' });
     }
   } catch {
     // Ignore status bar unavailability in tests/unsupported devices
@@ -104,7 +104,7 @@ export async function startNativeGoogleOAuth(redirectTo?: string): Promise<{ err
   await Browser.open({
     url: data.url,
     presentationStyle: 'fullscreen',
-    toolbarColor: '#120b08',
+    toolbarColor: '#09090b',
   });
   return { error: null };
 }

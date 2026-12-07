@@ -2,15 +2,16 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
+  ArrowLeftRight,
   Bell,
   ChevronRight,
   Plus,
   RefreshCw,
   Users,
   Layers,
-  Receipt,
   CheckCircle2,
   UserPlus,
+  IndianRupee,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { readCache, writeCache, CacheKey } from '../../lib/pageCache';
@@ -19,7 +20,7 @@ import { formatINR } from '../../lib/formatINR';
 import { parseLocalDate } from '../../lib/date';
 import { syncAppBadge } from '../../lib/pushNotifications';
 import { Avatar } from '../../components/ui/Avatar';
-import { Spinner } from '../../components/ui/Spinner';
+import { CategoryBadge, GroupBadge } from '../../components/ui/CategoryIcon';
 import { LogoFull } from '../../components/brand/Logo';
 import type { Group, Profile } from '../../types';
 
@@ -61,13 +62,6 @@ interface HomeSnapshot {
 }
 
 type LoadState = 'loading' | 'loaded' | 'error';
-
-const GROUP_ICONS: Record<string, string> = {
-  trip: '🌊',
-  household: '🏠',
-  event: '🎉',
-  custom: '📋',
-};
 
 function normalizeHomeData(raw: Partial<HomeData> | null | undefined): HomeData {
   return {
@@ -213,7 +207,6 @@ export function HomePage() {
           friends.sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise));
         }
 
-        // Group balances
         const groupNetMap = new Map<string, number>();
         const rawGroupBalances = (
           (groupBalancesRes as { data?: { group_id: string; net_paise: number }[] | null }).data ??
@@ -238,7 +231,6 @@ export function HomePage() {
           .sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise))
           .slice(0, 4);
 
-        // Recent expenses with signed user impact
         const expenseAcc = new Map<
           string,
           {
@@ -385,30 +377,30 @@ export function HomePage() {
 
   return (
     <div className="page-content">
-      <header className="mb-4 flex items-center justify-between gap-2">
+      <header className="mb-4 flex items-center justify-between gap-2 pt-0.5">
         <LogoFull />
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => void loadHomeData(true)}
-            className="btn-ghost min-h-10 min-w-10 rounded-full p-2"
+            className="btn-ghost h-9 min-h-9 w-9 min-w-9 rounded-full p-0"
             aria-label="Refresh balances"
             disabled={loadState === 'loading' || refreshing}
           >
             <RefreshCw
-              size={18}
+              size={17}
               className={loadState === 'loading' || refreshing ? 'animate-spin' : ''}
             />
           </button>
           <Link
             to="/notifications"
-            className="btn-ghost relative min-h-10 min-w-10 rounded-full p-2"
+            className="btn-ghost relative h-9 min-h-9 w-9 min-w-9 rounded-full p-0"
             aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
           >
-            <Bell size={19} aria-hidden="true" />
+            <Bell size={18} aria-hidden="true" />
             {unreadCount > 0 && (
               <span
-                className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[rgb(var(--color-accent))]"
+                className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[rgb(var(--color-accent))] ring-2 ring-[rgb(var(--color-bg))]"
                 aria-hidden="true"
               />
             )}
@@ -418,7 +410,7 @@ export function HomePage() {
 
       {!emailVerified && (
         <div
-          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.1)] p-3"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.1)] p-3.5"
           role="alert"
         >
           <div className="min-w-0 flex-1">
@@ -442,7 +434,7 @@ export function HomePage() {
               type="button"
               onClick={() => void handleResendVerification()}
               disabled={resendState === 'sending' || resendState === 'sent'}
-              className="btn-secondary min-h-9 px-3 py-1 text-xs"
+              className="btn-secondary min-h-8 rounded-full px-3 py-1 text-xs"
             >
               {resendState === 'sending'
                 ? 'Sending…'
@@ -455,13 +447,13 @@ export function HomePage() {
       )}
 
       {loadState === 'error' && (
-        <div className="card mb-4 text-center" role="alert">
-          <p className="text-primary mb-1 text-sm font-medium">Could not load balances</p>
-          <p className="text-muted mb-3 text-xs">Check your internet connection and retry.</p>
+        <div className="card mb-4 py-8 text-center" role="alert">
+          <p className="text-primary mb-1 text-sm font-semibold">Could not load balances</p>
+          <p className="text-muted mb-3.5 text-xs">Check your internet connection and retry.</p>
           <button
             type="button"
             onClick={() => void loadHomeData(true)}
-            className="btn-secondary text-xs"
+            className="btn-secondary rounded-full px-4 text-xs"
           >
             Try again
           </button>
@@ -469,97 +461,126 @@ export function HomePage() {
       )}
 
       {loadState === 'loading' && (
-        <div className="space-y-3 py-6" aria-label="Loading balances" role="status">
-          <div className="card flex items-center justify-center py-8">
-            <Spinner size={24} />
+        <div className="space-y-4" aria-label="Loading balances" role="status">
+          <div className="skeleton h-40 w-full rounded-[24px]" />
+          <div className="grid grid-cols-4 gap-3 px-1">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex flex-col items-center gap-2">
+                <div className="skeleton h-12 w-12 rounded-2xl" />
+                <div className="skeleton h-2.5 w-11 rounded-full" />
+              </div>
+            ))}
+          </div>
+          <div className="card space-y-3">
+            <div className="skeleton h-11 w-full" />
+            <div className="skeleton h-11 w-full" />
           </div>
         </div>
       )}
 
       {loadState === 'loaded' && data && (
-        <div className="space-y-5">
-          {/* Signature Glossy Obsidian & Ember Balance Hero */}
+        <div className="space-y-6">
+          {/* Apple Wallet Titanium & Ember Balance Card */}
           <section className="balance-hero" aria-live="polite">
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium text-white/75">Overall balance</p>
+              <div className="min-w-0">
+                <p className="text-xs font-medium tracking-wide text-white/65">Overall balance</p>
                 {data.netPaise > 0 ? (
-                  <p className="mt-1 text-2xl font-extrabold tracking-tight text-white tabular-nums">
-                    +{formatINR(data.netPaise)}
-                    <span className="ml-2 text-xs font-medium text-emerald-300">owed to you</span>
-                  </p>
+                  <div className="mt-1.5">
+                    <p className="text-[28px] leading-none font-extrabold tracking-[-0.03em] text-white tabular-nums">
+                      +{formatINR(data.netPaise)}
+                    </p>
+                    <p className="mt-1.5 text-xs font-medium text-emerald-300">Owed to you</p>
+                  </div>
                 ) : data.netPaise < 0 ? (
-                  <p className="mt-1 text-2xl font-extrabold tracking-tight text-white tabular-nums">
-                    -{formatINR(Math.abs(data.netPaise))}
-                    <span className="ml-2 text-xs font-medium text-rose-200">you owe</span>
-                  </p>
+                  <div className="mt-1.5">
+                    <p className="text-[28px] leading-none font-extrabold tracking-[-0.03em] text-white tabular-nums">
+                      -{formatINR(Math.abs(data.netPaise))}
+                    </p>
+                    <p className="mt-1.5 text-xs font-medium text-rose-300">You owe overall</p>
+                  </div>
                 ) : (
-                  <p className="mt-1 flex items-center gap-2 text-xl font-bold text-white">
-                    <CheckCircle2 size={20} className="text-emerald-300" aria-hidden="true" />
-                    All settled up
-                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <CheckCircle2
+                      size={20}
+                      className="flex-shrink-0 text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <p className="text-[20px] font-bold tracking-tight text-white">
+                      All settled up
+                    </p>
+                  </div>
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => navigate('/expenses/new')}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-bold text-[#1b120e] shadow-sm transition-opacity hover:opacity-95"
+                className="inline-flex min-h-9 flex-shrink-0 items-center gap-1.5 rounded-full bg-white/14 px-3.5 py-2 text-xs font-semibold text-white ring-1 ring-white/20 backdrop-blur-md transition-all hover:bg-white/22 active:scale-95"
               >
-                <Plus size={15} strokeWidth={2.5} /> Split bill
+                <Plus size={14} strokeWidth={2.5} aria-hidden="true" />
+                Split bill
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3">
+            <div className="mt-5 grid grid-cols-2 gap-4 border-t border-white/10 pt-3.5">
               <div className="stat-item">
-                <p className="text-[11px] text-white/70">Owed to you</p>
-                <p className="mt-0.5 text-sm font-semibold text-emerald-300 tabular-nums">
+                <p className="text-[11px] font-medium text-white/60">Owed to you</p>
+                <p className="mt-0.5 text-[15px] font-semibold text-emerald-300 tabular-nums">
                   {formatINR(data.owedToPaise)}
                 </p>
               </div>
-              <div className="stat-item border-l border-white/15 pl-3">
-                <p className="text-[11px] text-white/70">You owe</p>
-                <p className="mt-0.5 text-sm font-semibold text-rose-200 tabular-nums">
+              <div className="stat-item border-l border-white/10 pl-4">
+                <p className="text-[11px] font-medium text-white/60">You owe</p>
+                <p className="mt-0.5 text-[15px] font-semibold text-rose-300 tabular-nums">
                   {formatINR(data.owingPaise)}
                 </p>
               </div>
             </div>
           </section>
 
-          {/* Quick Actions */}
-          <div className="grid grid-cols-4 gap-2">
+          {/* Airy Apple-Style Circular/Squircle Quick Actions */}
+          <div className="grid grid-cols-4 gap-2 px-0.5">
             <Link
               to="/expenses/new"
-              className="card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3 text-center"
+              className="group flex flex-col items-center gap-1.5 py-1 text-center transition-transform duration-150 active:scale-95"
             >
-              <Plus size={18} className="accent" aria-hidden="true" />
-              <span className="text-primary text-[11px] font-semibold">Add bill</span>
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgb(var(--color-accent)/0.14)] text-[rgb(var(--color-accent-text))] transition-colors group-hover:bg-[rgb(var(--color-accent)/0.2)]">
+                <Plus size={20} strokeWidth={2.3} aria-hidden="true" />
+              </div>
+              <span className="text-secondary text-[11.5px] font-medium">Add bill</span>
             </Link>
             <Link
               to="/friends"
-              className="card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3 text-center"
+              className="group flex flex-col items-center gap-1.5 py-1 text-center transition-transform duration-150 active:scale-95"
             >
-              <UserPlus size={18} className="accent" aria-hidden="true" />
-              <span className="text-primary text-[11px] font-semibold">Friends</span>
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 transition-colors group-hover:bg-sky-500/20 dark:bg-sky-400/15 dark:text-sky-400">
+                <UserPlus size={19} strokeWidth={2.1} aria-hidden="true" />
+              </div>
+              <span className="text-secondary text-[11.5px] font-medium">Friends</span>
             </Link>
             <Link
               to="/groups/new"
-              className="card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3 text-center"
+              className="group flex flex-col items-center gap-1.5 py-1 text-center transition-transform duration-150 active:scale-95"
             >
-              <Layers size={18} className="accent" aria-hidden="true" />
-              <span className="text-primary text-[11px] font-semibold">New group</span>
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-600 transition-colors group-hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-400">
+                <Layers size={19} strokeWidth={2.1} aria-hidden="true" />
+              </div>
+              <span className="text-secondary text-[11.5px] font-medium">New group</span>
             </Link>
             <Link
               to="/activity"
-              className="card-interactive flex flex-col items-center justify-center gap-1.5 px-2 py-3 text-center"
+              className="group flex flex-col items-center gap-1.5 py-1 text-center transition-transform duration-150 active:scale-95"
             >
-              <Receipt size={18} className="accent" aria-hidden="true" />
-              <span className="text-primary text-[11px] font-semibold">Activity</span>
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition-colors group-hover:bg-emerald-500/20 dark:bg-emerald-400/15 dark:text-emerald-400">
+                <ArrowLeftRight size={19} strokeWidth={2.1} aria-hidden="true" />
+              </div>
+              <span className="text-secondary text-[11.5px] font-medium">Activity</span>
             </Link>
           </div>
 
           {/* Friends Balance Rows */}
           <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <h2 className="section-title">Friends</h2>
               {showFilterTabs ? (
                 <div className="segmented grid-cols-3 text-[11px]" role="tablist">
@@ -585,7 +606,7 @@ export function HomePage() {
                   ))}
                 </div>
               ) : (
-                <Link to="/friends" className="accent text-xs font-medium">
+                <Link to="/friends" className="accent text-xs font-semibold hover:underline">
                   View all
                 </Link>
               )}
@@ -607,15 +628,12 @@ export function HomePage() {
                         size={40}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-primary truncate text-sm font-medium">
+                        <p className="text-primary truncate text-[14.5px] font-medium">
                           {item.profile.display_name}
                         </p>
                         <p className="text-muted truncate text-xs">@{item.profile.username}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-muted text-[11px]">
-                          {theyOweYou ? 'owes you' : 'you owe'}
-                        </p>
                         <p
                           className={`text-sm font-semibold tabular-nums ${
                             theyOweYou ? 'amount-positive' : 'amount-negative'
@@ -623,10 +641,13 @@ export function HomePage() {
                         >
                           {formatINR(Math.abs(item.netPaise))}
                         </p>
+                        <p className="text-muted text-[11px]">
+                          {theyOweYou ? 'owes you' : 'you owe'}
+                        </p>
                       </div>
                       <ChevronRight
                         size={16}
-                        className="text-muted flex-shrink-0"
+                        className="text-muted/70 flex-shrink-0"
                         aria-hidden="true"
                       />
                     </Link>
@@ -634,24 +655,32 @@ export function HomePage() {
                 })}
               </div>
             ) : (
-              <Link to="/friends" className="card-interactive flex items-center gap-3">
-                <div className="bg-tertiary flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl">
-                  <Users size={18} className="accent" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary text-sm font-medium">No unsettled friend balances</p>
-                  <p className="text-muted text-xs">Find friends or share your invite QR</p>
-                </div>
-                <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
-              </Link>
+              <div className="card overflow-hidden p-0">
+                <Link to="/friends" className="fs-list-item">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent-text))]">
+                    <Users size={18} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary text-[14px] font-medium">
+                      No unsettled friend balances
+                    </p>
+                    <p className="text-muted text-xs">Find friends or share your invite QR</p>
+                  </div>
+                  <ChevronRight
+                    size={16}
+                    className="text-muted/70 flex-shrink-0"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </div>
             )}
           </section>
 
           {/* Groups Summary */}
           <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <h2 className="section-title">Groups</h2>
-              <Link to="/groups" className="accent text-xs font-medium">
+              <Link to="/groups" className="accent text-xs font-semibold hover:underline">
                 See all
               </Link>
             </div>
@@ -659,17 +688,12 @@ export function HomePage() {
               <div className="card overflow-hidden p-0">
                 {data.groups.map((g) => (
                   <Link key={g.id} to={`/groups/${g.id}`} className="fs-list-item">
-                    <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-base">
-                      {GROUP_ICONS[g.type] ?? '📋'}
-                    </div>
-                    <p className="text-primary min-w-0 flex-1 truncate text-sm font-medium">
+                    <GroupBadge type={g.type} size={38} />
+                    <p className="text-primary min-w-0 flex-1 truncate text-[14.5px] font-medium">
                       {g.name}
                     </p>
                     {g.netPaise !== 0 ? (
                       <div className="text-right">
-                        <p className="text-muted text-[11px]">
-                          {g.netPaise > 0 ? 'owed' : 'you owe'}
-                        </p>
                         <p
                           className={`text-sm font-semibold tabular-nums ${
                             g.netPaise > 0 ? 'amount-positive' : 'amount-negative'
@@ -677,37 +701,46 @@ export function HomePage() {
                         >
                           {formatINR(Math.abs(g.netPaise))}
                         </p>
+                        <p className="text-muted text-[11px]">
+                          {g.netPaise > 0 ? 'owed' : 'you owe'}
+                        </p>
                       </div>
                     ) : (
-                      <span className="text-muted text-xs">Settled</span>
+                      <span className="text-muted text-xs font-medium">Settled</span>
                     )}
                     <ChevronRight
                       size={16}
-                      className="text-muted flex-shrink-0"
+                      className="text-muted/70 flex-shrink-0"
                       aria-hidden="true"
                     />
                   </Link>
                 ))}
               </div>
             ) : (
-              <Link to="/groups/new" className="card-interactive flex items-center gap-3">
-                <div className="bg-tertiary flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl">
-                  <Layers size={18} className="accent" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary text-sm font-medium">Create a group</p>
-                  <p className="text-muted text-xs">Keep trips, roommates, or dinners organized</p>
-                </div>
-                <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
-              </Link>
+              <div className="card overflow-hidden p-0">
+                <Link to="/groups/new" className="fs-list-item">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-400">
+                    <Layers size={18} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary text-[14px] font-medium">Create a group</p>
+                    <p className="text-muted text-xs">Keep trips, roommates, or dinners organized</p>
+                  </div>
+                  <ChevronRight
+                    size={16}
+                    className="text-muted/70 flex-shrink-0"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </div>
             )}
           </section>
 
           {/* Recent Splits */}
           <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <h2 className="section-title">Recent splits</h2>
-              <Link to="/activity" className="accent text-xs font-medium">
+              <Link to="/activity" className="accent text-xs font-semibold hover:underline">
                 View activity
               </Link>
             </div>
@@ -717,27 +750,28 @@ export function HomePage() {
                   const dateObj = parseLocalDate(exp.expenseDate);
                   return (
                     <Link key={exp.id} to={`/expenses/${exp.id}`} className="fs-list-item">
-                      <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl">
-                        <Receipt size={16} className="text-muted" aria-hidden="true" />
-                      </div>
+                      <CategoryBadge category={exp.category} size={38} />
                       <div className="min-w-0 flex-1">
-                        <p className="text-primary truncate text-sm font-medium">{exp.title}</p>
+                        <p className="text-primary truncate text-[14.5px] font-medium">
+                          {exp.title}
+                        </p>
                         <p className="text-muted text-xs">
                           {dateObj ? format(dateObj, 'MMM d, yyyy') : exp.expenseDate}
-                          {' · '}Total {formatINR(exp.totalPaise)}
+                          {' · '}
+                          {formatINR(exp.totalPaise)}
                         </p>
                       </div>
                       {exp.userNetPaise !== 0 ? (
                         <div className="text-right">
-                          <p className="text-muted text-[11px]">
-                            {exp.userNetPaise > 0 ? 'you lent' : 'you owe'}
-                          </p>
                           <p
                             className={`text-sm font-semibold tabular-nums ${
                               exp.userNetPaise > 0 ? 'amount-positive' : 'amount-negative'
                             }`}
                           >
                             {formatINR(Math.abs(exp.userNetPaise))}
+                          </p>
+                          <p className="text-muted text-[11px]">
+                            {exp.userNetPaise > 0 ? 'you lent' : 'you owe'}
                           </p>
                         </div>
                       ) : (
@@ -748,16 +782,22 @@ export function HomePage() {
                 })}
               </div>
             ) : (
-              <Link to="/expenses/new" className="card-interactive flex items-center gap-3">
-                <div className="bg-tertiary flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl">
-                  <Receipt size={18} className="accent" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary text-sm font-medium">No splits recorded yet</p>
-                  <p className="text-muted text-xs">Tap to add your first shared expense</p>
-                </div>
-                <ChevronRight size={16} className="text-muted flex-shrink-0" aria-hidden="true" />
-              </Link>
+              <div className="card overflow-hidden p-0">
+                <Link to="/expenses/new" className="fs-list-item">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent-text))]">
+                    <IndianRupee size={18} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary text-[14px] font-medium">No splits recorded yet</p>
+                    <p className="text-muted text-xs">Tap to add your first shared expense</p>
+                  </div>
+                  <ChevronRight
+                    size={16}
+                    className="text-muted/70 flex-shrink-0"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </div>
             )}
           </section>
         </div>

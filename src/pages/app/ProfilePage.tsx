@@ -510,18 +510,18 @@ export function ProfilePage() {
         )}
 
         {!deletionBlocked && profile?.upi_id && isValidUpiId(profile.upi_id) && (
-          <div className="card mb-4">
-            <div className="flex items-start justify-between gap-3">
+          <div className="card mb-5">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
+                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.12)]">
                   <Wallet
                     size={18}
-                    className="text-[rgb(var(--color-accent))]"
+                    className="text-[rgb(var(--color-accent-text))]"
                     aria-hidden="true"
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-primary text-sm font-medium">Your UPI ID</p>
+                  <p className="text-primary text-sm font-semibold">UPI ID</p>
                   <p className="text-muted truncate font-mono text-xs">{profile.upi_id}</p>
                 </div>
               </div>
@@ -529,7 +529,7 @@ export function ProfilePage() {
                 <button
                   type="button"
                   onClick={() => void handleCopyUpi()}
-                  className="btn-secondary min-h-9 px-2.5 py-1.5 text-xs"
+                  className="btn-secondary min-h-9 rounded-full px-3 py-1.5 text-xs"
                   aria-label="Copy UPI ID"
                 >
                   {upiCopied ? (
@@ -547,11 +547,11 @@ export function ProfilePage() {
                 <button
                   type="button"
                   onClick={() => setShowUpiQr(true)}
-                  className="btn-secondary min-h-9 px-2.5 py-1.5 text-xs"
+                  className="btn-secondary min-h-9 rounded-full px-3 py-1.5 text-xs"
                   aria-label="Show UPI QR code"
                 >
                   <QrCode size={14} aria-hidden="true" />
-                  Show QR
+                  QR
                 </button>
               </div>
             </div>
@@ -618,39 +618,13 @@ export function ProfilePage() {
         )}
 
         {!deletionBlocked && user && (
-          <section className="card mb-4 space-y-4" aria-label="Notifications and Web Push">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.1)]">
-                  <BellRing
-                    size={17}
-                    className="text-[rgb(var(--color-accent))]"
-                    aria-hidden="true"
-                  />
-                </div>
-                <div>
-                  <p className="text-primary text-sm font-semibold">
-                    {nativeApp ? 'Notifications & Device Push' : 'Notifications & Web Push'}
-                  </p>
-                  <p className="text-muted text-xs">
-                    {iosSafariHint
-                      ? 'On iPhone/iPad, tap Share → Add to Home Screen first to enable background alerts'
-                      : !pushSupported
-                        ? 'Browser push is unavailable here'
-                        : !pushConfigured
-                          ? 'Web push key not configured'
-                          : permissionState === 'denied'
-                            ? 'Blocked in browser settings'
-                            : pushSubscribed
-                              ? 'Push alerts active on this device'
-                              : 'Enable device alerts for expenses and settlements'}
-                  </p>
-                </div>
-              </div>
+          <section className="mb-5 space-y-2" aria-label="Notifications and Web Push">
+            <div className="flex items-center justify-between px-1">
+              <p className="section-title">Alerts &amp; Push</p>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                   pushSubscribed && pushSupported && pushConfigured
-                    ? 'bg-[rgb(var(--color-positive)/0.12)] text-[rgb(var(--color-positive))]'
+                    ? 'bg-[rgb(var(--color-positive)/0.14)] text-[rgb(var(--color-positive))]'
                     : 'bg-tertiary text-secondary'
                 }`}
               >
@@ -666,211 +640,252 @@ export function ProfilePage() {
               </span>
             </div>
 
-            {pushSupported && (nativeApp || (pushConfigured && permissionState !== 'denied')) && (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => void handleTogglePush()}
-                  disabled={pushBusy || sendingTestPush}
-                  className={
-                    pushSubscribed ? 'btn-secondary w-full text-xs' : 'btn-primary w-full text-xs'
-                  }
-                >
-                  {pushBusy ? <Spinner size={15} /> : null}
-                  {pushBusy
-                    ? 'Updating push settings…'
-                    : nativeApp
-                      ? pushSubscribed
-                        ? 'Disable push on this device'
-                        : 'Enable device notifications'
-                      : pushSubscribed
-                        ? 'Disable push on this device'
-                        : 'Enable push on this device'}
-                </button>
+            <div className="card space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--color-accent)/0.12)]">
+                  <BellRing
+                    size={17}
+                    className="text-[rgb(var(--color-accent-text))]"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-primary text-sm font-semibold">
+                    {nativeApp ? 'Notifications & Device Push' : 'Notifications & Web Push'}
+                  </p>
+                  <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                    {iosSafariHint
+                      ? 'On iPhone/iPad, tap Share → Add to Home Screen first to enable background alerts'
+                      : !pushSupported
+                        ? 'Browser push is unavailable here'
+                        : !pushConfigured
+                          ? 'Web push key not configured'
+                          : permissionState === 'denied'
+                            ? 'Blocked in browser settings'
+                            : pushSubscribed
+                              ? 'Push alerts active on this device'
+                              : 'Enable device push below to receive alerts when Fall Split is closed'}
+                  </p>
+                </div>
+              </div>
 
-                {canSendTestPush && (
+              {pushSupported && (nativeApp || (pushConfigured && permissionState !== 'denied')) && (
+                <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={() => void handleSendTestPush()}
-                    disabled={sendingTestPush || pushBusy}
-                    className="btn-secondary w-full text-xs"
+                    onClick={() => void handleTogglePush()}
+                    disabled={pushBusy || sendingTestPush}
+                    className={
+                      pushSubscribed
+                        ? 'btn-secondary w-full rounded-xl text-xs'
+                        : 'btn-primary w-full rounded-xl text-xs'
+                    }
                   >
-                    {sendingTestPush ? <Spinner size={15} /> : null}
-                    {sendingTestPush ? 'Sending test alert…' : 'Send test alert'}
+                    {pushBusy ? <Spinner size={15} /> : null}
+                    {pushBusy
+                      ? 'Updating push settings…'
+                      : nativeApp
+                        ? pushSubscribed
+                          ? 'Disable push on this device'
+                          : 'Enable device notifications'
+                        : pushSubscribed
+                          ? 'Disable push on this device'
+                          : 'Enable push on this device'}
                   </button>
-                )}
-              </div>
-            )}
 
-            {pushFeedback && <p className="text-secondary text-xs">{pushFeedback}</p>}
-            {testPushFeedback && (
-              <p
-                role="status"
-                className={`text-xs ${
-                  testPushFeedback.ok
-                    ? 'text-[rgb(var(--color-positive))]'
-                    : 'text-[rgb(var(--color-negative))]'
-                }`}
-              >
-                {testPushFeedback.message}
-              </p>
-            )}
-
-            <div className="divide-y divide-[rgb(var(--color-border))] border-t border-[rgb(var(--color-border))] pt-2">
-              {(
-                [
-                  {
-                    key: 'push_enabled',
-                    label: 'OS background alerts',
-                    description: nativeApp
-                      ? 'Master switch for push alerts when app is closed'
-                      : 'Master switch for web push alerts when app is closed',
-                  },
-                  {
-                    key: 'expense_notifications',
-                    label: 'Expense alerts',
-                    description: 'New expenses, edits, and split updates',
-                  },
-                  {
-                    key: 'settlement_notifications',
-                    label: 'Settlement alerts',
-                    description: 'Payments and settled balances',
-                  },
-                  {
-                    key: 'friend_notifications',
-                    label: 'Friend activity alerts',
-                    description: 'Friend requests and new invite connections',
-                  },
-                  {
-                    key: 'reminder_enabled',
-                    label: 'Payment reminders',
-                    description: 'Friendly nudges from friends to settle up',
-                  },
-                ] as const
-              ).map(({ key, label, description }) => {
-                const enabled = notifPrefs[key];
-                const isSaving = savingPrefKey === key;
-                return (
-                  <div key={key} className="flex items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-primary text-sm font-medium">{label}</p>
-                      <p className="text-muted text-xs">{description}</p>
-                    </div>
+                  {canSendTestPush && (
                     <button
                       type="button"
-                      role="switch"
-                      aria-checked={enabled}
-                      aria-label={label}
-                      disabled={isSaving}
-                      onClick={() => void handleTogglePref(key)}
-                      className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
-                        enabled
-                          ? 'bg-[rgb(var(--color-accent))]'
-                          : 'bg-[rgb(var(--color-bg-tertiary))]'
-                      } ${isSaving ? 'opacity-60' : ''}`}
+                      onClick={() => void handleSendTestPush()}
+                      disabled={sendingTestPush || pushBusy}
+                      className="btn-secondary w-full rounded-xl text-xs"
                     >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                          enabled ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
+                      {sendingTestPush ? <Spinner size={15} /> : null}
+                      {sendingTestPush ? 'Sending test alert…' : 'Send test alert'}
                     </button>
-                  </div>
+                  )}
+                </div>
+              )}
+
+              {pushFeedback && <p className="text-secondary text-xs">{pushFeedback}</p>}
+              {testPushFeedback && (
+                <p
+                  role="status"
+                  className={`text-xs ${
+                    testPushFeedback.ok
+                      ? 'text-[rgb(var(--color-positive))]'
+                      : 'text-[rgb(var(--color-negative))]'
+                  }`}
+                >
+                  {testPushFeedback.message}
+                </p>
+              )}
+
+              <div className="space-y-1 border-t border-[var(--surface-glass-border)] pt-3">
+                <p className="section-title mb-2">Alert categories</p>
+                <div className="divide-y divide-[var(--surface-glass-border)]">
+                  {(
+                    [
+                      {
+                        key: 'push_enabled',
+                        label: 'OS background alerts',
+                        description: nativeApp
+                          ? 'Master switch for push alerts when app is closed'
+                          : 'Master switch for web push alerts when app is closed',
+                      },
+                      {
+                        key: 'expense_notifications',
+                        label: 'Expense alerts',
+                        description: 'New expenses, edits, and split updates',
+                      },
+                      {
+                        key: 'settlement_notifications',
+                        label: 'Settlement alerts',
+                        description: 'Payments and settled balances',
+                      },
+                      {
+                        key: 'friend_notifications',
+                        label: 'Friend activity alerts',
+                        description: 'Friend requests and new invite connections',
+                      },
+                      {
+                        key: 'reminder_enabled',
+                        label: 'Payment reminders',
+                        description: 'Friendly nudges from friends to settle up',
+                      },
+                    ] as const
+                  ).map(({ key, label, description }) => {
+                    const enabled = notifPrefs[key];
+                    const isSaving = savingPrefKey === key;
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-primary text-sm font-medium">{label}</p>
+                          <p className="text-muted text-xs">{description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          aria-label={label}
+                          disabled={isSaving}
+                          onClick={() => void handleTogglePref(key)}
+                          className={`relative inline-flex h-7 w-12 flex-shrink-0 items-center rounded-full transition-colors ${
+                            enabled
+                              ? 'bg-[rgb(var(--color-accent))]'
+                              : 'bg-[rgb(var(--color-bg-tertiary))]'
+                          } ${isSaving ? 'opacity-60' : ''}`}
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                              enabled ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {prefFeedback && (
+                <p className="text-xs text-[rgb(var(--color-negative))]">{prefFeedback}</p>
+              )}
+            </div>
+          </section>
+        )}
+
+        <section className="mb-5 space-y-2" aria-label="Appearance settings">
+          <div className="flex items-center justify-between px-1">
+            <p className="section-title">Appearance</p>
+            <span className="text-muted text-[11px]">Saved on this device</span>
+          </div>
+          <div className="card p-2">
+            <div className="segmented grid-cols-3" role="group" aria-label="Theme preference">
+              {(
+                [
+                  { value: 'system', label: 'System', icon: Monitor },
+                  { value: 'light', label: 'Light', icon: Sun },
+                  { value: 'dark', label: 'Dark', icon: Moon },
+                ] as const
+              ).map(({ value, label, icon: Icon }) => {
+                const active = themePref === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => handleThemeChange(value)}
+                    aria-pressed={active}
+                    className={`segmented-item flex items-center justify-center gap-1.5 text-xs ${
+                      active ? 'segmented-item-active' : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    {label}
+                  </button>
                 );
               })}
             </div>
-
-            {prefFeedback && (
-              <p className="text-xs text-[rgb(var(--color-negative))]">{prefFeedback}</p>
-            )}
-          </section>
-        )}
-
-        <div className="card mb-4">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-primary text-sm font-medium">Appearance</p>
-            <span className="text-muted text-[11px]">Saved on this device</span>
           </div>
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme preference">
-            {(
-              [
-                { value: 'system', label: 'System', icon: Monitor },
-                { value: 'light', label: 'Light', icon: Sun },
-                { value: 'dark', label: 'Dark', icon: Moon },
-              ] as const
-            ).map(({ value, label, icon: Icon }) => {
-              const active = themePref === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => handleThemeChange(value)}
-                  aria-pressed={active}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-[rgb(var(--color-accent))] text-white'
-                      : 'bg-tertiary text-secondary'
-                  }`}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        </section>
 
         {!deletionBlocked && user && (
-          <section className="card mb-4 space-y-2.5" aria-label="Data and Account">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-primary text-sm font-medium">Data &amp; Account</p>
-                <p className="text-muted text-xs">
-                  Download your profile, friends, expenses, and settlements as JSON
-                </p>
+          <section className="mb-5 space-y-2" aria-label="Data and Account">
+            <p className="section-title px-1">Data &amp; Legal</p>
+            <div className="card overflow-hidden p-0">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--surface-glass-border)] px-4 py-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-primary text-sm font-medium">Data &amp; Account</p>
+                  <p className="text-muted text-xs">
+                    Download your ledger and profile as JSON
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleExportAccountData()}
+                  disabled={exportingData}
+                  className="btn-secondary min-h-9 flex-shrink-0 rounded-full px-3.5 py-1.5 text-xs"
+                >
+                  {exportingData ? (
+                    <Spinner size={14} />
+                  ) : (
+                    <Download size={14} aria-hidden="true" />
+                  )}
+                  {exportingData ? 'Exporting…' : 'Export data'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleExportAccountData()}
-                disabled={exportingData}
-                className="btn-secondary min-h-9 flex-shrink-0 px-3 py-1.5 text-xs"
-              >
-                {exportingData ? <Spinner size={14} /> : <Download size={14} aria-hidden="true" />}
-                {exportingData ? 'Exporting…' : 'Export data'}
-              </button>
+              {exportFeedback && (
+                <p className="text-secondary border-b border-[var(--surface-glass-border)] px-4 py-2 text-xs" role="status">
+                  {exportFeedback}
+                </p>
+              )}
+              <nav aria-label="Legal and support">
+                <Link className="fs-list-item justify-between" to="/privacy">
+                  <span className="text-primary text-sm font-medium">Privacy Policy</span>
+                  <ChevronRight size={16} className="text-muted/70" aria-hidden="true" />
+                </Link>
+                <Link className="fs-list-item justify-between" to="/terms">
+                  <span className="text-primary text-sm font-medium">Terms</span>
+                  <ChevronRight size={16} className="text-muted/70" aria-hidden="true" />
+                </Link>
+                <Link className="fs-list-item justify-between" to="/support">
+                  <span className="text-primary text-sm font-medium">Support</span>
+                  <ChevronRight size={16} className="text-muted/70" aria-hidden="true" />
+                </Link>
+              </nav>
             </div>
-            {exportFeedback && (
-              <p className="text-secondary text-xs" role="status">
-                {exportFeedback}
-              </p>
-            )}
           </section>
         )}
 
-        <nav
-          aria-label="Legal and support"
-          className="card mb-4 flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm"
-        >
-          <Link className="text-secondary underline-offset-4 hover:underline" to="/privacy">
-            Privacy Policy
-          </Link>
-          <Link className="text-secondary underline-offset-4 hover:underline" to="/terms">
-            Terms
-          </Link>
-          <Link className="text-secondary underline-offset-4 hover:underline" to="/support">
-            Support
-          </Link>
-        </nav>
-
-        <button onClick={() => void signOut()} className="btn-secondary mb-3 w-full">
-          <LogOut size={18} />
+        <button onClick={() => void signOut()} className="btn-secondary mb-3 w-full rounded-2xl">
+          <LogOut size={17} />
           Sign out
         </button>
 
         {!deletionBlocked && (
           <button
             onClick={() => setDeleteConfirm(true)}
-            className="btn-ghost w-full text-sm text-[rgb(var(--color-negative))]"
+            className="btn-ghost w-full rounded-2xl text-sm text-[rgb(var(--color-negative))]"
           >
             Delete account
           </button>

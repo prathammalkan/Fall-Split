@@ -84,14 +84,20 @@ export function BottomNav() {
         onPointerDown={warmChunk}
         onTouchStart={warmChunk}
         onMouseEnter={warmChunk}
-        className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-colors ${
-          isActive ? 'text-[rgb(var(--color-accent-text))]' : 'text-muted hover:text-primary'
+        className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1 transition-all duration-150 active:scale-95 ${
+          isActive
+            ? 'text-[rgb(var(--color-accent-text))]'
+            : 'text-muted hover:text-primary'
         }`}
         aria-label={label}
         aria-current={isActive ? 'page' : undefined}
       >
-        <Icon size={20} strokeWidth={isActive ? 2.3 : 1.8} aria-hidden="true" />
-        <span className={`text-[11px] leading-none ${isActive ? 'font-semibold' : 'font-medium'}`}>
+        <Icon size={20} strokeWidth={isActive ? 2.35 : 1.75} aria-hidden="true" />
+        <span
+          className={`text-[10.5px] leading-none tracking-tight ${
+            isActive ? 'font-semibold' : 'font-medium'
+          }`}
+        >
           {label}
         </span>
       </Link>
@@ -108,11 +114,11 @@ export function BottomNav() {
           onPointerDown={preloadAddExpense}
           onTouchStart={preloadAddExpense}
           onMouseEnter={preloadAddExpense}
-          className="btn-primary mx-1 flex h-11 min-h-11 w-14 flex-shrink-0 items-center justify-center rounded-full px-0"
+          className="btn-fab mx-2 flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-transform duration-150 hover:brightness-105 active:scale-92"
           aria-label="Add expense"
           title="Add expense"
         >
-          <Plus size={22} strokeWidth={2.5} aria-hidden="true" />
+          <Plus size={21} strokeWidth={2.5} aria-hidden="true" />
         </Link>
 
         {rightNavItems.map(renderTab)}

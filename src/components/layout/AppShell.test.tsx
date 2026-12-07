@@ -84,4 +84,20 @@ describe('AppShell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByRole('dialog', { name: 'Offline queue and outbox' })).toBeTruthy();
   });
+
+  it('resets scroll position to top when navigating between routes', () => {
+    document.documentElement.scrollTop = 240;
+    const scrollSpy = vi.spyOn(window, 'scrollTo');
+
+    render(
+      <MemoryRouter initialEntries={['/profile']}>
+        <AppShell>
+          <div>Profile</div>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    expect(document.documentElement.scrollTop).toBe(0);
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' });
+  });
 });

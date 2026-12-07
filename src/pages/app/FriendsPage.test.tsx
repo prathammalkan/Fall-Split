@@ -167,8 +167,8 @@ describe('FriendsPage request and failure states', () => {
 
     renderPage();
 
-    expect(await screen.findByText(/Guest Contacts \(Not on Fall Split yet\)/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Guest Contacts/i }));
+    expect(await screen.findByText('Off-app friends')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Off-app friends/i }));
     expect(await screen.findByText('Rohan Guest')).toBeTruthy();
     expect(screen.getByText('Coffee')).toBeTruthy();
     expect(screen.getByText('₹200.00')).toBeTruthy();

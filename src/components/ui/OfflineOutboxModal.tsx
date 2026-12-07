@@ -186,7 +186,7 @@ export function OfflineOutboxModal({
               return (
                 <div
                   key={op.id}
-                  className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3.5"
+                  className="rounded-2xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-tertiary)/0.45)] p-3.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">

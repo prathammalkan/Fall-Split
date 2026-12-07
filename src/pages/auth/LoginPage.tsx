@@ -211,7 +211,7 @@ export function LoginPage() {
       <div className="relative w-full max-w-[390px]">
         <div className="mb-6 text-center">
           <Logo size={42} className="mx-auto mb-3 shadow-md" />
-          <h1 className="text-primary text-2xl font-extrabold tracking-tight">Sign in</h1>
+          <h1 className="text-primary text-2xl font-bold tracking-[-0.025em]">Sign in</h1>
           <p className="text-muted mt-1 text-sm">to Fall Split · INR bill splitting</p>
         </div>
 
@@ -226,7 +226,7 @@ export function LoginPage() {
           <button
             type="button"
             onClick={handleGoogle}
-            className="btn-secondary w-full bg-[rgb(var(--color-bg-secondary))] font-semibold shadow-xs"
+            className="btn-secondary w-full font-semibold"
             disabled={googleLoading}
           >
             {googleLoading ? (

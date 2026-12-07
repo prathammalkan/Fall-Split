@@ -232,7 +232,7 @@ export function SpendingInsights({ items, now }: SpendingInsightsProps) {
                   y={barY}
                   width={BAR_WIDTH}
                   height={barHeight}
-                  rx={4}
+                  rx={6}
                   fill={
                     bucket.totalPaise > 0 ? 'rgb(var(--color-accent))' : 'rgb(var(--color-border))'
                   }

@@ -216,7 +216,7 @@ function ServiceWorkerBridge() {
       aria-live="polite"
       className="fixed inset-x-0 top-3 z-50 mx-auto max-w-md px-4 pt-[env(safe-area-inset-top)]"
     >
-      <div className="card-elevated flex items-start gap-3 border border-[rgb(var(--color-accent)/0.35)] p-3.5 shadow-2xl">
+      <div className="sheet-dialog-surface flex items-start gap-3 rounded-2xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.95)] p-3.5 shadow-2xl backdrop-blur-2xl">
         <button
           type="button"
           onClick={() => {

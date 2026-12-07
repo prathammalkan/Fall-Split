@@ -111,17 +111,14 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
       aria-label={type === 'group' ? 'Invite to group' : 'Invite friend'}
     >
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/65 backdrop-blur-[6px]"
         onClick={onClose}
         aria-hidden="true"
       />
-      <div
-        className="card-elevated relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-3xl p-5 shadow-2xl"
-        style={{
-          background: 'var(--surface-glass-elevated)',
-          borderColor: 'var(--surface-glass-edge)',
-        }}
-      >
+      <div className="sheet-dialog-surface relative z-10 max-h-[88dvh] w-full max-w-sm overflow-y-auto rounded-t-[28px] border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary))] p-5 shadow-2xl sm:rounded-3xl">
+        <div className="mb-3 flex justify-center sm:hidden" aria-hidden="true">
+          <span className="h-1 w-9 rounded-full bg-[rgb(var(--color-text-muted)/0.3)]" />
+        </div>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-primary text-base font-semibold">
             {type === 'group' ? 'Invite to group' : 'Invite friend'}

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, useCallback, useMemo } from 'react
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Plus,
-  Receipt,
+  IndianRupee,
   UserPlus,
   CheckSquare,
   Square,
@@ -35,6 +35,7 @@ import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { exportCsvDocument } from '../../lib/platform';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
+import { CategoryBadge, GroupBadge } from '../../components/ui/CategoryIcon';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -1040,18 +1041,26 @@ export function GroupDetailPage() {
           )}
         </div>
 
-        {/* Group Ledger Total */}
-        <div className="card-elevated">
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-muted text-xs">Group expenses</p>
+        {/* Group Ledger Hero */}
+        <div className="balance-hero">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <GroupBadge type={group.type} size={40} />
+              <div>
+                <p className="text-xs font-medium text-white/65">Group expenses</p>
+                <p className="text-[26px] leading-tight font-extrabold tracking-[-0.03em] text-white tabular-nums">
+                  {formatINR(confirmedTotalPaise)}
+                </p>
+              </div>
+            </div>
             <span
-              className={
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
                 myNetPaise > 0
-                  ? 'badge-positive text-[11px] tabular-nums'
+                  ? 'bg-emerald-500/20 text-emerald-300'
                   : myNetPaise < 0
-                    ? 'badge-negative text-[11px] tabular-nums'
-                    : 'badge-neutral text-[11px]'
-              }
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : 'bg-white/12 text-white/75'
+              }`}
             >
               Your net in this group:{' '}
               {myNetPaise > 0
@@ -1061,10 +1070,7 @@ export function GroupDetailPage() {
                   : 'Settled'}
             </span>
           </div>
-          <p className="text-primary text-2xl font-bold tabular-nums">
-            {formatINR(confirmedTotalPaise)}
-          </p>
-          <p className="text-muted mt-1 text-xs">
+          <p className="mt-3 border-t border-white/10 pt-2.5 text-xs text-white/60">
             {confirmedExpenses.length} expense{confirmedExpenses.length !== 1 ? 's' : ''}
           </p>
         </div>
@@ -1244,7 +1250,7 @@ export function GroupDetailPage() {
 
           {expenses.length === 0 ? (
             <EmptyState
-              icon={Receipt}
+              icon={IndianRupee}
               title="No expenses"
               description="Add the first expense for this group"
             />
@@ -1305,6 +1311,7 @@ export function GroupDetailPage() {
                   }
                   return (
                     <Link key={e.id} to={`/expenses/${e.id}`} className="fs-list-item">
+                      <CategoryBadge category={e.category} size={36} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="text-primary truncate text-sm font-medium">{e.title}</p>

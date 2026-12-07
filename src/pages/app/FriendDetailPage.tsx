@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   Copy,
   QrCode,
-  Receipt,
   Bell,
   RefreshCw,
   UserMinus,
@@ -33,6 +32,7 @@ import { buildSafeUpiUrl, isValidUpiId, toSafeErrorMessage } from '../../lib/err
 import { copyTextToClipboard } from '../../lib/clipboard';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
+import { CategoryBadge } from '../../components/ui/CategoryIcon';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
@@ -778,32 +778,32 @@ export function FriendDetailPage() {
           </div>
         )}
 
-        {/* Confirmed Balance Card */}
+        {/* Confirmed Balance Hero */}
         {balanceLoaded && (
-          <div className="card text-center">
-            <div className="text-muted mb-2 flex items-center justify-center gap-1 text-xs font-medium">
-              <ShieldCheck size={14} className="text-[rgb(var(--color-positive))]" />
+          <div className="balance-hero text-center">
+            <div className="mb-2 flex items-center justify-center gap-1.5 text-xs font-medium text-white/70">
+              <ShieldCheck size={14} className="text-emerald-400" />
               <span>Confirmed Balance</span>
             </div>
             {netPaise !== 0 ? (
               <>
-                <p className="text-muted mb-1 text-xs">
+                <p className="mb-1 text-xs text-white/70">
                   {netPaise > 0
                     ? `${friendProfile.display_name} needs to pay you`
                     : `You need to pay ${friendProfile.display_name}`}
                 </p>
                 <p
-                  className={`text-2xl font-bold tabular-nums ${netPaise > 0 ? 'text-[rgb(var(--color-positive))]' : 'text-[rgb(var(--color-negative))]'}`}
+                  className={`text-[28px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums ${netPaise > 0 ? 'text-emerald-300' : 'text-rose-300'}`}
                 >
                   {formatINR(Math.abs(netPaise))}
                 </p>
               </>
             ) : (
-              <p className="text-sm font-medium text-[rgb(var(--color-positive))]">
+              <p className="text-sm font-semibold text-emerald-300">
                 ✓ You are all settled up with {friendProfile.display_name}
               </p>
             )}
-            <p className="text-muted mt-1.5 text-[11px]">
+            <p className="mt-2 text-[11px] text-white/55">
               Official ledger balance based on confirmed expenses and accepted settlements.
             </p>
           </div>
@@ -957,9 +957,7 @@ export function FriendDetailPage() {
                     className="fs-list-item"
                     role="listitem"
                   >
-                    <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
-                      <Receipt size={16} className="text-muted" aria-hidden="true" />
-                    </div>
+                    <CategoryBadge size={36} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <p className="text-primary truncate text-sm font-medium">{exp.title}</p>

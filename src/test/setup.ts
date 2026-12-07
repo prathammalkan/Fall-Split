@@ -4,6 +4,10 @@ import { beforeEach, vi } from 'vitest';
 import { clearAllCaches } from '../lib/pageCache';
 import { resetRateLimits } from '../lib/rateLimiter';
 
+if (typeof window !== 'undefined') {
+  window.scrollTo = vi.fn();
+}
+
 beforeEach(() => {
   clearAllCaches();
   resetRateLimits();

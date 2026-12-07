@@ -11,17 +11,17 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
-    backgroundColor: '#120b08',
+    backgroundColor: '#09090b',
   },
   ios: {
     contentInset: 'always',
     scheme: 'Fall Split',
-    backgroundColor: '#120b08',
+    backgroundColor: '#09090b',
   },
   plugins: {
     SplashScreen: {
       launchAutoHide: false,
-      backgroundColor: '#120b08',
+      backgroundColor: '#09090b',
       showSpinner: false,
     },
     Keyboard: {

@@ -21,6 +21,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [outboxOpen, setOutboxOpen] = useState(false);
 
   useEffect(() => {
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [pathname]);
+
+  useEffect(() => {
     const handleOpen = () => setOutboxOpen(true);
     window.addEventListener('fs:open-outbox-inspector', handleOpen);
     return () => {
@@ -44,13 +52,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="app-shell">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)] backdrop-blur-md"
-        style={{ background: 'var(--surface-glass-elevated)' }}
+        className="chrome-bar pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)]"
       />
       {!isOnline && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-black/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5">
             <WifiOff size={14} aria-hidden="true" />
@@ -71,7 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && syncError && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-black/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5">
             <AlertCircle size={14} aria-hidden="true" />
@@ -81,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             disabled={syncing}
-            className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25 disabled:opacity-60"
+            className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold hover:bg-white/30 disabled:opacity-60"
             onClick={() => void handleSyncNow()}
           >
             {syncing ? 'Syncing…' : 'Retry now'}
@@ -89,7 +96,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setOutboxOpen(true)}
-            className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
+            className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold hover:bg-white/30"
           >
             Review
           </button>
@@ -99,7 +106,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && !syncError && pendingCount > 0 && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-black/10 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
@@ -108,7 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             disabled={syncing}
-            className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25 disabled:opacity-60"
+            className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold hover:bg-white/30 disabled:opacity-60"
             onClick={() => void handleSyncNow()}
           >
             {syncing ? 'Syncing…' : 'Sync now'}
@@ -116,7 +123,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setOutboxOpen(true)}
-            className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
+            className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold hover:bg-white/30"
           >
             Details
           </button>
@@ -126,7 +133,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && !syncError && pendingCount === 0 && conflictCount > 0 && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-black/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <Inbox size={13} aria-hidden="true" />
@@ -135,7 +142,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setOutboxOpen(true)}
-            className="rounded-md bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30"
+            className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold hover:bg-white/30"
           >
             Review
           </button>
