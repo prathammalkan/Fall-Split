@@ -24,6 +24,19 @@ const profileSchema = z.object({
       message: 'Invalid UPI ID (e.g. yourname@upi or 9999999999@paytm)',
     })
     .optional(),
+  phone_discovery: z
+    .string()
+    .max(20)
+    .refine(
+      (v) => {
+        const clean = v.trim();
+        if (!clean) return true;
+        const digits = clean.replace(/[^0-9]/g, '');
+        return digits.length >= 7 && digits.length <= 15;
+      },
+      { message: 'Enter 7–15 digits or leave blank' }
+    )
+    .optional(),
 });
 
 type ProfileForm = z.infer<typeof profileSchema>;
@@ -137,6 +150,17 @@ export function ProfileEditForm({
 
       writeSucceeded = true;
 
+      const cleanPhone = data.phone_discovery?.trim() ?? '';
+      if (cleanPhone && typeof db?.rpc === 'function') {
+        const { error: phoneErr } = await db.rpc('set_my_phone_contact', {
+          p_phone: cleanPhone,
+        });
+        if (phoneErr) {
+          onError('Profile saved, but phone discovery update failed. Check the number and retry.');
+          return;
+        }
+      }
+
       try {
         invalidateLedgerCaches(userId);
         if (typeof window !== 'undefined') {
@@ -238,6 +262,31 @@ export function ProfileEditForm({
           <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">{errors.upi_id.message}</p>
         )}
         <p className="text-muted mt-1 text-xs">Used for UPI payment links</p>
+      </div>
+      <div>
+        <label
+          htmlFor="profile-phone-discovery"
+          className="text-secondary mb-1 block text-sm font-medium"
+        >
+          Phone for friend lookup (optional)
+        </label>
+        <input
+          {...register('phone_discovery')}
+          id="profile-phone-discovery"
+          type="tel"
+          className="input"
+          placeholder="+91 98765 43210"
+          autoComplete="tel"
+          aria-label="Phone for friend lookup"
+        />
+        {errors.phone_discovery && (
+          <p className="mt-1 text-xs text-[rgb(var(--color-negative))]">
+            {errors.phone_discovery.message}
+          </p>
+        )}
+        <p className="text-muted mt-1 text-xs">
+          Stored only as an irreversible SHA-256 hash so phonebook contacts can find you.
+        </p>
       </div>
       <button type="submit" className="btn-primary w-full" disabled={saving}>
         {saving ? <Spinner size={18} /> : null}

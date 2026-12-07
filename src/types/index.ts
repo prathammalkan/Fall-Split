@@ -229,6 +229,9 @@ export interface GuestContact {
   owner_id: string;
   display_name: string;
   contact_hint: string | null;
+  contact_hash?: string | null;
+  claimed_by?: string | null;
+  claimed_at?: string | null;
   created_at: string;
 }
 
@@ -241,6 +244,11 @@ export interface GuestExpense {
   guest_share_paise: number;
   paid_by_owner: boolean;
   expense_date: string;
+  group_id?: string | null;
+  category?: string | null;
+  notes?: string | null;
+  linked_expense_id?: string | null;
+  promoted_expense_id?: string | null;
   settled_at: string | null;
   created_at: string;
 }

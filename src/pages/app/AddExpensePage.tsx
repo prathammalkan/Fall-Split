@@ -18,9 +18,17 @@ import {
   Check,
   X,
   RefreshCw,
+  BookUser,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
+import {
+  buildContactHashesForInput,
+  matchContactHashes,
+  type SuggestedFriendProfile,
+} from '../../lib/contacts';
+import { getInviteUrl } from '../../lib/inviteUrl';
+import { getPublicAppOrigin, triggerSuccessHaptic } from '../../lib/platform';
 import {
   equalSplit,
   unequalSplit,
@@ -47,10 +55,18 @@ import { checkQueueWarning, queueOfflineOperation } from '../../lib/offlineQueue
 import { CacheKey, invalidateLedgerCaches, readCache } from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
-import { triggerSuccessHaptic } from '../../lib/platform';
-import type { Profile, Group, GroupMember, RecurringFrequency } from '../../types';
+import type {
+  Profile,
+  Group,
+  GroupMember,
+  RecurringFrequency,
+  GuestContact,
+} from '../../types';
 import { addDays, addMonths, addYears, format, parseISO } from 'date-fns';
-import type { ExpenseSubmissionSuccessData } from './expense/ExpenseSuccessView';
+import type {
+  ExpenseClaimInviteItem,
+  ExpenseSubmissionSuccessData,
+} from './expense/ExpenseSuccessView';
 
 const ItemizedSplitEditor = lazy(() =>
   import('./expense/ItemizedSplitEditor').then((m) => ({ default: m.ItemizedSplitEditor }))
@@ -60,6 +76,11 @@ const ExpenseSuccessView = lazy(() =>
 );
 const ShareInviteModal = lazy(() =>
   import('../../components/ui/ShareInviteModal').then((m) => ({ default: m.ShareInviteModal }))
+);
+const ContactsImportSheet = lazy(() =>
+  import('../../components/ui/ContactsImportSheet').then((m) => ({
+    default: m.ContactsImportSheet,
+  }))
 );
 
 type SplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'adjustment' | 'itemized';
@@ -588,6 +609,10 @@ export function AddExpensePage() {
   );
   const [showQuickAddFriend, setShowQuickAddFriend] = useState(false);
   const [showInlineInviteModal, setShowInlineInviteModal] = useState(false);
+  const [showContactsSheet, setShowContactsSheet] = useState(false);
+  const [guestContacts, setGuestContacts] = useState<GuestContact[]>([]);
+  const [suggestedFriends, setSuggestedFriends] = useState<SuggestedFriendProfile[]>([]);
+  const [creatingQuickGuest, setCreatingQuickGuest] = useState(false);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
   const [friendSearchResults, setFriendSearchResults] = useState<Profile[]>([]);
   const [friendSearching, setFriendSearching] = useState(false);
@@ -931,6 +956,49 @@ export function AddExpensePage() {
   }, [loadContacts]);
 
   useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await Promise.resolve(
+          supabase
+            .from('guest_contacts')
+            .select('id, owner_id, display_name, contact_hint, claimed_by, created_at')
+            .eq('owner_id', user.id)
+        ).catch(() => ({ data: [], error: null }));
+        if (!cancelled && !res.error && Array.isArray(res.data)) {
+          setGuestContacts(
+            (res.data as unknown as GuestContact[]).filter((g) => !g.claimed_by)
+          );
+        }
+      } catch {
+        // Non-blocking guest contacts read
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!showQuickAddFriend || !user || typeof db?.rpc !== 'function') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data: sugData, error: sugErr } = await db.rpc('get_suggested_friends');
+        if (!cancelled && !sugErr && Array.isArray(sugData)) {
+          setSuggestedFriends(sugData as SuggestedFriendProfile[]);
+        }
+      } catch {
+        // Non-blocking suggestions
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showQuickAddFriend, user]);
+
+  useEffect(() => {
     if (!showQuickAddFriend || !user) return;
     const trimmed = friendSearchQuery.trim();
     if (trimmed.length < 2) {
@@ -947,22 +1015,34 @@ export function AddExpensePage() {
         setFriendSearchError(null);
         try {
           let results: Profile[] = [];
-          if (typeof db?.rpc === 'function') {
-            const { data, error: rpcErr } = await db.rpc('search_discoverable_profiles', {
-              p_prefix: trimmed,
-            });
-            if (rpcErr) throw rpcErr;
-            results = (data ?? []) as unknown as Profile[];
-          } else {
-            const cleanPrefix = trimmed.replace(/^@+/, '').replace(/[\\%_]/g, '\\$&');
-            const { data, error: queryErr } = await supabase
-              .from('discoverable_profiles')
-              .select('id, username, display_name, avatar_url')
-              .ilike('username', `${cleanPrefix}%`)
-              .neq('id', user.id)
-              .limit(10);
-            if (queryErr) throw queryErr;
-            results = (data ?? []) as unknown as Profile[];
+          const contactHashes = await buildContactHashesForInput(trimmed).catch(() => []);
+          if (contactHashes.length > 0 && typeof db?.rpc === 'function') {
+            const matched = await matchContactHashes(contactHashes);
+            results = matched.map((m) => ({
+              id: m.id,
+              username: m.username,
+              display_name: m.display_name,
+              avatar_url: m.avatar_url,
+            })) as unknown as Profile[];
+          }
+          if (results.length === 0 && contactHashes.length === 0) {
+            if (typeof db?.rpc === 'function') {
+              const { data, error: rpcErr } = await db.rpc('search_discoverable_profiles', {
+                p_prefix: trimmed,
+              });
+              if (rpcErr) throw rpcErr;
+              results = (data ?? []) as unknown as Profile[];
+            } else {
+              const cleanPrefix = trimmed.replace(/^@+/, '').replace(/[\\%_]/g, '\\$&');
+              const { data, error: queryErr } = await supabase
+                .from('discoverable_profiles')
+                .select('id, username, display_name, avatar_url')
+                .ilike('username', `${cleanPrefix}%`)
+                .neq('id', user.id)
+                .limit(10);
+              if (queryErr) throw queryErr;
+              results = (data ?? []) as unknown as Profile[];
+            }
           }
           if (!cancelled) {
             setFriendSearchResults(results.filter((p) => p.id !== user.id));
@@ -1014,6 +1094,79 @@ export function AddExpensePage() {
     }
   };
 
+  const guestToVirtualProfile = useCallback(
+    (g: GuestContact): Profile => ({
+      id: `guest:${g.id}`,
+      username: 'off_app',
+      display_name: g.display_name,
+      avatar_url: null,
+      bio: g.contact_hint,
+      upi_id: null,
+      created_at: g.created_at,
+      updated_at: g.created_at,
+      deleted_at: null,
+    }),
+    []
+  );
+
+  const guestVirtualProfiles = useMemo(
+    () => guestContacts.map(guestToVirtualProfile),
+    [guestContacts, guestToVirtualProfile]
+  );
+
+  const allSelectableProfiles = useMemo(
+    () => [...availableProfiles, ...guestVirtualProfiles],
+    [availableProfiles, guestVirtualProfiles]
+  );
+
+  const addGuestAndInclude = useCallback(
+    (g: GuestContact) => {
+      setGuestContacts((prev) => (prev.some((x) => x.id === g.id) ? prev : [...prev, g]));
+      const virt = guestToVirtualProfile(g);
+      setParticipants((prev) =>
+        prev.some((p) => p.userId === virt.id) ? prev : [...prev, { userId: virt.id, profile: virt }]
+      );
+    },
+    [guestToVirtualProfile]
+  );
+
+  const handleQuickAddGuestFromExpense = async (rawInput: string) => {
+    const clean = rawInput.trim().replace(/^@+/, '');
+    if (!clean || !user || typeof db?.rpc !== 'function' || creatingQuickGuest) return;
+    setCreatingQuickGuest(true);
+    setFriendSearchError(null);
+    try {
+      const contactHashes = await buildContactHashesForInput(clean).catch(() => []);
+      const isContactString = contactHashes.length > 0;
+      const displayName = clean.slice(0, 60);
+      const contactHint = isContactString ? clean.slice(0, 100) : null;
+      const payload: {
+        p_display_name: string;
+        p_contact_hint: string | null;
+        p_contact_hash?: string;
+      } = {
+        p_display_name: displayName,
+        p_contact_hint: contactHint,
+      };
+      if (contactHashes[0]) payload.p_contact_hash = contactHashes[0];
+      const { data: guestId, error: gErr } = await db.rpc('create_guest_contact', payload);
+      if (gErr || !guestId) throw gErr ?? new Error('Could not create contact');
+      addGuestAndInclude({
+        id: guestId,
+        owner_id: user.id,
+        display_name: displayName,
+        contact_hint: contactHint,
+        created_at: new Date().toISOString(),
+      });
+      setFriendSearchQuery('');
+      setShowQuickAddFriend(false);
+    } catch (err) {
+      setFriendSearchError(toSafeErrorMessage(err, 'Could not add off-app friend.'));
+    } finally {
+      setCreatingQuickGuest(false);
+    }
+  };
+
   const participantMap = useMemo(
     () => new Map(participants.map((p) => [p.userId, p])),
     [participants]
@@ -1021,13 +1174,13 @@ export function AddExpensePage() {
 
   const filteredProfiles = useMemo(() => {
     const q = participantQuery.trim().toLowerCase();
-    if (!q) return availableProfiles;
-    return availableProfiles.filter(
+    if (!q) return allSelectableProfiles;
+    return allSelectableProfiles.filter(
       (p) =>
         p.display_name.toLowerCase().includes(q) ||
         (p.username && p.username.toLowerCase().includes(q))
     );
-  }, [availableProfiles, participantQuery]);
+  }, [allSelectableProfiles, participantQuery]);
 
   const toggleParticipant = (p: Profile) => {
     const removing = participants.some((x) => x.userId === p.id);
@@ -1041,6 +1194,14 @@ export function AddExpensePage() {
           participants: item.participants.filter((ip) => ip.userId !== p.id),
         }))
       );
+      if (p.id.startsWith('guest:')) {
+        setPayers((prev) => {
+          const next = prev.filter((x) => x.userId !== p.id);
+          return next.length > 0 || !profile
+            ? next
+            : [{ userId: profile.id, profile, amountStr: '' }];
+        });
+      }
     }
   };
 
@@ -1473,6 +1634,238 @@ export function AddExpensePage() {
 
     try {
       const userShare = computedAllocations.find((a) => a.userId === user.id)?.amountPaise ?? 0;
+      const guestAllocations = computedAllocations.filter((a) => a.userId.startsWith('guest:'));
+      const appAllocations = computedAllocations.filter((a) => !a.userId.startsWith('guest:'));
+
+      const buildClaimInvitesForGuests = async (
+        items: { guestId: string; sharePaise: number; paidByOwner: boolean }[]
+      ): Promise<ExpenseClaimInviteItem[]> => {
+        const contactById = new Map(guestContacts.map((g) => [g.id, g]));
+        const out: ExpenseClaimInviteItem[] = [];
+        for (const item of items) {
+          const gc = contactById.get(item.guestId);
+          if (!gc) continue;
+          let inviteUrl: string | null = null;
+          try {
+            if (typeof db?.rpc === 'function') {
+              const { data: tok } = await db.rpc('get_or_create_invite_token', {
+                p_type: 'friend',
+                p_target_id: null,
+                p_target_guest_id: gc.id,
+                p_force_new: false,
+              });
+              if (typeof tok === 'string' && tok.length >= 16) {
+                inviteUrl = getInviteUrl(
+                  tok,
+                  import.meta.env['VITE_APP_URL'] as string | undefined,
+                  getPublicAppOrigin(),
+                  import.meta.env.PROD
+                );
+              }
+            }
+          } catch {
+            // Still allow WhatsApp summary even if token generation failed
+          }
+          out.push({
+            guestId: gc.id,
+            guestName: gc.display_name,
+            sharePaise: item.sharePaise,
+            paidByOwner: item.paidByOwner,
+            contactHint: gc.contact_hint ?? null,
+            inviteUrl,
+          });
+        }
+        return out;
+      };
+
+      if (guestAllocations.length > 0) {
+        if (!navigator.onLine) {
+          setError('Splits with off-app guests require an internet connection to save.');
+          return false;
+        }
+        const guestMap = new Map(guestContacts.map((g) => [`guest:${g.id}`, g]));
+        const appOnlyParticipants = appAllocations.filter((a) => a.userId !== user.id);
+        const guestPayerSelected = payerAmounts.some((p) => p.userId.startsWith('guest:'));
+
+        if (appOnlyParticipants.length === 0 && guestAllocations.length === 1) {
+          if (payerAmounts.length > 1) {
+            setError('Pick a single payer for a 1-on-1 off-app friend split.');
+            return false;
+          }
+          const gAlloc = guestAllocations[0]!;
+          const gContact = guestMap.get(gAlloc.userId);
+          if (!gContact) {
+            setError('Selected guest contact could not be found.');
+            return false;
+          }
+          const paidByOwner = payerAmounts[0]?.userId !== gAlloc.userId;
+          if (paidByOwner && gAlloc.amountPaise <= 0) {
+            setError('Off-app friend share must be greater than ₹0 when you pay.');
+            return false;
+          }
+          if (!paidByOwner && gAlloc.amountPaise >= targetTotalPaise) {
+            setError('Your share must be greater than ₹0 when the off-app friend pays.');
+            return false;
+          }
+          const { data: guestExpId, error: geErr } = await db.rpc('add_guest_expense', {
+            p_guest_id: gContact.id,
+            p_title: title.trim(),
+            p_total_paise: targetTotalPaise,
+            p_guest_share_paise: gAlloc.amountPaise,
+            p_paid_by_owner: paidByOwner,
+            p_expense_date: expenseDate,
+            p_group_id: selectedGroupId,
+            p_category: category || null,
+            p_notes: notes || null,
+          });
+          if (geErr || !guestExpId) {
+            setError(toSafeErrorMessage(geErr, 'Could not save split with off-app friend.'));
+            return false;
+          }
+          const claimInvites = await buildClaimInvitesForGuests([
+            {
+              guestId: gContact.id,
+              sharePaise: paidByOwner ? gAlloc.amountPaise : targetTotalPaise - gAlloc.amountPaise,
+              paidByOwner,
+            },
+          ]);
+          invalidateLedgerCaches(user.id);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          }
+          void triggerSuccessHaptic();
+          setSubmissionSuccess({
+            id: guestExpId,
+            title: title.trim(),
+            totalPaise: targetTotalPaise,
+            userSharePaise: userShare,
+            isGuestLedgerOnly: true,
+            claimInvites,
+          });
+          return true;
+        }
+
+        if (guestPayerSelected) {
+          setError('For splits with multiple friends or guests, pick an in-app user as payer.');
+          return false;
+        }
+
+        const positiveGuests = guestAllocations.filter((g) => g.amountPaise > 0);
+        if (positiveGuests.length === 0) {
+          setError('Select a share greater than ₹0 for off-app friends or remove them from the split.');
+          return false;
+        }
+
+        if (appOnlyParticipants.length === 0) {
+          // Pure multi-guest split paid by current user
+          const claimItems: { guestId: string; sharePaise: number; paidByOwner: boolean }[] = [];
+          for (const gAlloc of positiveGuests) {
+            const gId = gAlloc.userId.slice('guest:'.length);
+            const { error: geErr } = await db.rpc('add_guest_expense', {
+              p_guest_id: gId,
+              p_title: title.trim(),
+              p_total_paise: targetTotalPaise,
+              p_guest_share_paise: gAlloc.amountPaise,
+              p_paid_by_owner: true,
+              p_expense_date: expenseDate,
+              p_group_id: selectedGroupId,
+              p_category: category || null,
+              p_notes: notes || null,
+            });
+            if (geErr) {
+              setError(toSafeErrorMessage(geErr, 'Could not save guest split.'));
+              return false;
+            }
+            claimItems.push({ guestId: gId, sharePaise: gAlloc.amountPaise, paidByOwner: true });
+          }
+          const claimInvites = await buildClaimInvitesForGuests(claimItems);
+          invalidateLedgerCaches(user.id);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          }
+          void triggerSuccessHaptic();
+          setSubmissionSuccess({
+            id: idempotencyKey,
+            title: title.trim(),
+            totalPaise: targetTotalPaise,
+            userSharePaise: userShare,
+            isGuestLedgerOnly: true,
+            claimInvites,
+          });
+          return true;
+        }
+
+        // Mixed split: record app shares cleanly (fronting guest shares onto creator) + link guest rows
+        const frontedGuestPaise = positiveGuests.reduce((sum, g) => sum + g.amountPaise, 0);
+        const mixedShares = expenseShares.filter((s) => !s.userId.startsWith('guest:'));
+        const ownerIdx = mixedShares.findIndex((s) => s.userId === user.id);
+        if (ownerIdx >= 0) {
+          mixedShares[ownerIdx] = {
+            ...mixedShares[ownerIdx]!,
+            amountPaise: mixedShares[ownerIdx]!.amountPaise + frontedGuestPaise,
+            percentage: null,
+            shareWeight: null,
+          };
+        } else {
+          mixedShares.push({
+            userId: user.id,
+            amountPaise: frontedGuestPaise,
+            percentage: null,
+            shareWeight: null,
+          });
+        }
+        const { data: mixedExpId, error: mixedErr } = await db.rpc(
+          'create_expense_with_records',
+          {
+            p_expense: {
+              ...expenseInput,
+              split_method: 'unequal',
+              idempotency_key: idempotencyKey,
+            },
+            p_payers: payerAmounts,
+            p_shares: mixedShares,
+          }
+        );
+        if (mixedErr || typeof mixedExpId !== 'string' || !mixedExpId) {
+          setError(toSafeErrorMessage(mixedErr, 'Could not save mixed split. Please retry.'));
+          return false;
+        }
+        const claimItems: { guestId: string; sharePaise: number; paidByOwner: boolean }[] = [];
+        for (const gAlloc of positiveGuests) {
+          const gId = gAlloc.userId.slice('guest:'.length);
+          const { error: geErr } = await db.rpc('add_guest_expense', {
+            p_guest_id: gId,
+            p_title: title.trim(),
+            p_total_paise: targetTotalPaise,
+            p_guest_share_paise: gAlloc.amountPaise,
+            p_paid_by_owner: true,
+            p_expense_date: expenseDate,
+            p_group_id: selectedGroupId,
+            p_category: category || null,
+            p_notes: notes || null,
+            p_linked_expense_id: mixedExpId,
+          });
+          if (geErr) {
+            setError(toSafeErrorMessage(geErr, 'Primary split saved, but guest share link failed.'));
+            return false;
+          }
+          claimItems.push({ guestId: gId, sharePaise: gAlloc.amountPaise, paidByOwner: true });
+        }
+        const claimInvites = await buildClaimInvitesForGuests(claimItems);
+        invalidateLedgerCaches(user.id);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+        }
+        void triggerSuccessHaptic();
+        setSubmissionSuccess({
+          id: mixedExpId,
+          title: title.trim(),
+          totalPaise: targetTotalPaise,
+          userSharePaise: userShare,
+          claimInvites,
+        });
+        return true;
+      }
 
       if (!navigator.onLine) {
         await queueOfflineOperation({
@@ -1861,7 +2254,7 @@ export function AddExpensePage() {
             )}
           </div>
 
-          {availableProfiles.length > 6 && (
+          {allSelectableProfiles.length > 6 && (
             <div className="relative">
               <Search
                 size={14}
@@ -1881,6 +2274,7 @@ export function AddExpensePage() {
           <div className="flex flex-wrap gap-2">
             {filteredProfiles.map((p) => {
               const selected = participantMap.has(p.id);
+              const isGuest = p.id.startsWith('guest:');
               return (
                 <button
                   key={p.id}
@@ -1894,7 +2288,16 @@ export function AddExpensePage() {
                   }`}
                 >
                   <Avatar src={p.avatar_url} name={p.display_name} size={20} />
-                  {p.display_name}
+                  <span>{p.display_name}</span>
+                  {isGuest && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        selected ? 'bg-white/20 text-white' : 'bg-black/10 text-muted dark:bg-white/10'
+                      }`}
+                    >
+                      Off-app
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1913,17 +2316,24 @@ export function AddExpensePage() {
             </button>
           </div>
 
-          {availableProfiles.length <= 1 && !contactsLoading && (
+          {allSelectableProfiles.length <= 1 && !contactsLoading && (
             <p className="text-muted text-xs leading-relaxed">
-              Tap <span className="text-primary font-semibold">Add friend</span> above to include
-              someone or send a quick invite link without losing your draft.
+              Tap <span className="text-primary font-semibold">Add friend</span> above to pick from
+              contacts, add someone off-app, or share a QR link without losing your draft.
             </p>
           )}
 
           <div className="border-t border-[var(--surface-glass-border)] pt-3.5">
             <p className="section-title mb-2.5">Paid by</p>
             <div className="flex flex-wrap gap-2">
-              {availableProfiles.map((p) => {
+              {(participants.length === 2 &&
+              participants.some((p) => p.userId.startsWith('guest:')) &&
+              participants.some((p) => p.userId === user?.id)
+                ? allSelectableProfiles.filter((p) =>
+                    participants.some((sel) => sel.userId === p.id)
+                  )
+                : availableProfiles
+              ).map((p) => {
                 const selected = payers.some((x) => x.userId === p.id);
                 return (
                   <button
@@ -2584,7 +2994,7 @@ export function AddExpensePage() {
                   type="search"
                   value={friendSearchQuery}
                   onChange={(e) => setFriendSearchQuery(e.target.value)}
-                  placeholder="Search by name or @username…"
+                  placeholder="Name, @username, phone, or email…"
                   className="input pl-9 text-sm"
                   aria-label="Search friends to add"
                   autoComplete="off"
@@ -2602,58 +3012,127 @@ export function AddExpensePage() {
               {friendSearchQuery.trim().length >= 2 && !friendSearching && (
                 <div className="max-h-56 overflow-y-auto rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.4)]">
                   {friendSearchResults.length === 0 ? (
-                    <p className="text-muted p-3 text-center text-xs">
-                      No matching profile yet — share your invite link below!
-                    </p>
+                    <div className="space-y-2.5 p-3.5 text-center">
+                      <p className="text-muted text-xs">
+                        No Fall Split profile matched &ldquo;{friendSearchQuery.trim()}&rdquo;
+                      </p>
+                      <button
+                        type="button"
+                        disabled={creatingQuickGuest}
+                        onClick={() => void handleQuickAddGuestFromExpense(friendSearchQuery)}
+                        className="btn-primary min-h-8 w-full rounded-xl text-xs"
+                      >
+                        <UserPlus size={14} aria-hidden="true" />
+                        {creatingQuickGuest
+                          ? 'Adding…'
+                          : `Add "${friendSearchQuery.trim().slice(0, 22)}" & split now`}
+                      </button>
+                    </div>
                   ) : (
-                    <ul className="divide-y divide-[rgb(var(--color-border))]">
-                      {friendSearchResults.map((prof) => {
-                        const alreadyInList = availableProfiles.some((p) => p.id === prof.id);
-                        const reqSent = sentRequestIds.has(prof.id);
-                        return (
-                          <li key={prof.id} className="fs-list-item">
-                            <Avatar src={prof.avatar_url} name={prof.display_name} size={32} />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-primary truncate text-sm font-medium">
-                                {prof.display_name}
-                              </p>
-                              <p className="text-muted truncate text-xs">@{prof.username}</p>
-                            </div>
-                            {alreadyInList ? (
-                              <span className="chip text-xs text-[rgb(var(--color-positive))]">
-                                <Check size={12} aria-hidden="true" /> Added
-                              </span>
-                            ) : reqSent ? (
-                              <span className="badge-neutral text-xs">Sent</span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={sendingRequestId !== null}
-                                onClick={() => void handleQuickSendFriendRequest(prof.id)}
-                                className="btn-primary min-h-8 px-3 py-1 text-xs"
-                              >
-                                {sendingRequestId === prof.id ? 'Sending…' : 'Add'}
-                              </button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <>
+                      <ul className="divide-y divide-[rgb(var(--color-border))]">
+                        {friendSearchResults.map((prof) => {
+                          const alreadyInList = availableProfiles.some((p) => p.id === prof.id);
+                          const reqSent = sentRequestIds.has(prof.id);
+                          return (
+                            <li key={prof.id} className="fs-list-item">
+                              <Avatar src={prof.avatar_url} name={prof.display_name} size={32} />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-primary truncate text-sm font-medium">
+                                  {prof.display_name}
+                                </p>
+                                <p className="text-muted truncate text-xs">@{prof.username}</p>
+                              </div>
+                              {alreadyInList ? (
+                                <span className="chip text-xs text-[rgb(var(--color-positive))]">
+                                  <Check size={12} aria-hidden="true" /> Added
+                                </span>
+                              ) : reqSent ? (
+                                <span className="badge-neutral text-xs">Sent</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={sendingRequestId !== null}
+                                  onClick={() => void handleQuickSendFriendRequest(prof.id)}
+                                  className="btn-primary min-h-8 px-3 py-1 text-xs"
+                                >
+                                  {sendingRequestId === prof.id ? 'Sending…' : 'Add'}
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      <div className="border-t border-[var(--surface-glass-border)] px-3 py-2 text-center">
+                        <button
+                          type="button"
+                          disabled={creatingQuickGuest}
+                          onClick={() => void handleQuickAddGuestFromExpense(friendSearchQuery)}
+                          className="accent text-xs font-semibold hover:underline"
+                        >
+                          + Or add &ldquo;{friendSearchQuery.trim().slice(0, 20)}&rdquo; off-app
+                        </button>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 border-t border-[rgb(var(--color-border))] pt-3">
+              {friendSearchQuery.trim().length < 2 && suggestedFriends.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="section-title">In your groups</p>
+                  <div className="max-h-36 divide-y divide-[var(--surface-glass-border)] overflow-y-auto rounded-2xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-tertiary)/0.35)]">
+                    {suggestedFriends.slice(0, 5).map((sug) => (
+                      <div key={sug.id} className="flex items-center gap-2.5 px-3 py-2">
+                        <Avatar src={sug.avatar_url} name={sug.display_name} size={28} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-primary truncate text-xs font-medium">
+                            {sug.display_name}
+                          </p>
+                          <p className="text-muted truncate text-[11px]">
+                            @{sug.username} · {sug.shared_groups_count} shared
+                          </p>
+                        </div>
+                        {sentRequestIds.has(sug.id) ? (
+                          <span className="badge-neutral text-[11px]">Sent</span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={sendingRequestId !== null}
+                            onClick={() => void handleQuickSendFriendRequest(sug.id)}
+                            className="btn-secondary min-h-7 rounded-full px-2.5 py-1 text-[11px]"
+                          >
+                            + Add
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 border-t border-[rgb(var(--color-border))] pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickAddFriend(false);
+                    setShowContactsSheet(true);
+                  }}
+                  className="btn-secondary min-h-9 gap-1 px-2 text-xs"
+                >
+                  <BookUser size={14} className="text-accent-label" aria-hidden="true" />
+                  Contacts
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setShowQuickAddFriend(false);
                     setShowInlineInviteModal(true);
                   }}
-                  className="btn-primary min-h-9 gap-1.5 text-xs"
+                  className="btn-primary min-h-9 gap-1 px-2 text-xs"
                 >
                   <Share2 size={14} aria-hidden="true" />
-                  Share invite link
+                  QR / Link
                 </button>
                 <button
                   type="button"
@@ -2661,10 +3140,10 @@ export function AddExpensePage() {
                     void loadContacts();
                     setShowQuickAddFriend(false);
                   }}
-                  className="btn-secondary min-h-9 gap-1.5 text-xs"
+                  className="btn-secondary min-h-9 gap-1 px-2 text-xs"
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                  Refresh list
+                  Refresh
                 </button>
               </div>
             </div>
@@ -2674,10 +3153,35 @@ export function AddExpensePage() {
         {showInlineInviteModal && (
           <Suspense fallback={null}>
             <ShareInviteModal
+              onScanToken={(tok) => {
+                setShowInlineInviteModal(false);
+                navigate(`/invite/${tok}`);
+              }}
               onClose={() => {
                 setShowInlineInviteModal(false);
                 void loadContacts();
               }}
+            />
+          </Suspense>
+        )}
+        {showContactsSheet && (
+          <Suspense fallback={null}>
+            <ContactsImportSheet
+              open={showContactsSheet}
+              onClose={() => setShowContactsSheet(false)}
+              existingFriendIds={new Set(availableProfiles.map((p) => p.id))}
+              existingGuestNames={new Set(guestContacts.map((g) => g.display_name.toLowerCase()))}
+              onGuestCreatedOrSelected={(g) => {
+                addGuestAndInclude({
+                  id: g.id,
+                  owner_id: user?.id ?? '',
+                  display_name: g.display_name,
+                  contact_hint: g.contact_hint,
+                  created_at: new Date().toISOString(),
+                });
+                setShowContactsSheet(false);
+              }}
+              onFriendUpdated={() => void loadContacts()}
             />
           </Suspense>
         )}

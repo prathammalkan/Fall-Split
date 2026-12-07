@@ -9,17 +9,13 @@ import { GroupsPage } from './GroupsPage';
 const ShareInviteModal = lazy(() =>
   import('../../components/ui/ShareInviteModal').then((m) => ({ default: m.ShareInviteModal }))
 );
-const InviteQrScanner = lazy(() =>
-  import('../../components/ui/InviteQrScanner').then((m) => ({ default: m.InviteQrScanner }))
-);
 
 export function PeoplePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab') === 'groups' ? 'groups' : 'friends';
   const [activeTab, setActiveTab] = useState<'friends' | 'groups'>(urlTab);
-  const [showInviteModal, setShowInviteModal] = useState(false);
-  const [showInviteScanner, setShowInviteScanner] = useState(false);
+  const [inviteSheetTab, setInviteSheetTab] = useState<'qr' | 'scan' | null>(null);
 
   useEffect(() => {
     setActiveTab(urlTab);
@@ -31,7 +27,7 @@ export function PeoplePage() {
   };
 
   const handleInviteScan = (token: string) => {
-    setShowInviteScanner(false);
+    setInviteSheetTab(null);
     navigate(`/invite/${token}`);
   };
 
@@ -45,7 +41,7 @@ export function PeoplePage() {
               <>
                 <button
                   type="button"
-                  onClick={() => setShowInviteScanner(true)}
+                  onClick={() => setInviteSheetTab('scan')}
                   className="btn-ghost h-9 min-h-9 w-9 min-w-9 rounded-full p-0"
                   aria-label="Scan invitation QR code"
                 >
@@ -53,7 +49,7 @@ export function PeoplePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowInviteModal(true)}
+                  onClick={() => setInviteSheetTab('qr')}
                   className="btn-primary min-h-9 gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
                   aria-label="Invite friends via QR code or link"
                 >
@@ -118,9 +114,12 @@ export function PeoplePage() {
           </div>
         }
       >
-        {showInviteModal && <ShareInviteModal onClose={() => setShowInviteModal(false)} />}
-        {showInviteScanner && (
-          <InviteQrScanner onScan={handleInviteScan} onClose={() => setShowInviteScanner(false)} />
+        {inviteSheetTab !== null && (
+          <ShareInviteModal
+            initialTab={inviteSheetTab}
+            onScanToken={handleInviteScan}
+            onClose={() => setInviteSheetTab(null)}
+          />
         )}
       </Suspense>
     </div>

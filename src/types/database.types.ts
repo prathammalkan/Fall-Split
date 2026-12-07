@@ -64,6 +64,7 @@ export type Database = {
           type: 'friend' | 'group';
           creator_id: string;
           target_id: string | null;
+          target_guest_id: string | null;
           max_uses: number;
           use_count: number;
           expires_at: string | null;
@@ -76,6 +77,7 @@ export type Database = {
           type: 'friend' | 'group';
           creator_id: string;
           target_id?: string | null;
+          target_guest_id?: string | null;
           max_uses?: number;
           use_count?: number;
           expires_at?: string | null;
@@ -606,6 +608,9 @@ export type Database = {
           owner_id: string;
           display_name: string;
           contact_hint: string | null;
+          contact_hash: string | null;
+          claimed_by: string | null;
+          claimed_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -613,10 +618,16 @@ export type Database = {
           owner_id: string;
           display_name: string;
           contact_hint?: string | null;
+          contact_hash?: string | null;
+          claimed_by?: string | null;
+          claimed_at?: string | null;
         };
         Update: {
           display_name?: string;
           contact_hint?: string | null;
+          contact_hash?: string | null;
+          claimed_by?: string | null;
+          claimed_at?: string | null;
         };
       };
       guest_expenses: {
@@ -629,6 +640,11 @@ export type Database = {
           guest_share_paise: number;
           paid_by_owner: boolean;
           expense_date: string;
+          group_id: string | null;
+          category: string | null;
+          notes: string | null;
+          linked_expense_id: string | null;
+          promoted_expense_id: string | null;
           settled_at: string | null;
           created_at: string;
         };
@@ -641,10 +657,16 @@ export type Database = {
           guest_share_paise: number;
           paid_by_owner?: boolean;
           expense_date?: string;
+          group_id?: string | null;
+          category?: string | null;
+          notes?: string | null;
+          linked_expense_id?: string | null;
+          promoted_expense_id?: string | null;
           settled_at?: string | null;
         };
         Update: {
           settled_at?: string | null;
+          promoted_expense_id?: string | null;
         };
       };
       native_push_tokens: {
@@ -712,6 +734,8 @@ export type Database = {
           type?: string;
           friendId?: string;
           groupId?: string;
+          claimedGuestName?: string | null;
+          promotedCount?: number;
         };
       };
       get_invitation_preview: {
@@ -906,7 +930,11 @@ export type Database = {
         Returns: boolean;
       };
       create_guest_contact: {
-        Args: { p_display_name: string; p_contact_hint?: string | null };
+        Args: {
+          p_display_name: string;
+          p_contact_hint?: string | null;
+          p_contact_hash?: string | null;
+        };
         Returns: string;
       };
       add_guest_expense: {
@@ -917,6 +945,46 @@ export type Database = {
           p_guest_share_paise: number;
           p_paid_by_owner?: boolean;
           p_expense_date?: string;
+          p_group_id?: string | null;
+          p_category?: string | null;
+          p_notes?: string | null;
+          p_linked_expense_id?: string | null;
+        };
+        Returns: string;
+      };
+      set_my_phone_contact: {
+        Args: { p_phone: string | null };
+        Returns: boolean;
+      };
+      match_contacts_by_hash: {
+        Args: { p_hashes: string[] };
+        Returns: {
+          matched_hash: string;
+          id: string;
+          username: string;
+          display_name: string;
+          avatar_url: string | null;
+          friend_status: string;
+          pending_direction: string | null;
+        }[];
+      };
+      get_suggested_friends: {
+        Args: Record<string, never>;
+        Returns: {
+          id: string;
+          username: string;
+          display_name: string;
+          avatar_url: string | null;
+          shared_groups_count: number;
+          pending_direction: string | null;
+        }[];
+      };
+      get_or_create_invite_token: {
+        Args: {
+          p_type?: 'friend' | 'group';
+          p_target_id?: string | null;
+          p_target_guest_id?: string | null;
+          p_force_new?: boolean;
         };
         Returns: string;
       };

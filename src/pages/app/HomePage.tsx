@@ -28,6 +28,7 @@ interface FriendBalance {
   userId: string;
   profile: Profile;
   netPaise: number;
+  isGuest?: boolean;
 }
 
 interface HomeGroupItem {
@@ -113,6 +114,8 @@ export function HomePage() {
           paidRes,
           sharesRes,
           unreadRes,
+          guestContactsRes,
+          guestExpensesRes,
         ] = await Promise.all([
           supabase.rpc('get_friend_balances'),
           Promise.resolve(
@@ -153,6 +156,23 @@ export function HomePage() {
               .eq('user_id', user.id)
               .is('read_at', null)
           ).catch((err: unknown) => ({ count: 0, error: err })),
+          Promise.resolve(
+            supabase
+              .from('guest_contacts')
+              .select('id, display_name, claimed_by')
+              .eq('owner_id', user.id)
+          ).catch(() => ({ data: [], error: null })),
+          Promise.resolve(
+            supabase
+              .from('guest_expenses')
+              .select(
+                'id, guest_id, title, total_paise, guest_share_paise, paid_by_owner, expense_date, category, settled_at, linked_expense_id'
+              )
+              .eq('owner_id', user.id)
+              .is('settled_at', null)
+              .order('expense_date', { ascending: false })
+              .limit(20)
+          ).catch(() => ({ data: [], error: null })),
         ]);
 
         if (balancesRes.error) throw balancesRes.error;
@@ -203,9 +223,58 @@ export function HomePage() {
               netPaise: b.net_paise,
             });
           }
-
-          friends.sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise));
         }
+
+        // Include unclaimed off-app guest balances seamlessly
+        type RawGuestContact = { id: string; display_name: string; claimed_by?: string | null };
+        type RawGuestExp = {
+          id: string;
+          guest_id: string;
+          title: string;
+          total_paise: number;
+          guest_share_paise: number;
+          paid_by_owner: boolean;
+          expense_date: string;
+          category?: string | null;
+          settled_at?: string | null;
+          linked_expense_id?: string | null;
+        };
+        const rawGuestContacts = ((guestContactsRes as { data?: RawGuestContact[] | null }).data ??
+          []).filter((g) => !g.claimed_by);
+        const guestNameMap = new Map(rawGuestContacts.map((g) => [g.id, g.display_name]));
+        const rawGuestExps = ((guestExpensesRes as { data?: RawGuestExp[] | null }).data ?? []).filter(
+          (e) => !e.settled_at && guestNameMap.has(e.guest_id)
+        );
+        const guestNetMap = new Map<string, number>();
+        for (const ge of rawGuestExps) {
+          const delta = ge.paid_by_owner
+            ? ge.guest_share_paise
+            : -(ge.total_paise - ge.guest_share_paise);
+          guestNetMap.set(ge.guest_id, (guestNetMap.get(ge.guest_id) ?? 0) + delta);
+        }
+        for (const [guestId, net] of guestNetMap.entries()) {
+          if (Math.abs(net) < 1) continue;
+          const displayName = guestNameMap.get(guestId) ?? 'Off-app friend';
+          if (net > 0) owedToPaise += net;
+          else owingPaise += Math.abs(net);
+          friends.push({
+            userId: `guest:${guestId}`,
+            isGuest: true,
+            netPaise: net,
+            profile: {
+              id: `guest:${guestId}`,
+              username: 'off_app',
+              display_name: displayName,
+              avatar_url: null,
+              bio: null,
+              upi_id: null,
+              created_at: '',
+              updated_at: '',
+              deleted_at: null,
+            },
+          });
+        }
+        friends.sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise));
 
         const groupNetMap = new Map<string, number>();
         const rawGroupBalances = (
@@ -619,7 +688,7 @@ export function HomePage() {
                   return (
                     <Link
                       key={item.userId}
-                      to={`/friends/${item.userId}`}
+                      to={item.isGuest ? '/friends' : `/friends/${item.userId}`}
                       className="fs-list-item"
                     >
                       <Avatar
@@ -631,7 +700,9 @@ export function HomePage() {
                         <p className="text-primary truncate text-[14.5px] font-medium">
                           {item.profile.display_name}
                         </p>
-                        <p className="text-muted truncate text-xs">@{item.profile.username}</p>
+                        <p className="text-muted truncate text-xs">
+                          {item.isGuest ? 'Off-app contact · tap to invite' : `@${item.profile.username}`}
+                        </p>
                       </div>
                       <div className="text-right">
                         <p

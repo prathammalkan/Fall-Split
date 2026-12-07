@@ -9,6 +9,7 @@ import { getPublicAppOrigin, isNativePlatform } from '../../lib/platform';
 interface InviteQrScannerProps {
   onScan: (token: string) => void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 interface DetectedBarcode {
@@ -26,7 +27,7 @@ function getBarcodeDetector(): BarcodeDetectorConstructor | undefined {
     .BarcodeDetector;
 }
 
-export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
+export function InviteQrScanner({ onScan, onClose, embedded = false }: InviteQrScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -44,7 +45,7 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  useDialogAccessibility(true, onClose, dialogRef);
+  useDialogAccessibility(!embedded, onClose, dialogRef);
 
   useEffect(() => {
     let disposed = false;
@@ -219,6 +220,82 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
     }
   };
 
+  const scannerContent = (
+    <>
+      {cameraError ? (
+        unsupportedBrowser ? (
+          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3.5 text-sm">
+            <p className="text-secondary leading-relaxed">{cameraError}</p>
+          </div>
+        ) : (
+          <ErrorMessage
+            message={cameraError}
+            retry={() => setRetryAttempt((attempt) => attempt + 1)}
+          />
+        )
+      ) : (
+        <>
+          <div className="overflow-hidden rounded-xl bg-black">
+            <video
+              ref={videoRef}
+              className="aspect-square w-full object-cover"
+              autoPlay
+              muted
+              playsInline
+              aria-label="Camera view for QR scanning"
+            />
+          </div>
+          <p className="text-muted mt-3 flex items-center justify-center gap-2 text-sm">
+            <Camera size={16} aria-hidden="true" /> Point the camera at a Fall Split invite QR code.
+          </p>
+        </>
+      )}
+      {scanError && (
+        <p className="mt-3 text-center text-sm text-[rgb(var(--color-negative))]" role="alert">
+          {scanError}
+        </p>
+      )}
+
+      <form
+        onSubmit={handleManualSubmit}
+        className="mt-4 space-y-2 border-t border-[rgb(var(--color-border))] pt-4"
+      >
+        <label
+          htmlFor="manual-invite-url"
+          className="text-secondary flex items-center gap-1.5 text-xs font-medium"
+        >
+          <Link2 size={14} aria-hidden="true" />
+          Or paste invitation link
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="manual-invite-url"
+            type="url"
+            value={manualUrl}
+            onChange={(event) => {
+              setManualUrl(event.target.value);
+              if (manualError) setManualError(null);
+            }}
+            placeholder="https://fall-split.vercel.app/invite/..."
+            className="input flex-1 text-sm"
+          />
+          <button type="submit" className="btn-primary px-4 text-sm">
+            Open
+          </button>
+        </div>
+        {manualError && (
+          <p className="text-xs text-[rgb(var(--color-negative))]" role="alert">
+            {manualError}
+          </p>
+        )}
+      </form>
+    </>
+  );
+
+  if (embedded) {
+    return <div>{scannerContent}</div>;
+  }
+
   return (
     <div
       ref={dialogRef}
@@ -241,74 +318,7 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
             <X size={20} />
           </button>
         </div>
-        {cameraError ? (
-          unsupportedBrowser ? (
-            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3.5 text-sm">
-              <p className="text-secondary leading-relaxed">{cameraError}</p>
-            </div>
-          ) : (
-            <ErrorMessage
-              message={cameraError}
-              retry={() => setRetryAttempt((attempt) => attempt + 1)}
-            />
-          )
-        ) : (
-          <>
-            <div className="overflow-hidden rounded-xl bg-black">
-              <video
-                ref={videoRef}
-                className="aspect-square w-full object-cover"
-                autoPlay
-                muted
-                playsInline
-                aria-label="Camera view for QR scanning"
-              />
-            </div>
-            <p className="text-muted mt-3 flex items-center justify-center gap-2 text-sm">
-              <Camera size={16} aria-hidden="true" /> Point the camera at a Fall Split invite QR
-              code.
-            </p>
-          </>
-        )}
-        {scanError && (
-          <p className="mt-3 text-center text-sm text-[rgb(var(--color-negative))]" role="alert">
-            {scanError}
-          </p>
-        )}
-
-        <form
-          onSubmit={handleManualSubmit}
-          className="mt-4 space-y-2 border-t border-[rgb(var(--color-border))] pt-4"
-        >
-          <label
-            htmlFor="manual-invite-url"
-            className="text-secondary flex items-center gap-1.5 text-xs font-medium"
-          >
-            <Link2 size={14} aria-hidden="true" />
-            Or paste invitation link
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="manual-invite-url"
-              type="url"
-              value={manualUrl}
-              onChange={(event) => {
-                setManualUrl(event.target.value);
-                if (manualError) setManualError(null);
-              }}
-              placeholder="https://fall-split.vercel.app/invite/..."
-              className="input flex-1 text-sm"
-            />
-            <button type="submit" className="btn-primary px-4 text-sm">
-              Open
-            </button>
-          </div>
-          {manualError && (
-            <p className="text-xs text-[rgb(var(--color-negative))]" role="alert">
-              {manualError}
-            </p>
-          )}
-        </form>
+        {scannerContent}
       </div>
     </div>
   );

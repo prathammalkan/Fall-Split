@@ -55,14 +55,14 @@ export async function exportCsvDocument(filename: string, csvContent: string): P
 export async function shareLinkOrText(params: {
   title: string;
   text: string;
-  url: string;
+  url?: string;
 }): Promise<'shared' | 'cancelled' | 'unavailable'> {
   if (isNativePlatform()) {
     try {
       await Share.share({
         title: params.title,
         text: params.text,
-        url: params.url,
+        ...(params.url ? { url: params.url } : {}),
         dialogTitle: params.title,
       });
       return 'shared';
@@ -82,7 +82,7 @@ export async function shareLinkOrText(params: {
       await navigator.share({
         title: params.title,
         text: params.text,
-        url: params.url,
+        ...(params.url ? { url: params.url } : {}),
       });
       return 'shared';
     } catch (error) {

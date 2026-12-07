@@ -16,9 +16,15 @@ import {
   Plus,
   Trash2,
   RefreshCw,
+  BookUser,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
+import {
+  buildContactHashesForInput,
+  matchContactHashes,
+  type SuggestedFriendProfile,
+} from '../../lib/contacts';
 import {
   readCache,
   writeCache,
@@ -44,6 +50,11 @@ const ShareInviteModal = lazy(() =>
 );
 const InviteQrScanner = lazy(() =>
   import('../../components/ui/InviteQrScanner').then((m) => ({ default: m.InviteQrScanner }))
+);
+const ContactsImportSheet = lazy(() =>
+  import('../../components/ui/ContactsImportSheet').then((m) => ({
+    default: m.ContactsImportSheet,
+  }))
 );
 
 interface FriendWithBalance {
@@ -82,7 +93,11 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [requestActionLoading, setRequestActionLoading] = useState<string | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteSheetTab, setInviteSheetTab] = useState<'qr' | 'scan'>('qr');
+  const [inviteTargetGuest, setInviteTargetGuest] = useState<GuestContactWithExpenses | null>(null);
   const [showInviteScanner, setShowInviteScanner] = useState(false);
+  const [showContactsSheet, setShowContactsSheet] = useState(false);
+  const [suggestedFriends, setSuggestedFriends] = useState<SuggestedFriendProfile[]>([]);
   const searchVersion = useRef(0);
 
   // Guest contacts state (non-Fall-Split friends)
@@ -244,13 +259,13 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
         Promise.resolve(
           supabase
             .from('guest_contacts')
-            .select('id, owner_id, display_name, contact_hint, created_at')
+            .select('id, owner_id, display_name, contact_hint, claimed_by, claimed_at, created_at')
         ).catch((err: unknown) => ({ data: null, error: err })),
         Promise.resolve(
           supabase
             .from('guest_expenses')
             .select(
-              'id, owner_id, guest_id, title, total_paise, guest_share_paise, paid_by_owner, expense_date, settled_at, created_at'
+              'id, owner_id, guest_id, title, total_paise, guest_share_paise, paid_by_owner, expense_date, group_id, category, notes, settled_at, created_at'
             )
         ).catch((err: unknown) => ({ data: null, error: err })),
       ]);
@@ -279,9 +294,22 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
     }
   }, [user]);
 
+  const loadSuggestedFriends = useCallback(async () => {
+    if (!user || typeof db?.rpc !== 'function') return;
+    try {
+      const { data, error: sugErr } = await db.rpc('get_suggested_friends');
+      if (!sugErr && Array.isArray(data)) {
+        setSuggestedFriends(data as SuggestedFriendProfile[]);
+      }
+    } catch {
+      // Non-critical suggestion read
+    }
+  }, [user]);
+
   useEffect(() => {
     void Promise.resolve().then(() => loadGuests());
-  }, [loadGuests]);
+    void Promise.resolve().then(() => loadSuggestedFriends());
+  }, [loadGuests, loadSuggestedFriends]);
 
   const search = useCallback(
     async (query: string) => {
@@ -319,24 +347,37 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
         let data: Profile[] | null = null;
         let searchErr: unknown = null;
 
-        if (typeof db?.rpc === 'function') {
-          const rpcRes = await db.rpc('search_discoverable_profiles', { p_prefix: trimmed });
-          if (rpcRes.error) {
-            searchErr = rpcRes.error;
+        const contactHashes = await buildContactHashesForInput(trimmed).catch(() => []);
+        if (contactHashes.length > 0 && typeof db?.rpc === 'function') {
+          const matched = await matchContactHashes(contactHashes);
+          data = matched.map((m) => ({
+            id: m.id,
+            username: m.username,
+            display_name: m.display_name,
+            avatar_url: m.avatar_url,
+          })) as unknown as Profile[];
+        }
+
+        if ((!data || data.length === 0) && contactHashes.length === 0) {
+          if (typeof db?.rpc === 'function') {
+            const rpcRes = await db.rpc('search_discoverable_profiles', { p_prefix: trimmed });
+            if (rpcRes.error) {
+              searchErr = rpcRes.error;
+            } else {
+              data = (rpcRes.data ?? []) as unknown as Profile[];
+            }
           } else {
-            data = (rpcRes.data ?? []) as unknown as Profile[];
+            const cleanPrefix = trimmed.replace(/^@+/, '');
+            const escapedPrefix = cleanPrefix.replace(/[\\%_]/g, '\\$&');
+            const res = await supabase
+              .from('discoverable_profiles')
+              .select('id, username, display_name, avatar_url')
+              .ilike('username', `${escapedPrefix}%`)
+              .neq('id', user?.id ?? '')
+              .limit(10);
+            data = (res.data ?? []) as unknown as Profile[];
+            searchErr = res.error;
           }
-        } else {
-          const cleanPrefix = trimmed.replace(/^@+/, '');
-          const escapedPrefix = cleanPrefix.replace(/[\\%_]/g, '\\$&');
-          const res = await supabase
-            .from('discoverable_profiles')
-            .select('id, username, display_name, avatar_url')
-            .ilike('username', `${escapedPrefix}%`)
-            .neq('id', user?.id ?? '')
-            .limit(10);
-          data = (res.data ?? []) as unknown as Profile[];
-          searchErr = res.error;
         }
 
         if (version !== searchVersion.current) return;
@@ -402,6 +443,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
       setSearchResults([]);
       invalidateLedgerCaches(user.id);
       void load(true);
+      void loadSuggestedFriends();
     } catch {
       setActionError('Could not send friend request. Check your connection and try again.');
     } finally {
@@ -476,7 +518,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
       setShowAddGuestModal(true);
       return;
     }
-    const looksLikeContactHint = /[@+\d]/.test(cleanQuery) && cleanQuery.includes('@');
+    const looksLikeContactHint = cleanQuery.includes('@') || /^[\d+\s()-]{7,}$/.test(cleanQuery);
     if (looksLikeContactHint) {
       setGuestName('');
       setGuestHint(cleanQuery.slice(0, 100));
@@ -523,6 +565,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
     }
 
     return [...guestContacts]
+      .filter((c) => !c.claimed_by)
       .sort((a, b) => a.display_name.localeCompare(b.display_name))
       .map((contact) => {
         const exps = [...(expByGuest.get(contact.id) ?? [])].sort(
@@ -575,10 +618,21 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
     setAddingGuest(true);
     setAddGuestError(null);
     try {
-      const { error: rpcErr } = await db.rpc('create_guest_contact', {
+      const contactHashes = trimmedHint
+        ? await buildContactHashesForInput(trimmedHint).catch(() => [])
+        : [];
+      const rpcPayload: {
+        p_display_name: string;
+        p_contact_hint: string | null;
+        p_contact_hash?: string;
+      } = {
         p_display_name: trimmedName,
         p_contact_hint: trimmedHint || null,
-      });
+      };
+      if (contactHashes[0]) {
+        rpcPayload.p_contact_hash = contactHashes[0];
+      }
+      const { error: rpcErr } = await db.rpc('create_guest_contact', rpcPayload);
       if (rpcErr) throw rpcErr;
       setShowAddGuestModal(false);
       setGuestName('');
@@ -752,7 +806,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setSearchError(null);
                 }
               }}
-              placeholder="Search name or @username…"
+              placeholder="Search name, @username, phone, or email…"
               className="input pr-9 pl-10"
               autoComplete="off"
               aria-label="Search users by name or username"
@@ -777,6 +831,39 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 </button>
               )
             )}
+          </div>
+          <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setShowContactsSheet(true)}
+              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+            >
+              <BookUser size={13} className="text-accent-label" aria-hidden="true" />
+              From contacts
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInviteTargetGuest(null);
+                setInviteSheetTab('qr');
+                setShowInviteModal(true);
+              }}
+              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+            >
+              <QrCode size={13} aria-hidden="true" />
+              My QR &amp; Scan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddGuestError(null);
+                setShowAddGuestModal(true);
+              }}
+              className="btn-secondary min-h-8 flex-shrink-0 gap-1.5 rounded-full px-3 py-1 text-xs"
+            >
+              <UserPlus size={13} aria-hidden="true" />
+              Add off-app
+            </button>
           </div>
         </div>
 
@@ -883,6 +970,42 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Group co-splitters quick connect */}
+        {!showSearch && suggestedFriends.length > 0 && (
+          <div className="mb-4">
+            <p className="section-title mb-2">In your groups</p>
+            <div className="card overflow-hidden p-0" role="list" aria-label="Suggested friends">
+              {suggestedFriends.map((sug) => (
+                <div key={sug.id} className="fs-list-item" role="listitem">
+                  <Avatar src={sug.avatar_url} name={sug.display_name} size={36} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-primary truncate text-sm font-medium">{sug.display_name}</p>
+                    <p className="text-muted truncate text-xs">
+                      @{sug.username} · {sug.shared_groups_count}{' '}
+                      {sug.shared_groups_count === 1 ? 'shared group' : 'shared groups'}
+                    </p>
+                  </div>
+                  {sug.pending_direction ? (
+                    <span className="badge-neutral text-xs">
+                      {sug.pending_direction === 'received' ? 'Needs reply' : 'Requested'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void sendRequest(sug.id)}
+                      disabled={!emailVerified || requestActionLoading !== null}
+                      className="btn-primary min-h-8 rounded-full px-3 py-1 text-xs"
+                      aria-label={`Add suggested friend ${sug.display_name}`}
+                    >
+                      <UserPlus size={13} aria-hidden="true" /> Add
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1156,7 +1279,11 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setShowInviteModal(true)}
+                            onClick={() => {
+                              setInviteTargetGuest(guest);
+                              setInviteSheetTab('qr');
+                              setShowInviteModal(true);
+                            }}
                             className="btn-secondary min-h-8 px-3 py-1 text-xs"
                           >
                             <Share2 size={13} aria-hidden="true" />
@@ -1456,9 +1583,34 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </div>
         }
       >
-        {showInviteModal && <ShareInviteModal onClose={() => setShowInviteModal(false)} />}
+        {showInviteModal && (
+          <ShareInviteModal
+            initialTab={inviteSheetTab}
+            targetGuestId={inviteTargetGuest?.id}
+            targetGuestName={inviteTargetGuest?.display_name}
+            targetGuestHint={inviteTargetGuest?.contact_hint ?? null}
+            onScanToken={handleInviteScan}
+            onClose={() => {
+              setShowInviteModal(false);
+              setInviteTargetGuest(null);
+            }}
+          />
+        )}
         {showInviteScanner && (
           <InviteQrScanner onScan={handleInviteScan} onClose={() => setShowInviteScanner(false)} />
+        )}
+        {showContactsSheet && (
+          <ContactsImportSheet
+            open={showContactsSheet}
+            onClose={() => setShowContactsSheet(false)}
+            existingFriendIds={new Set(friends.map((f) => f.profile.id))}
+            existingGuestNames={new Set(guestContacts.filter((g) => !g.claimed_by).map((g) => g.display_name.toLowerCase()))}
+            onFriendUpdated={() => {
+              void load(true);
+              void loadGuests();
+              void loadSuggestedFriends();
+            }}
+          />
         )}
       </Suspense>
     </div>

@@ -44,6 +44,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Fall Split uses the camera to scan invitation QR codes and attach optional receipts.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Fall Split uses your contacts only when you choose to find friends or pick someone to split an expense with.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Fall Split accesses your photo library when you attach an optional receipt image.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -78,4 +78,39 @@ describe('InvitePage', () => {
     });
     expect(await screen.findByText("You're connected!")).toBeTruthy();
   });
+
+  it('shows guest expense claim preview and promotes splits on acceptance', async () => {
+    mockUseAuth.mockReturnValue({ user: { id: 'user-2' } } as ReturnType<typeof useAuth>);
+    mockRpc
+      .mockResolvedValueOnce({
+        data: {
+          type: 'friend',
+          creator_name: 'Pratham',
+          guest_name: 'Rohan',
+          guest_expense_count: 2,
+          guest_net_paise: 45000,
+        },
+        error: null,
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          type: 'friend',
+          friendId: 'pratham-1',
+          claimedGuestName: 'Rohan',
+          promotedCount: 2,
+        },
+        error: null,
+      } as never);
+
+    renderInvite();
+
+    expect(await screen.findByText(/2 shared expenses ready for Rohan/i)).toBeTruthy();
+    expect(screen.getByText(/You owe ₹450\.00/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' }));
+    expect(
+      await screen.findByText(/Connected and synced 2 shared expenses to your ledger/i)
+    ).toBeTruthy();
+  });
 });

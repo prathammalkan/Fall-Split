@@ -50,4 +50,16 @@ describe('ShareInviteModal invitation URL consistency', () => {
       expect(navigator.share).toHaveBeenCalledWith(expect.objectContaining({ url: inviteUrl }))
     );
   });
+
+  it('switches cleanly between My QR and Scan QR tabs in unified mode', async () => {
+    render(<ShareInviteModal onClose={vi.fn()} onScanToken={vi.fn()} />);
+
+    const myQrTab = screen.getByRole('tab', { name: /My QR/i });
+    const scanTab = screen.getByRole('tab', { name: /Scan QR/i });
+    expect(myQrTab.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.click(scanTab);
+    expect(scanTab.getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByLabelText(/Or paste invitation link/i)).toBeTruthy();
+  });
 });
