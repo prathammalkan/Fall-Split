@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, Link2, X } from 'lucide-react';
+import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint } from '@capacitor/barcode-scanner';
 import { parseInviteUrl } from '../../lib/inviteUrl';
 import { ErrorMessage } from './ErrorMessage';
 import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
+import { getPublicAppOrigin, isNativePlatform } from '../../lib/platform';
 
 interface InviteQrScannerProps {
   onScan: (token: string) => void;
@@ -30,12 +32,17 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
   const streamRef = useRef<MediaStream | null>(null);
   const scannedRef = useRef(false);
   const lastInvalidValueRef = useRef<string | null>(null);
+  const onCloseRef = useRef(onClose);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [unsupportedBrowser, setUnsupportedBrowser] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [manualUrl, setManualUrl] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useDialogAccessibility(true, onClose, dialogRef);
 
@@ -59,6 +66,45 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
       setCameraError(null);
       setUnsupportedBrowser(false);
       setScanError(null);
+
+      if (isNativePlatform()) {
+        try {
+          const result = await CapacitorBarcodeScanner.scanBarcode({
+            hint: CapacitorBarcodeScannerTypeHint.QR_CODE,
+            scanInstructions: 'Point camera at a Fall Split invite QR code',
+          });
+          if (disposed || scannedRef.current) return;
+          const raw = result?.ScanResult?.trim();
+          if (raw) {
+            const token = parseInviteUrl(
+              raw,
+              import.meta.env['VITE_APP_URL'] as string | undefined,
+              getPublicAppOrigin(),
+              import.meta.env.PROD
+            );
+            scannedRef.current = true;
+            setScanError(null);
+            onScan(token);
+          } else {
+            onCloseRef.current();
+          }
+        } catch (err) {
+          if (!disposed) {
+            const msg = err instanceof Error ? err.message : String(err ?? '');
+            if (/cancel|aborted|dismiss/i.test(msg)) {
+              onCloseRef.current();
+              return;
+            }
+            setCameraError(
+              err instanceof Error && err.message.startsWith('This QR code')
+                ? err.message
+                : 'Could not scan QR code. You can retry or paste the invite link below.'
+            );
+          }
+        }
+        return;
+      }
+
       const Detector = getBarcodeDetector();
       if (!Detector) {
         setUnsupportedBrowser(true);
@@ -114,7 +160,7 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
               const token = parseInviteUrl(
                 barcode.rawValue,
                 import.meta.env['VITE_APP_URL'] as string | undefined,
-                window.location.origin,
+                getPublicAppOrigin(),
                 import.meta.env.PROD
               );
               scannedRef.current = true;
@@ -160,7 +206,7 @@ export function InviteQrScanner({ onScan, onClose }: InviteQrScannerProps) {
       const token = parseInviteUrl(
         trimmed,
         import.meta.env['VITE_APP_URL'] as string | undefined,
-        window.location.origin,
+        getPublicAppOrigin(),
         import.meta.env.PROD
       );
       setManualError(null);

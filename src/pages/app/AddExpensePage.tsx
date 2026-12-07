@@ -10,10 +10,14 @@ import {
   StickyNote,
   Users,
   Search,
-  Sparkles,
   WifiOff,
   Camera,
   Repeat,
+  UserPlus,
+  Share2,
+  Check,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -38,10 +42,12 @@ import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { AmountExpressionInput } from '../../components/ui/AmountExpressionInput';
+import { SheetDialog } from '../../components/ui/SheetDialog';
 import { checkQueueWarning, queueOfflineOperation } from '../../lib/offlineQueue';
 import { CacheKey, invalidateLedgerCaches, readCache } from '../../lib/pageCache';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
+import { triggerSuccessHaptic } from '../../lib/platform';
 import type { Profile, Group, GroupMember, RecurringFrequency } from '../../types';
 import { addDays, addMonths, addYears, format, parseISO } from 'date-fns';
 import type { ExpenseSubmissionSuccessData } from './expense/ExpenseSuccessView';
@@ -49,11 +55,11 @@ import type { ExpenseSubmissionSuccessData } from './expense/ExpenseSuccessView'
 const ItemizedSplitEditor = lazy(() =>
   import('./expense/ItemizedSplitEditor').then((m) => ({ default: m.ItemizedSplitEditor }))
 );
-const ExpenseConfirmModal = lazy(() =>
-  import('./expense/ExpenseConfirmModal').then((m) => ({ default: m.ExpenseConfirmModal }))
-);
 const ExpenseSuccessView = lazy(() =>
   import('./expense/ExpenseSuccessView').then((m) => ({ default: m.ExpenseSuccessView }))
+);
+const ShareInviteModal = lazy(() =>
+  import('../../components/ui/ShareInviteModal').then((m) => ({ default: m.ShareInviteModal }))
 );
 
 type SplitMethod = 'equal' | 'unequal' | 'percentage' | 'shares' | 'adjustment' | 'itemized';
@@ -481,7 +487,7 @@ export function AddExpensePage() {
   const groupIdParam = searchParams.get('groupId');
   const friendIdParam = searchParams.get('friendId');
   const shareTitleParam = searchParams.get('title');
-  const shareTextParam = searchParams.get('text');
+  const shareTextParam = searchParams.get('text') || searchParams.get('notes');
   const shareUrlParam = searchParams.get('url');
   const hasShareTarget = Boolean(shareTitleParam || shareTextParam || shareUrlParam);
 
@@ -508,11 +514,11 @@ export function AddExpensePage() {
         restoredDraft.category)
     )
   );
-  const [step, setStep] = useState<'basic' | 'split'>('basic');
   const [splitMethod, setSplitMethod] = useState<SplitMethod>(() => {
     const candidate = duplicateFrom?.splitMethod ?? restoredDraft?.splitMethod;
     return candidate && SPLIT_METHODS.some((m) => m.value === candidate) ? candidate : 'equal';
   });
+  const [showExtraSplitModes, setShowExtraSplitModes] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [participantQuery, setParticipantQuery] = useState('');
   const [payers, setPayers] = useState<{ userId: string; profile: Profile; amountStr: string }[]>(
@@ -563,7 +569,6 @@ export function AddExpensePage() {
     return restoredDraft?.notes ?? '';
   });
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   // Receipt photo attachment state
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -581,6 +586,14 @@ export function AddExpensePage() {
   const [submissionSuccess, setSubmissionSuccess] = useState<ExpenseSubmissionSuccessData | null>(
     null
   );
+  const [showQuickAddFriend, setShowQuickAddFriend] = useState(false);
+  const [showInlineInviteModal, setShowInlineInviteModal] = useState(false);
+  const [friendSearchQuery, setFriendSearchQuery] = useState('');
+  const [friendSearchResults, setFriendSearchResults] = useState<Profile[]>([]);
+  const [friendSearching, setFriendSearching] = useState(false);
+  const [friendSearchError, setFriendSearchError] = useState<string | null>(null);
+  const [sendingRequestId, setSendingRequestId] = useState<string | null>(null);
+  const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!receiptFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
@@ -596,8 +609,14 @@ export function AddExpensePage() {
     };
   }, [receiptFile]);
 
+  const prevGroupIdParamRef = useRef<string | null>(groupIdParam);
   useEffect(() => {
-    setSelectedGroupId(groupIdParam);
+    if (prevGroupIdParamRef.current !== groupIdParam) {
+      prevGroupIdParamRef.current = groupIdParam;
+      if (groupIdParam) {
+        setSelectedGroupId(groupIdParam);
+      }
+    }
   }, [groupIdParam]);
 
   useEffect(() => {
@@ -658,7 +677,6 @@ export function AddExpensePage() {
 
   const handleGroupSelectionChange = (nextGroupId: string | null) => {
     const hasCustomSplit =
-      step !== 'basic' ||
       splitMethod !== 'equal' ||
       participants.some(
         (p) => p.amountPaise || p.percentage || p.adjustmentPaise || (p.shares && p.shares !== 1)
@@ -667,7 +685,6 @@ export function AddExpensePage() {
     if (hasCustomSplit && nextGroupId !== selectedGroupId) {
       setGroupSwitchNotice('Group changed — split reset to Equal for the new group members.');
       setSplitMethod('equal');
-      setStep('basic');
       setLineItems([
         { id: crypto.randomUUID(), name: '', quantity: 1, unitPriceStr: '', participants: [] },
       ]);
@@ -913,6 +930,90 @@ export function AddExpensePage() {
     void loadContacts();
   }, [loadContacts]);
 
+  useEffect(() => {
+    if (!showQuickAddFriend || !user) return;
+    const trimmed = friendSearchQuery.trim();
+    if (trimmed.length < 2) {
+      setFriendSearchResults([]);
+      setFriendSearchError(null);
+      setFriendSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setFriendSearching(true);
+        setFriendSearchError(null);
+        try {
+          let results: Profile[] = [];
+          if (typeof db?.rpc === 'function') {
+            const { data, error: rpcErr } = await db.rpc('search_discoverable_profiles', {
+              p_prefix: trimmed,
+            });
+            if (rpcErr) throw rpcErr;
+            results = (data ?? []) as unknown as Profile[];
+          } else {
+            const cleanPrefix = trimmed.replace(/^@+/, '').replace(/[\\%_]/g, '\\$&');
+            const { data, error: queryErr } = await supabase
+              .from('discoverable_profiles')
+              .select('id, username, display_name, avatar_url')
+              .ilike('username', `${cleanPrefix}%`)
+              .neq('id', user.id)
+              .limit(10);
+            if (queryErr) throw queryErr;
+            results = (data ?? []) as unknown as Profile[];
+          }
+          if (!cancelled) {
+            setFriendSearchResults(results.filter((p) => p.id !== user.id));
+          }
+        } catch {
+          if (!cancelled) {
+            setFriendSearchError('Could not search users right now. Try sharing an invite link.');
+            setFriendSearchResults([]);
+          }
+        } finally {
+          if (!cancelled) setFriendSearching(false);
+        }
+      })();
+    }, 280);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [friendSearchQuery, showQuickAddFriend, user]);
+
+  const handleQuickSendFriendRequest = async (receiverId: string) => {
+    if (!user || sendingRequestId) return;
+    setSendingRequestId(receiverId);
+    setFriendSearchError(null);
+    try {
+      let sendErr: unknown = null;
+      if (typeof db?.rpc === 'function') {
+        const res = await db.rpc('send_friend_request', { p_receiver_id: receiverId });
+        sendErr = res.error;
+      } else {
+        const res = await db
+          .from('friend_requests')
+          .insert({ sender_id: user.id, receiver_id: receiverId });
+        sendErr = res.error;
+      }
+      if (sendErr) {
+        setFriendSearchError(
+          toSafeErrorMessage(sendErr, 'Could not send request. Try sharing an invite link.')
+        );
+        return;
+      }
+      setSentRequestIds((prev) => new Set(prev).add(receiverId));
+      invalidateLedgerCaches(user.id);
+    } catch {
+      setFriendSearchError('Could not send request right now.');
+    } finally {
+      setSendingRequestId(null);
+    }
+  };
+
   const participantMap = useMemo(
     () => new Map(participants.map((p) => [p.userId, p])),
     [participants]
@@ -1118,12 +1219,10 @@ export function AddExpensePage() {
     [participants, itemizedComputation.result]
   );
 
-  const allocations = useMemo(() => {
-    if (step === 'basic' && splitMethod !== 'equal') {
-      return computeAllocationsFor('equal', baseTotalPaise);
-    }
-    return computeAllocationsFor(splitMethod, effectiveTotalPaise);
-  }, [step, splitMethod, baseTotalPaise, effectiveTotalPaise, computeAllocationsFor]);
+  const allocations = useMemo(
+    () => computeAllocationsFor(splitMethod, effectiveTotalPaise),
+    [splitMethod, effectiveTotalPaise, computeAllocationsFor]
+  );
 
   const validatePayersForTotal = useCallback(
     (targetTotalPaise: number): { userId: string; amountPaise: number }[] | null => {
@@ -1374,7 +1473,6 @@ export function AddExpensePage() {
 
     try {
       const userShare = computedAllocations.find((a) => a.userId === user.id)?.amountPaise ?? 0;
-      const otherParticipants = participants.filter((p) => p.userId !== user.id);
 
       if (!navigator.onLine) {
         await queueOfflineOperation({
@@ -1388,12 +1486,12 @@ export function AddExpensePage() {
           },
           idempotencyKey,
         });
+        void triggerSuccessHaptic();
         setSubmissionSuccess({
           id: idempotencyKey,
           title: title.trim(),
           totalPaise: targetTotalPaise,
           userSharePaise: userShare,
-          isPendingApproval: otherParticipants.length > 0,
           isOfflineQueued: true,
           receiptWarning: receiptFile
             ? 'Receipt photos cannot be queued offline. Edit this expense once online to attach the photo.'
@@ -1503,12 +1601,15 @@ export function AddExpensePage() {
       }
 
       invalidateLedgerCaches(user.id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      }
+      void triggerSuccessHaptic();
       setSubmissionSuccess({
         id: expenseId,
         title: title.trim(),
         totalPaise: targetTotalPaise,
         userSharePaise: userShare,
-        isPendingApproval: otherParticipants.length > 0,
         receiptUploaded,
         receiptWarning,
         recurringScheduled,
@@ -1521,44 +1622,6 @@ export function AddExpensePage() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleOpenConfirmation = (methodOverride?: SplitMethod) => {
-    if (!user || contactsLoading || contactsError) return;
-    const activeMethod = methodOverride ?? splitMethod;
-    if (methodOverride) setSplitMethod(methodOverride);
-    const targetTotalPaise =
-      activeMethod === 'itemized'
-        ? (itemizedComputation.result?.grandTotalPaise ?? 0)
-        : baseTotalPaise;
-
-    setError(null);
-    if (!title.trim()) {
-      setError('Please enter a title.');
-      return;
-    }
-    if (targetTotalPaise <= 0 || targetTotalPaise > MAX_EXPENSE_PAISE) {
-      setError('Please enter a valid amount.');
-      return;
-    }
-    if (participants.length === 0) {
-      setError('Select at least one participant.');
-      return;
-    }
-
-    const currentAllocations = computeAllocationsFor(activeMethod, targetTotalPaise);
-    if (!currentAllocations) {
-      setError('Could not compute split. Check your inputs.');
-      return;
-    }
-
-    const payerAmounts = validatePayersForTotal(targetTotalPaise);
-    if (!payerAmounts) {
-      setError('Payer contributions do not add up to the expense total.');
-      return;
-    }
-
-    setShowConfirmModal(true);
   };
 
   const renderNetImpactPill = (impact: number | null) => {
@@ -1584,57 +1647,6 @@ export function AddExpensePage() {
     );
   };
 
-  const confirmModalPayers = validatePayersForTotal(effectiveTotalPaise) ?? [];
-  const profileLookup = useMemo(() => {
-    const map = new Map<string, Profile>();
-    for (const p of availableProfiles) map.set(p.id, p);
-    for (const p of participants) map.set(p.userId, p.profile);
-    for (const p of payers) map.set(p.userId, p.profile);
-    return map;
-  }, [availableProfiles, participants, payers]);
-
-  const handleConfirmModalClose = useCallback(() => setShowConfirmModal(false), []);
-
-  const renderConfirmModal = () =>
-    showConfirmModal && (
-      <Suspense fallback={null}>
-        <ExpenseConfirmModal
-          title={title.trim()}
-          effectiveTotalPaise={effectiveTotalPaise}
-          splitMethod={splitMethod}
-          itemizedResult={itemizedComputation.result}
-          payers={confirmModalPayers.map((payer) => ({
-            userId: payer.userId,
-            displayName: profileLookup.get(payer.userId)?.display_name ?? payer.userId,
-            amountPaise: payer.amountPaise,
-          }))}
-          userSharePaise={allocations?.find((a) => a.userId === user?.id)?.amountPaise ?? 0}
-          hasOtherParticipants={participants.some((p) => p.userId !== user?.id)}
-          receiptFile={receiptFile}
-          receiptPreviewUrl={receiptPreviewUrl}
-          receiptError={receiptError}
-          onReceiptFileChange={handleReceiptFileChange}
-          onClearReceipt={() => {
-            setReceiptFile(null);
-            setReceiptError(null);
-          }}
-          repeatEnabled={repeatEnabled}
-          repeatFrequency={repeatFrequency}
-          nextRunDate={computeNextRunDate(expenseDate, repeatFrequency)}
-          onToggleRepeat={setRepeatEnabled}
-          onChangeRepeatFrequency={setRepeatFrequency}
-          saving={saving}
-          error={error}
-          onClose={handleConfirmModalClose}
-          onConfirm={async (options) => {
-            const saved = await handleSave(undefined, options);
-            if (saved) setShowConfirmModal(false);
-            return saved;
-          }}
-        />
-      </Suspense>
-    );
-
   if (submissionSuccess) {
     return (
       <Suspense
@@ -1653,103 +1665,117 @@ export function AddExpensePage() {
     );
   }
 
-  if (step === 'basic') {
-    const step1RemainingPayerPaise = baseTotalPaise - payerAllocatedSumPaise;
-    return (
-      <div className="bg-app min-h-[100dvh]">
-        <PageHeader title="Add expense" back />
-        <div className="page-content space-y-5 pt-4">
-          {draftRestored && (
-            <div
-              role="status"
-              className="flex items-center justify-between gap-2 rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] px-3 py-2 text-xs"
-            >
-              <span className="text-secondary">Draft restored from this session.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setTitle('');
-                  setAmountStr('');
-                  setCategory('');
-                  setNotes('');
-                  setSplitMethod('equal');
-                  setRepeatEnabled(false);
-                  setDraftRestored(false);
-                  if (draftStorageKey && window.sessionStorage) {
-                    window.sessionStorage.removeItem(draftStorageKey);
-                  }
-                }}
-                className="font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
-              >
-                Discard
-              </button>
-            </div>
-          )}
-          {groupSwitchNotice && (
-            <div
-              role="status"
-              className="rounded-lg border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] px-3 py-2 text-xs text-[rgb(var(--color-pending))]"
-            >
-              {groupSwitchNotice}
-            </div>
-          )}
-          {contactsError && (
-            <ErrorMessage message={contactsError} retry={() => void loadContacts()} />
-          )}
-          {usingOfflineCache && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] px-3 py-2 text-xs text-[rgb(var(--color-text-secondary))]"
-            >
-              <WifiOff size={14} className="shrink-0" />
-              <span>
-                Offline mode — showing cached contacts. Expense will queue safely on device.
-              </span>
-            </div>
-          )}
-          {queueWarning && (
-            <div
-              role="status"
-              className="rounded-lg border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] p-3 text-xs text-[rgb(var(--color-pending))]"
-            >
-              {queueWarning}
-            </div>
-          )}
+  const remainingPayerPaise = effectiveTotalPaise - payerAllocatedSumPaise;
+  const allocationSum = allocations?.reduce((a, b) => a + b.amountPaise, 0) ?? 0;
+  const payerMatchesEffective = Boolean(validatePayersForTotal(effectiveTotalPaise));
+  const reconciled =
+    allocations !== null &&
+    effectiveTotalPaise > 0 &&
+    allocationSum === effectiveTotalPaise &&
+    payerMatchesEffective;
+  const unequalCurrentSum = participants.reduce((sum, p) => sum + (p.amountPaise ?? 0), 0);
+  const pctCurrentSum = sumPercentagesDecimal(participants.map((p) => p.percentage ?? 0));
+  const pctMatches100 = new ExpenseDecimal(pctCurrentSum).minus(100).abs().lte('0.0001');
+  const pctRemaining = new ExpenseDecimal(100).minus(pctCurrentSum.toString()).toNumber();
+  const isAdvancedSplit =
+    splitMethod === 'shares' || splitMethod === 'adjustment' || splitMethod === 'itemized';
 
-          <div className="card-elevated space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="expense-amount"
-                className="text-muted block text-[11px] font-bold tracking-wider uppercase"
-              >
-                Amount (+ - * / %)
-              </label>
-              <span aria-live="polite">{renderNetImpactPill(netImpactPaise)}</span>
-            </div>
-            <AmountExpressionInput
-              id="expense-amount"
-              value={amountStr}
-              onChange={setAmountStr}
-              className="h-14 text-3xl font-extrabold tracking-tight"
-              placeholder="0.00"
-            />
-            <div className="flex flex-wrap gap-2">
-              {QUICK_AMOUNTS.map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => handleQuickAddAmount(amt)}
-                  className="chip hover:border-[rgb(var(--color-accent))] active:scale-95"
-                >
-                  +₹{amt}
-                </button>
-              ))}
-            </div>
+  return (
+    <div className="bg-app min-h-[100dvh]">
+      <PageHeader title="Add expense" back />
+      <div className="page-content space-y-4 pt-3">
+        {draftRestored && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] px-3 py-2 text-xs"
+          >
+            <span className="text-secondary">Draft restored from this session.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setTitle('');
+                setAmountStr('');
+                setCategory('');
+                setNotes('');
+                setSplitMethod('equal');
+                setRepeatEnabled(false);
+                setDraftRestored(false);
+                if (draftStorageKey && window.sessionStorage) {
+                  window.sessionStorage.removeItem(draftStorageKey);
+                }
+              }}
+              className="font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
+            >
+              Discard
+            </button>
           </div>
+        )}
+        {groupSwitchNotice && (
+          <div
+            role="status"
+            className="rounded-xl border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] px-3 py-2 text-xs text-[rgb(var(--color-pending))]"
+          >
+            {groupSwitchNotice}
+          </div>
+        )}
+        {contactsError && (
+          <ErrorMessage message={contactsError} retry={() => void loadContacts()} />
+        )}
+        {usingOfflineCache && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] px-3 py-2 text-xs text-[rgb(var(--color-text-secondary))]"
+          >
+            <WifiOff size={14} className="shrink-0" />
+            <span>
+              Offline mode — showing cached contacts. Expense will queue safely on device.
+            </span>
+          </div>
+        )}
+        {queueWarning && (
+          <div
+            role="status"
+            className="rounded-xl border border-[rgb(var(--color-pending)/0.35)] bg-[rgb(var(--color-pending)/0.08)] p-3 text-xs text-[rgb(var(--color-pending))]"
+          >
+            {queueWarning}
+          </div>
+        )}
+
+        {/* Core Amount & Description Card */}
+        <div className="card space-y-3">
+          {splitMethod !== 'itemized' && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="expense-amount" className="section-title">
+                  Amount
+                </label>
+                <span aria-live="polite">{renderNetImpactPill(netImpactPaise)}</span>
+              </div>
+              <AmountExpressionInput
+                id="expense-amount"
+                value={amountStr}
+                onChange={setAmountStr}
+                className="h-12 text-2xl font-bold tracking-tight"
+                placeholder="0.00"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {QUICK_AMOUNTS.map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => handleQuickAddAmount(amt)}
+                    className="chip"
+                  >
+                    +₹{amt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor="expense-title" className="text-muted mb-1 block text-xs">
-              What's it for?
+              Description
             </label>
             <input
               id="expense-title"
@@ -1760,23 +1786,21 @@ export function AddExpensePage() {
               placeholder="Dinner, taxi, groceries…"
               maxLength={120}
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {QUICK_TITLES.map((qt) => (
-                <button
-                  key={qt.label}
-                  type="button"
-                  aria-pressed={title === qt.label}
-                  onClick={() => handleQuickTitle(qt)}
-                  className={`chip transition-colors ${
-                    title === qt.label
-                      ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent)/0.12)] text-[rgb(var(--color-accent))]'
-                      : ''
-                  }`}
-                >
-                  {qt.label}
-                </button>
-              ))}
-            </div>
+            {!title && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {QUICK_TITLES.map((qt) => (
+                  <button
+                    key={qt.label}
+                    type="button"
+                    aria-pressed={title === qt.label}
+                    onClick={() => handleQuickTitle(qt)}
+                    className="chip"
+                  >
+                    {qt.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {!groupIdParam && availableGroups.length > 0 && (
@@ -1799,150 +1823,108 @@ export function AddExpensePage() {
               </select>
             </div>
           )}
+        </div>
 
-          <button
-            type="button"
-            aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced(!showAdvanced)}
-            className="text-muted flex items-center gap-2 text-sm"
-          >
-            <ChevronDown
-              size={16}
-              className={`transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
-            />
-            {showAdvanced ? 'Less options' : 'Date, category, notes'}
-          </button>
+        {/* Participants */}
+        <div className="card space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="section-title flex items-center gap-1.5">
+              <Users size={12} aria-hidden="true" />
+              Participants ({participants.length})
+            </label>
+            {availableProfiles.length > 1 && (
+              <div className="flex items-center gap-2">
+                {participants.length < availableProfiles.length && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setParticipants(availableProfiles.map((p) => ({ userId: p.id, profile: p })))
+                    }
+                    className="text-xs font-medium text-[rgb(var(--color-accent-text))]"
+                  >
+                    Select all
+                  </button>
+                )}
+                {participants.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParticipants([]);
+                      setLineItems((prev) => prev.map((item) => ({ ...item, participants: [] })));
+                    }}
+                    className="text-muted text-xs font-medium"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
-          {showAdvanced && (
-            <div className="space-y-4">
-              <div>
-                <label htmlFor="expense-date" className="text-muted mb-1 block text-xs">
-                  <Calendar size={12} className="mr-1 inline" />
-                  Date
-                </label>
-                <input
-                  id="expense-date"
-                  type="date"
-                  value={expenseDate}
-                  onChange={(e) => setExpenseDate(e.target.value)}
-                  className="input"
-                />
-              </div>
-              <div>
-                <label htmlFor="expense-category" className="text-muted mb-1 block text-xs">
-                  <Tag size={12} className="mr-1 inline" />
-                  Category
-                </label>
-                <select
-                  id="expense-category"
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
-                    setAutoCategoryFromQuickTitle(false);
-                  }}
-                  className="input"
-                >
-                  <option value="">No category</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="expense-notes" className="text-muted mb-1 block text-xs">
-                  <StickyNote size={12} className="mr-1 inline" />
-                  Notes
-                </label>
-                <textarea
-                  id="expense-notes"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="input"
-                  rows={2}
-                  placeholder="Optional"
-                  maxLength={500}
-                />
-              </div>
+          {availableProfiles.length > 6 && (
+            <div className="relative">
+              <Search
+                size={14}
+                className="text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+              />
+              <input
+                type="text"
+                value={participantQuery}
+                onChange={(e) => setParticipantQuery(e.target.value)}
+                className="input pl-8 text-sm"
+                placeholder="Filter friends…"
+                aria-label="Filter participants"
+              />
             </div>
           )}
 
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <label className="text-muted text-xs">
-                <Users size={12} className="mr-1 inline" />
-                Participants ({participants.length})
-              </label>
-              {availableProfiles.length > 1 && (
-                <div className="flex items-center gap-2">
-                  {participants.length < availableProfiles.length && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setParticipants(
-                          availableProfiles.map((p) => ({ userId: p.id, profile: p }))
-                        )
-                      }
-                      className="text-xs font-medium text-[rgb(var(--color-accent))]"
-                    >
-                      Select all
-                    </button>
-                  )}
-                  {participants.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setParticipants([]);
-                        setLineItems((prev) => prev.map((item) => ({ ...item, participants: [] })));
-                      }}
-                      className="text-muted text-xs font-medium"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {availableProfiles.length > 6 && (
-              <div className="relative mb-2">
-                <Search
-                  size={14}
-                  className="text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
-                />
-                <input
-                  type="text"
-                  value={participantQuery}
-                  onChange={(e) => setParticipantQuery(e.target.value)}
-                  className="input pl-8 text-sm"
-                  placeholder="Filter friends…"
-                  aria-label="Filter participants"
-                />
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              {filteredProfiles.map((p) => {
-                const selected = participantMap.has(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleParticipant(p)}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${selected ? 'bg-[rgb(var(--color-accent))] text-white' : 'bg-tertiary text-secondary'}`}
-                  >
-                    <Avatar src={p.avatar_url} name={p.display_name} size={20} />
-                    {p.display_name}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap gap-2">
+            {filteredProfiles.map((p) => {
+              const selected = participantMap.has(p.id);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleParticipant(p)}
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${
+                    selected
+                      ? 'bg-[rgb(var(--color-accent))] text-white'
+                      : 'bg-tertiary text-secondary border border-[rgb(var(--color-border))]'
+                  }`}
+                >
+                  <Avatar src={p.avatar_url} name={p.display_name} size={20} />
+                  {p.display_name}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setFriendSearchQuery('');
+                setFriendSearchResults([]);
+                setFriendSearchError(null);
+                setShowQuickAddFriend(true);
+              }}
+              className="flex items-center gap-1.5 rounded-full border border-dashed border-[rgb(var(--color-accent)/0.55)] bg-[rgb(var(--color-accent)/0.08)] px-3 py-1.5 text-sm font-medium text-[rgb(var(--color-accent-text))] transition-colors hover:bg-[rgb(var(--color-accent)/0.14)]"
+            >
+              <UserPlus size={14} aria-hidden="true" />
+              Add friend
+            </button>
           </div>
 
-          <div>
-            <p className="text-muted mb-2 block text-xs">Paid by</p>
+          {availableProfiles.length <= 1 && !contactsLoading && (
+            <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] p-3 text-xs">
+              <p className="text-secondary">
+                No friends in this split yet — tap{' '}
+                <strong className="text-primary">Add friend</strong> above to find someone or send
+                an instant invite link without losing this expense.
+              </p>
+            </div>
+          )}
+
+          <div className="border-t border-[rgb(var(--color-border))] pt-3">
+            <p className="section-title mb-2">Paid by</p>
             <div className="flex flex-wrap gap-2">
               {availableProfiles.map((p) => {
                 const selected = payers.some((x) => x.userId === p.id);
@@ -1952,7 +1934,11 @@ export function AddExpensePage() {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => togglePayer(p)}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${selected ? 'bg-[rgb(var(--color-positive)/0.9)] text-white' : 'bg-tertiary text-secondary'}`}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors ${
+                      selected
+                        ? 'bg-[rgb(var(--color-positive))] text-white'
+                        : 'bg-tertiary text-secondary border border-[rgb(var(--color-border))]'
+                    }`}
                   >
                     <Avatar src={p.avatar_url} name={p.display_name} size={20} />
                     {p.display_name}
@@ -1961,26 +1947,26 @@ export function AddExpensePage() {
               })}
             </div>
             {payers.length > 1 && (
-              <div className="mt-3 space-y-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+              <div className="mt-3 space-y-2 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p
                     className={`text-xs font-medium tabular-nums ${
-                      step1RemainingPayerPaise === 0 && baseTotalPaise > 0
+                      remainingPayerPaise === 0 && effectiveTotalPaise > 0
                         ? 'text-[rgb(var(--color-positive))]'
                         : 'text-[rgb(var(--color-negative))]'
                     }`}
                   >
-                    {step1RemainingPayerPaise === 0 && baseTotalPaise > 0
-                      ? `✓ Payers match total (${formatINR(baseTotalPaise)})`
-                      : step1RemainingPayerPaise > 0
-                        ? `Remaining to allocate: ${formatINR(step1RemainingPayerPaise)}`
-                        : `Over-allocated by ${formatINR(Math.abs(step1RemainingPayerPaise))}`}
+                    {remainingPayerPaise === 0 && effectiveTotalPaise > 0
+                      ? `✓ Payers match total (${formatINR(effectiveTotalPaise)})`
+                      : remainingPayerPaise > 0
+                        ? `Remaining: ${formatINR(remainingPayerPaise)}`
+                        : `Over by ${formatINR(Math.abs(remainingPayerPaise))}`}
                   </p>
                   <button
                     type="button"
-                    onClick={() => splitPayersEvenly(baseTotalPaise)}
-                    disabled={baseTotalPaise <= 0}
-                    className="chip text-xs font-semibold text-[rgb(var(--color-accent))] disabled:opacity-40"
+                    onClick={() => splitPayersEvenly(effectiveTotalPaise)}
+                    disabled={effectiveTotalPaise <= 0}
+                    className="chip text-xs font-semibold text-[rgb(var(--color-accent-text))] disabled:opacity-40"
                   >
                     Split evenly
                   </button>
@@ -1990,7 +1976,7 @@ export function AddExpensePage() {
                     <Avatar
                       src={payer.profile.avatar_url}
                       name={payer.profile.display_name}
-                      size={28}
+                      size={26}
                     />
                     <span className="text-primary flex-1 text-sm">
                       {payer.profile.display_name}
@@ -2015,243 +2001,45 @@ export function AddExpensePage() {
               </div>
             )}
           </div>
+        </div>
 
-          {/* Receipt Photo Attachment */}
-          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="expense-receipt-input"
-                className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
+        {/* Inline Split Method Bar (3 simple modes upfront + More modes tucked cleanly) */}
+        <div className="card space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="section-title">Split method</span>
+            <button
+              type="button"
+              onClick={() => setShowExtraSplitModes((v) => !v)}
+              className="text-xs font-medium text-[rgb(var(--color-accent-text))]"
+              aria-expanded={showExtraSplitModes || isAdvancedSplit}
+            >
+              {showExtraSplitModes || isAdvancedSplit ? 'Simple splits' : 'More split modes'}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {SPLIT_METHODS.filter(
+              (m) =>
+                m.value === 'equal' ||
+                m.value === 'unequal' ||
+                m.value === 'percentage' ||
+                showExtraSplitModes ||
+                isAdvancedSplit
+            ).map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                aria-pressed={splitMethod === m.value}
+                onClick={() => setSplitMethod(m.value)}
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                  splitMethod === m.value
+                    ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white'
+                    : 'text-secondary border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary))]'
+                }`}
               >
-                <Camera size={16} className="text-[rgb(var(--color-accent))]" />
-                <span>Attach receipt</span>
-              </label>
-              <input
-                id="expense-receipt-input"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleReceiptFileChange}
-                className="sr-only"
-              />
-              {receiptFile ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReceiptFile(null);
-                    setReceiptError(null);
-                  }}
-                  className="text-muted text-xs hover:underline"
-                >
-                  Remove
-                </button>
-              ) : (
-                <label
-                  htmlFor="expense-receipt-input"
-                  className="chip cursor-pointer text-xs font-medium"
-                >
-                  Choose image
-                </label>
-              )}
-            </div>
-            {receiptFile && (
-              <div className="mt-2 flex items-center gap-2.5">
-                {receiptPreviewUrl && (
-                  <img
-                    src={receiptPreviewUrl}
-                    alt="Receipt preview"
-                    className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
-                  <p className="text-muted text-[11px]">
-                    {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Compressed on save
-                  </p>
-                </div>
-                <span className="badge-positive rounded-full px-2 py-0.5 text-[11px] font-medium">
-                  Ready
-                </span>
-              </div>
-            )}
-            {receiptError && (
-              <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
-            )}
+                {m.label}
+              </button>
+            ))}
           </div>
-
-          {/* Recurring Expense Toggle */}
-          <div className="rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-primary flex items-center gap-2 text-sm font-medium">
-                <Repeat size={16} className="text-[rgb(var(--color-accent))]" />
-                Repeat bill
-              </span>
-              <input
-                type="checkbox"
-                checked={repeatEnabled && splitMethod !== 'itemized'}
-                disabled={splitMethod === 'itemized'}
-                onChange={(e) => setRepeatEnabled(e.target.checked)}
-                aria-label="Repeat bill"
-              />
-            </label>
-            {splitMethod === 'itemized' ? (
-              <p className="text-muted mt-2 text-[11px]">
-                Recurring schedules are not supported for itemized splits.
-              </p>
-            ) : (
-              repeatEnabled && (
-                <div className="mt-3 space-y-2">
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {RECURRING_FREQUENCIES.map((freq) => (
-                      <button
-                        key={freq.value}
-                        type="button"
-                        aria-pressed={repeatFrequency === freq.value}
-                        onClick={() => setRepeatFrequency(freq.value)}
-                        className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
-                          repeatFrequency === freq.value
-                            ? 'bg-[rgb(var(--color-accent))] text-white'
-                            : 'bg-tertiary text-secondary'
-                        }`}
-                      >
-                        {freq.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-muted text-[11px]">
-                    Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
-                  </p>
-                </div>
-              )
-            )}
-          </div>
-
-          {error && <ErrorMessage message={error} />}
-
-          <div className="sticky bottom-0 z-20 -mx-4 flex flex-col gap-2 border-t border-[rgb(var(--color-border)/0.85)] bg-[rgb(var(--color-bg)/0.9)] px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-xl sm:flex-row">
-            <button
-              type="button"
-              onClick={() => {
-                if (contactsLoading || contactsError) return;
-                if (!title.trim() || baseTotalPaise <= 0 || baseTotalPaise > MAX_EXPENSE_PAISE) {
-                  setError('Enter an amount and description.');
-                  return;
-                }
-                if (participants.length === 0) {
-                  setError('Select at least one participant.');
-                  return;
-                }
-                if (payers.length === 0) {
-                  setError('Select at least one payer.');
-                  return;
-                }
-                if (!validatePayersForTotal(baseTotalPaise)) {
-                  setError('Payer contributions do not add up to the expense total.');
-                  return;
-                }
-                setError(null);
-                handleOpenConfirmation('equal');
-              }}
-              className="btn-primary flex-1"
-              disabled={contactsLoading || !!contactsError || saving}
-            >
-              <Sparkles size={16} />
-              Save Equal Split
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (contactsLoading || contactsError) return;
-                if (!title.trim() || baseTotalPaise <= 0 || baseTotalPaise > MAX_EXPENSE_PAISE) {
-                  setError('Enter an amount and description.');
-                  return;
-                }
-                if (participants.length === 0) {
-                  setError('Select at least one participant.');
-                  return;
-                }
-                if (payers.length === 0) {
-                  setError('Select at least one payer.');
-                  return;
-                }
-                if (!validatePayersForTotal(baseTotalPaise)) {
-                  setError('Payer contributions do not add up to the expense total.');
-                  return;
-                }
-                setError(null);
-                setStep('split');
-              }}
-              className="btn-secondary flex-1"
-              disabled={contactsLoading || !!contactsError}
-            >
-              Next: Split
-            </button>
-          </div>
-        </div>
-        {renderConfirmModal()}
-      </div>
-    );
-  }
-
-  const allocationSum = allocations?.reduce((a, b) => a + b.amountPaise, 0) ?? 0;
-  const payerMatchesEffective = Boolean(validatePayersForTotal(effectiveTotalPaise));
-  const reconciled =
-    allocations !== null &&
-    effectiveTotalPaise > 0 &&
-    allocationSum === effectiveTotalPaise &&
-    payerMatchesEffective;
-  const unequalCurrentSum = participants.reduce((sum, p) => sum + (p.amountPaise ?? 0), 0);
-  const pctCurrentSum = sumPercentagesDecimal(participants.map((p) => p.percentage ?? 0));
-  const pctMatches100 = new ExpenseDecimal(pctCurrentSum).minus(100).abs().lte('0.0001');
-  const pctRemaining = new ExpenseDecimal(100).minus(pctCurrentSum.toString()).toNumber();
-
-  return (
-    <div className="bg-app min-h-[100dvh]">
-      <PageHeader title="Split method" back={() => setStep('basic')} />
-      <div className="page-content space-y-4 pt-4">
-        {contactsError && (
-          <ErrorMessage message={contactsError} retry={() => void loadContacts()} />
-        )}
-        <div className="card-elevated space-y-2 text-center">
-          <p className="text-muted text-[11px] font-bold tracking-wider uppercase">Total split</p>
-          <p className="text-primary text-3xl font-black tracking-tight tabular-nums">
-            {formatINR(effectiveTotalPaise)}
-          </p>
-          <p className="text-secondary text-sm font-medium">{title}</p>
-          <div className="flex justify-center pt-1">{renderNetImpactPill(netImpactPaise)}</div>
-          {splitMethod === 'itemized' &&
-            payers.length > 1 &&
-            !payerMatchesEffective &&
-            effectiveTotalPaise > 0 && (
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-[rgb(var(--color-pending))]">
-                <span>Payer shares need updating to match {formatINR(effectiveTotalPaise)}.</span>
-                <button
-                  type="button"
-                  onClick={() => splitPayersEvenly(effectiveTotalPaise)}
-                  className="chip font-semibold text-[rgb(var(--color-accent))]"
-                >
-                  Split payers evenly
-                </button>
-              </div>
-            )}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-          {SPLIT_METHODS.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              aria-pressed={splitMethod === m.value}
-              onClick={() => setSplitMethod(m.value)}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all duration-150 active:scale-[0.97] ${
-                splitMethod === m.value
-                  ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white shadow-sm'
-                  : 'text-secondary border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] hover:border-[rgb(var(--color-accent)/0.4)]'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
 
         {splitMethod === 'unequal' && (
           <div className="space-y-2">
@@ -2534,16 +2322,16 @@ export function AddExpensePage() {
 
         {allocations && (
           <div>
-            <p className="section-title mb-2">Split preview</p>
-            <div className="card overflow-hidden p-0">
+            <p className="section-title mb-2">Breakdown</p>
+            <div className="overflow-hidden rounded-xl border border-[rgb(var(--color-border))]">
               {allocations.map((a) => {
                 const pp = participantMap.get(a.userId)?.profile;
                 return (
                   <div
                     key={a.userId}
-                    className="border-app flex items-center gap-3 border-b px-4 py-2.5 last:border-0"
+                    className="border-app flex items-center gap-3 border-b px-3.5 py-2 last:border-0"
                   >
-                    <Avatar src={pp?.avatar_url} name={pp?.display_name ?? a.userId} size={28} />
+                    <Avatar src={pp?.avatar_url} name={pp?.display_name ?? a.userId} size={24} />
                     <span className="text-primary flex-1 text-sm">{pp?.display_name}</span>
                     <span className="text-primary text-sm font-semibold tabular-nums">
                       {formatINR(a.amountPaise)}
@@ -2559,13 +2347,200 @@ export function AddExpensePage() {
             )}
           </div>
         )}
+        </div>
+
+        {/* Tucked More Options (Receipt photo, Repeat bill, Date, Category, Notes) */}
+        <div className="card">
+          <button
+            type="button"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced(!showAdvanced)}
+            className="text-secondary flex w-full items-center justify-between text-sm font-medium"
+          >
+            <span>More options (receipt, repeat, notes)</span>
+            <ChevronDown
+              size={16}
+              className={`transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {showAdvanced && (
+            <div className="mt-4 space-y-4 border-t border-[rgb(var(--color-border))] pt-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="expense-date" className="text-muted mb-1 block text-xs">
+                    <Calendar size={12} className="mr-1 inline" />
+                    Date
+                  </label>
+                  <input
+                    id="expense-date"
+                    type="date"
+                    value={expenseDate}
+                    onChange={(e) => setExpenseDate(e.target.value)}
+                    className="input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="expense-category" className="text-muted mb-1 block text-xs">
+                    <Tag size={12} className="mr-1 inline" />
+                    Category
+                  </label>
+                  <select
+                    id="expense-category"
+                    value={category}
+                    onChange={(e) => {
+                      setCategory(e.target.value);
+                      setAutoCategoryFromQuickTitle(false);
+                    }}
+                    className="input"
+                  >
+                    <option value="">No category</option>
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="expense-notes" className="text-muted mb-1 block text-xs">
+                  <StickyNote size={12} className="mr-1 inline" />
+                  Notes
+                </label>
+                <textarea
+                  id="expense-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="input"
+                  rows={2}
+                  placeholder="Optional"
+                  maxLength={500}
+                />
+              </div>
+
+              {/* Receipt Photo Attachment */}
+              <div className="rounded-xl border border-[rgb(var(--color-border))] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="expense-receipt-input"
+                    className="text-primary flex cursor-pointer items-center gap-2 text-sm font-medium"
+                  >
+                    <Camera size={16} className="text-[rgb(var(--color-accent-text))]" />
+                    <span>Attach receipt</span>
+                  </label>
+                  <input
+                    id="expense-receipt-input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleReceiptFileChange}
+                    className="sr-only"
+                  />
+                  {receiptFile ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptFile(null);
+                        setReceiptError(null);
+                      }}
+                      className="text-muted text-xs hover:underline"
+                    >
+                      Remove
+                    </button>
+                  ) : (
+                    <label
+                      htmlFor="expense-receipt-input"
+                      className="chip cursor-pointer text-xs font-medium"
+                    >
+                      Choose image
+                    </label>
+                  )}
+                </div>
+                {receiptFile && (
+                  <div className="mt-2 flex items-center gap-2.5">
+                    {receiptPreviewUrl && (
+                      <img
+                        src={receiptPreviewUrl}
+                        alt="Receipt preview"
+                        className="h-10 w-10 rounded-lg border border-[rgb(var(--color-border))] object-cover"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-primary truncate text-xs font-medium">{receiptFile.name}</p>
+                      <p className="text-muted text-[11px]">
+                        {Math.max(1, Math.round(receiptFile.size / 1024))} KB · Ready on save
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {receiptError && (
+                  <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{receiptError}</p>
+                )}
+              </div>
+
+              {/* Recurring Expense Toggle */}
+              <div className="rounded-xl border border-[rgb(var(--color-border))] p-3">
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-primary flex items-center gap-2 text-sm font-medium">
+                    <Repeat size={16} className="text-[rgb(var(--color-accent-text))]" />
+                    Repeat bill
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={repeatEnabled && splitMethod !== 'itemized'}
+                    disabled={splitMethod === 'itemized'}
+                    onChange={(e) => setRepeatEnabled(e.target.checked)}
+                    aria-label="Repeat bill"
+                  />
+                </label>
+                {splitMethod === 'itemized' ? (
+                  <p className="text-muted mt-2 text-[11px]">
+                    Recurring schedules are not supported for itemized splits.
+                  </p>
+                ) : (
+                  repeatEnabled && (
+                    <div className="mt-3 space-y-2">
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {RECURRING_FREQUENCIES.map((freq) => (
+                          <button
+                            key={freq.value}
+                            type="button"
+                            aria-pressed={repeatFrequency === freq.value}
+                            onClick={() => setRepeatFrequency(freq.value)}
+                            className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                              repeatFrequency === freq.value
+                                ? 'bg-[rgb(var(--color-accent))] text-white'
+                                : 'bg-tertiary text-secondary'
+                            }`}
+                          >
+                            {freq.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-muted text-[11px]">
+                        Next cycle: {computeNextRunDate(expenseDate, repeatFrequency)}
+                      </p>
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {error && <ErrorMessage message={error} />}
 
-        <div className="sticky bottom-0 z-20 -mx-4 border-t border-[rgb(var(--color-border)/0.85)] bg-[rgb(var(--color-bg)/0.9)] px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
+        <div
+          className="sticky bottom-0 z-20 -mx-4 border-t px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-md"
+          style={{
+            background: 'var(--surface-glass-elevated)',
+            borderColor: 'var(--surface-glass-edge)',
+          }}
+        >
           <button
             type="button"
-            onClick={() => handleOpenConfirmation()}
+            onClick={() => void handleSave()}
             className="btn-primary w-full"
             disabled={saving || contactsLoading || !!contactsError || !reconciled}
           >
@@ -2573,8 +2548,138 @@ export function AddExpensePage() {
             Save expense
           </button>
         </div>
+
+        {showQuickAddFriend && (
+          <SheetDialog
+            title="Add friend to split"
+            onClose={() => setShowQuickAddFriend(false)}
+          >
+            <div className="space-y-4 p-5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium tracking-[0.16em] text-[rgb(var(--color-accent-text))] uppercase">
+                    Quick connect
+                  </p>
+                  <h2 className="text-primary mt-0.5 text-lg font-bold">Add friend</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickAddFriend(false)}
+                  className="btn-ghost rounded-full p-1.5"
+                  aria-label="Close add friend modal"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={friendSearchQuery}
+                  onChange={(e) => setFriendSearchQuery(e.target.value)}
+                  placeholder="Search by name or @username…"
+                  className="input pl-9 text-sm"
+                  aria-label="Search friends to add"
+                  autoComplete="off"
+                />
+              </div>
+
+              {friendSearchError && <ErrorMessage message={friendSearchError} />}
+
+              {friendSearching && (
+                <div className="flex justify-center py-3">
+                  <Spinner size={18} />
+                </div>
+              )}
+
+              {friendSearchQuery.trim().length >= 2 && !friendSearching && (
+                <div className="max-h-56 overflow-y-auto rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.4)]">
+                  {friendSearchResults.length === 0 ? (
+                    <p className="text-muted p-3 text-center text-xs">
+                      No matching profile yet — share your invite link below!
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[rgb(var(--color-border))]">
+                      {friendSearchResults.map((prof) => {
+                        const alreadyInList = availableProfiles.some((p) => p.id === prof.id);
+                        const reqSent = sentRequestIds.has(prof.id);
+                        return (
+                          <li key={prof.id} className="fs-list-item">
+                            <Avatar src={prof.avatar_url} name={prof.display_name} size={32} />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-primary truncate text-sm font-medium">
+                                {prof.display_name}
+                              </p>
+                              <p className="text-muted truncate text-xs">@{prof.username}</p>
+                            </div>
+                            {alreadyInList ? (
+                              <span className="chip text-xs text-[rgb(var(--color-positive))]">
+                                <Check size={12} aria-hidden="true" /> Added
+                              </span>
+                            ) : reqSent ? (
+                              <span className="badge-neutral text-xs">Sent</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={sendingRequestId !== null}
+                                onClick={() => void handleQuickSendFriendRequest(prof.id)}
+                                className="btn-primary min-h-8 px-3 py-1 text-xs"
+                              >
+                                {sendingRequestId === prof.id ? 'Sending…' : 'Add'}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 border-t border-[rgb(var(--color-border))] pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickAddFriend(false);
+                    setShowInlineInviteModal(true);
+                  }}
+                  className="btn-primary min-h-9 gap-1.5 text-xs"
+                >
+                  <Share2 size={14} aria-hidden="true" />
+                  Share invite link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadContacts();
+                    setShowQuickAddFriend(false);
+                  }}
+                  className="btn-secondary min-h-9 gap-1.5 text-xs"
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Refresh list
+                </button>
+              </div>
+            </div>
+          </SheetDialog>
+        )}
+
+        {showInlineInviteModal && (
+          <Suspense fallback={null}>
+            <ShareInviteModal
+              onClose={() => {
+                setShowInlineInviteModal(false);
+                void loadContacts();
+              }}
+            />
+          </Suspense>
+        )}
       </div>
-      {renderConfirmModal()}
     </div>
   );
 }

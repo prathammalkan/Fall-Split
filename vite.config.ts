@@ -3,10 +3,22 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
+const isCapacitorBuild = process.env.CAPACITOR_BUILD === 'true';
+
 export default defineConfig({
+  ...(isCapacitorBuild
+    ? {
+        define: {
+          'import.meta.env.VITE_APP_URL': JSON.stringify(
+            process.env.CAPACITOR_APP_URL?.trim() || 'https://fall-split.vercel.app'
+          ),
+        },
+      }
+    : {}),
   plugins: [
     react(),
     VitePWA({
+      disable: isCapacitorBuild,
       registerType: 'autoUpdate',
       // Inject exactly one registration script; the app does not register the
       // same service worker manually from its entry point.
@@ -83,7 +95,8 @@ export default defineConfig({
           method: 'GET',
           params: {
             title: 'title',
-            text: 'notes',
+            text: 'text',
+            url: 'url',
           },
         },
         screenshots: [

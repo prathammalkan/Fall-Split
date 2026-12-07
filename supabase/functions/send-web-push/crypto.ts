@@ -387,8 +387,10 @@ export function computePushUrl(type: string, data?: unknown): string {
 
     case 'group_invitation':
     case 'group_member_added':
-    case 'group_member_removed':
       return groupId ? `/groups/${groupId}` : '/notifications';
+
+    case 'group_member_removed':
+      return '/groups';
 
     default:
       if (expenseId) return `/expenses/${expenseId}`;

@@ -17,13 +17,21 @@ export function PageHeader({ title, subtitle, back, actions }: PageHeaderProps) 
       back();
     } else if (typeof back === 'string') {
       navigate(back);
-    } else {
+    } else if (typeof window !== 'undefined' && window.history.length > 1) {
       navigate(-1);
+    } else {
+      navigate('/', { replace: true });
     }
   };
 
   return (
-    <header className="sticky top-[env(safe-area-inset-top)] z-30 border-b border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.56)] shadow-[0_1px_0_0_rgb(255_255_255/0.08)_inset] backdrop-blur-2xl backdrop-saturate-150">
+    <header
+      className="sticky top-[env(safe-area-inset-top)] z-30 border-b backdrop-blur-md"
+      style={{
+        background: 'var(--surface-glass-elevated)',
+        borderColor: 'var(--surface-glass-edge)',
+      }}
+    >
       <div className="flex items-center gap-3 px-4 py-3">
         {back && (
           <button

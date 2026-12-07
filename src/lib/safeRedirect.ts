@@ -26,3 +26,12 @@ export function isSafeRedirect(path?: string | null): path is string {
   }
   return true;
 }
+
+/**
+ * Returns a trimmed safe relative redirect path, or the provided fallback.
+ */
+export function sanitizeRedirect(path?: string | null, fallback = '/'): string {
+  if (!path || typeof path !== 'string') return fallback;
+  const trimmed = path.trim();
+  return isSafeRedirect(trimmed) ? trimmed : fallback;
+}

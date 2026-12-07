@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, Users, Activity, Plus } from 'lucide-react';
+import { Home, Users, Activity, User, Plus } from 'lucide-react';
 
 interface NetworkInformationLike {
   saveData?: boolean;
@@ -14,7 +14,7 @@ function shouldPrefetchOnInteraction(): boolean {
   return conn.effectiveType !== '2g' && conn.effectiveType !== 'slow-2g';
 }
 
-const navItems = [
+const leftNavItems = [
   {
     to: '/',
     icon: Home,
@@ -31,6 +31,9 @@ const navItems = [
     exact: false,
     preload: () => import('../../pages/app/PeoplePage'),
   },
+] as const;
+
+const rightNavItems = [
   {
     to: '/activity',
     icon: Activity,
@@ -39,11 +42,18 @@ const navItems = [
     exact: false,
     preload: () => import('../../pages/app/ActivityPage'),
   },
+  {
+    to: '/profile',
+    icon: User,
+    label: 'Account',
+    matchPaths: ['/profile'] as const,
+    exact: false,
+    preload: () => import('../../pages/app/ProfilePage'),
+  },
 ] as const;
 
-const preloadQuickSplit = () => {
+const preloadAddExpense = () => {
   if (shouldPrefetchOnInteraction()) {
-    void import('../ui/QuickSplitModal');
     void import('../../pages/app/AddExpensePage');
   }
 };
@@ -51,55 +61,61 @@ const preloadQuickSplit = () => {
 export function BottomNav() {
   const location = useLocation();
 
+  const renderTab = ({
+    to,
+    icon: Icon,
+    label,
+    matchPaths,
+    exact,
+    preload,
+  }: (typeof leftNavItems)[number] | (typeof rightNavItems)[number]) => {
+    const isActive = exact
+      ? location.pathname === to
+      : matchPaths.some((prefix) => location.pathname.startsWith(prefix));
+    const warmChunk = () => {
+      if (shouldPrefetchOnInteraction()) {
+        void preload();
+      }
+    };
+    return (
+      <Link
+        key={to}
+        to={to}
+        onPointerDown={warmChunk}
+        onTouchStart={warmChunk}
+        onMouseEnter={warmChunk}
+        className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-colors ${
+          isActive ? 'text-[rgb(var(--color-accent-text))]' : 'text-muted hover:text-primary'
+        }`}
+        aria-label={label}
+        aria-current={isActive ? 'page' : undefined}
+      >
+        <Icon size={20} strokeWidth={isActive ? 2.3 : 1.8} aria-hidden="true" />
+        <span className={`text-[11px] leading-none ${isActive ? 'font-semibold' : 'font-medium'}`}>
+          {label}
+        </span>
+      </Link>
+    );
+  };
+
   return (
     <nav className="bottom-nav select-none" aria-label="Main navigation">
       <div className="bottom-nav-inner">
-        {navItems.map(({ to, icon: Icon, label, matchPaths, exact, preload }) => {
-          const isActive = exact
-            ? location.pathname === to
-            : matchPaths.some((prefix) => location.pathname.startsWith(prefix));
-          const warmChunk = () => {
-            if (shouldPrefetchOnInteraction()) {
-              void preload();
-            }
-          };
-          return (
-            <Link
-              key={to}
-              to={to}
-              onPointerDown={warmChunk}
-              onTouchStart={warmChunk}
-              onMouseEnter={warmChunk}
-              className={`group flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[20px] px-2 py-1.5 transition-all duration-150 active:scale-95 ${
-                isActive
-                  ? 'bg-[rgb(var(--color-accent-bright)/0.2)] text-[rgb(var(--color-accent-text))] ring-1 ring-[rgb(var(--color-accent-bright)/0.3)]'
-                  : 'text-muted hover:text-secondary hover:bg-[var(--surface-control)]'
-              }`}
-              aria-label={label}
-              aria-current={isActive ? 'page' : undefined}
-            >
-              <Icon size={19} strokeWidth={isActive ? 2.4 : 1.85} aria-hidden="true" />
-              <span
-                className={`text-[10px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}
-              >
-                {label}
-              </span>
-            </Link>
-          );
-        })}
+        {leftNavItems.map(renderTab)}
 
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent('fs:open-quick-split'))}
-          onPointerDown={preloadQuickSplit}
-          onTouchStart={preloadQuickSplit}
-          onMouseEnter={preloadQuickSplit}
-          className="btn-primary min-h-[48px] flex-shrink-0 gap-1.5 rounded-[20px] px-4 py-2 text-xs font-bold shadow-md"
-          aria-label="Quick split expense"
+        <Link
+          to="/expenses/new"
+          onPointerDown={preloadAddExpense}
+          onTouchStart={preloadAddExpense}
+          onMouseEnter={preloadAddExpense}
+          className="btn-primary mx-1 flex h-11 min-h-11 w-14 flex-shrink-0 items-center justify-center rounded-full px-0"
+          aria-label="Add expense"
+          title="Add expense"
         >
-          <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
-          <span>Split</span>
-        </button>
+          <Plus size={22} strokeWidth={2.5} aria-hidden="true" />
+        </Link>
+
+        {rightNavItems.map(renderTab)}
       </div>
     </nav>
   );

@@ -6,6 +6,7 @@ import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { buildSafeUpiUrl } from '../../lib/errorMessages';
 import { formatINR } from '../../lib/formatINR';
+import { isUpiAppLaunchSupported, launchUpiPayment } from '../../lib/platform';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -37,9 +38,9 @@ interface Settlement {
 }
 
 const STATUS_LABELS: Record<string, string> = {
-  proposed: 'Awaiting confirmation',
-  pending: 'Awaiting confirmation',
-  confirmed: 'Confirmed',
+  proposed: 'Recorded (legacy)',
+  pending: 'Recorded (legacy)',
+  confirmed: 'Settled',
   rejected: 'Declined',
   disputed: 'Disputed',
   cancelled: 'Cancelled',
@@ -297,8 +298,10 @@ export function SettlementsPage() {
             {(
               [
                 { value: 'all', label: 'All' },
-                { value: 'pending', label: 'Pending' },
-                { value: 'confirmed', label: 'Confirmed' },
+                ...(settlements.some((s) => s.status === 'proposed' || s.status === 'pending')
+                  ? ([{ value: 'pending', label: 'Pending' }] as const)
+                  : []),
+                { value: 'confirmed', label: 'Settled' },
                 { value: 'closed', label: 'Declined / Cancelled' },
               ] as const
             ).map((tab) => (
@@ -419,15 +422,16 @@ export function SettlementsPage() {
                     {/* UPI pay button */}
                     {isPayer &&
                       safeUpiUrl &&
+                      isUpiAppLaunchSupported() &&
                       (s.status === 'proposed' || s.status === 'pending') && (
-                        <a
-                          href={safeUpiUrl}
+                        <button
+                          type="button"
+                          onClick={() => launchUpiPayment(safeUpiUrl)}
                           className="btn-secondary px-3 py-1.5 text-sm"
-                          rel="noopener noreferrer"
                           aria-label={`Pay ${otherName} via UPI`}
                         >
                           <ExternalLink size={14} aria-hidden="true" /> Pay via UPI
-                        </a>
+                        </button>
                       )}
 
                     {/* Recipient actions */}

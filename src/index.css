@@ -1,4 +1,4 @@
-/* Fall Split — Global Styles */
+/* Fall Split — Minimal Flat Design Tokens & Global Styles */
 @import 'tailwindcss';
 
 @layer base {
@@ -11,12 +11,12 @@
     --color-text-primary: 24 14 10;
     --color-text-secondary: 78 52 40;
     --color-text-muted: 114 82 66;
-    --color-accent: 194 65 12; /* burnt ember orange: >= 5.1:1 contrast */
-    --color-accent-bright: 234 88 12;
+    --color-accent: 194 65 12; /* burnt ember orange #c2410c */
+    --color-accent-bright: 234 88 12; /* #ea580c */
     --color-accent-text: 180 56 10;
-    --color-positive: 21 128 61;
-    --color-negative: 185 28 28;
-    --color-pending: 161 98 7;
+    --color-positive: 21 128 61; /* emerald-700 */
+    --color-negative: 185 28 28; /* red-700 */
+    --color-pending: 161 98 7; /* amber-700 */
     --canvas-gradient:
       radial-gradient(circle at 88% 8%, rgb(251 146 60 / 0.28), transparent 44%),
       radial-gradient(circle at 10% 90%, rgb(234 88 12 / 0.16), transparent 48%),
@@ -24,17 +24,17 @@
       linear-gradient(145deg, #fffaf4 0%, #fcefe2 38%, #f7dac0 74%, #f2c39c 100%);
     --surface-glass: linear-gradient(
       180deg,
-      rgb(255 253 250 / 0.78) 0%,
-      rgb(255 247 240 / 0.66) 100%
+      rgb(255 253 250 / 0.82) 0%,
+      rgb(255 247 240 / 0.7) 100%
     );
     --surface-glass-elevated: linear-gradient(
       180deg,
-      rgb(255 254 252 / 0.88) 0%,
-      rgb(255 248 242 / 0.74) 100%
+      rgb(255 254 252 / 0.9) 0%,
+      rgb(255 248 242 / 0.78) 100%
     );
     --surface-glass-border: rgb(255 255 255 / 0.84);
-    --surface-glass-edge: rgb(154 52 18 / 0.14);
-    --surface-control: rgb(255 250 245 / 0.68);
+    --surface-glass-edge: rgb(154 52 18 / 0.16);
+    --surface-control: rgb(255 250 245 / 0.72);
     --btn-primary-bg: linear-gradient(135deg, #1b120e 0%, #5c1f0c 58%, #9a3412 100%);
     --btn-primary-text: #ffffff;
     --btn-primary-shadow:
@@ -43,7 +43,7 @@
       radial-gradient(circle at 88% 12%, rgb(251 146 60 / 0.42), transparent 48%),
       radial-gradient(circle at 10% 95%, rgb(234 88 12 / 0.28), transparent 52%),
       linear-gradient(135deg, #1b120e 0%, #4a190a 45%, #9a3412 85%, #c2410c 100%);
-    --hero-border: rgb(255 255 255 / 0.18);
+    --hero-border: rgb(255 255 255 / 0.2);
     --hero-shadow: 0 16px 40px -12px rgb(124 45 18 / 0.48), 0 1px 0 0 rgb(255 255 255 / 0.18) inset;
     --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.9) inset, 0 8px 24px -10px rgb(92 42 18 / 0.12);
     --shadow-elevated:
@@ -56,7 +56,7 @@
       --color-bg: 15 9 7;
       --color-bg-secondary: 26 16 12;
       --color-bg-tertiary: 42 24 17;
-      --color-border: 255 255 255;
+      --color-border: 66 44 34;
       --color-text-primary: 252 248 244;
       --color-text-secondary: 233 218 208;
       --color-text-muted: 188 164 150;
@@ -71,13 +71,13 @@
         radial-gradient(circle at 8% 92%, rgb(234 88 12 / 0.24), transparent 52%),
         radial-gradient(circle at 50% 45%, rgb(154 52 18 / 0.14), transparent 62%),
         linear-gradient(145deg, #0d0705 0%, #1c100b 35%, #411709 72%, #68230b 100%);
-      --surface-glass: linear-gradient(180deg, rgb(30 18 13 / 0.66) 0%, rgb(18 11 8 / 0.54) 100%);
+      --surface-glass: linear-gradient(180deg, rgb(30 18 13 / 0.68) 0%, rgb(18 11 8 / 0.56) 100%);
       --surface-glass-elevated: linear-gradient(
         180deg,
-        rgb(36 21 15 / 0.76) 0%,
-        rgb(22 13 9 / 0.66) 100%
+        rgb(36 21 15 / 0.78) 0%,
+        rgb(22 13 9 / 0.68) 100%
       );
-      --surface-glass-border: rgb(255 255 255 / 0.12);
+      --surface-glass-border: rgb(255 255 255 / 0.13);
       --surface-glass-edge: rgb(255 255 255 / 0.11);
       --surface-control: rgb(255 255 255 / 0.07);
       --btn-primary-bg: linear-gradient(180deg, #ffffff 0%, #f5e8de 100%);
@@ -101,7 +101,7 @@
     --color-bg: 15 9 7;
     --color-bg-secondary: 26 16 12;
     --color-bg-tertiary: 42 24 17;
-    --color-border: 255 255 255;
+    --color-border: 66 44 34;
     --color-text-primary: 252 248 244;
     --color-text-secondary: 233 218 208;
     --color-text-muted: 188 164 150;
@@ -116,13 +116,13 @@
       radial-gradient(circle at 8% 92%, rgb(234 88 12 / 0.24), transparent 52%),
       radial-gradient(circle at 50% 45%, rgb(154 52 18 / 0.14), transparent 62%),
       linear-gradient(145deg, #0d0705 0%, #1c100b 35%, #411709 72%, #68230b 100%);
-    --surface-glass: linear-gradient(180deg, rgb(30 18 13 / 0.66) 0%, rgb(18 11 8 / 0.54) 100%);
+    --surface-glass: linear-gradient(180deg, rgb(30 18 13 / 0.68) 0%, rgb(18 11 8 / 0.56) 100%);
     --surface-glass-elevated: linear-gradient(
       180deg,
-      rgb(36 21 15 / 0.76) 0%,
-      rgb(22 13 9 / 0.66) 100%
+      rgb(36 21 15 / 0.78) 0%,
+      rgb(22 13 9 / 0.68) 100%
     );
-    --surface-glass-border: rgb(255 255 255 / 0.12);
+    --surface-glass-border: rgb(255 255 255 / 0.13);
     --surface-glass-edge: rgb(255 255 255 / 0.11);
     --surface-control: rgb(255 255 255 / 0.07);
     --btn-primary-bg: linear-gradient(180deg, #ffffff 0%, #f5e8de 100%);
@@ -136,7 +136,8 @@
     --hero-border: rgb(255 224 194 / 0.24);
     --hero-shadow: 0 18px 44px -12px rgb(0 0 0 / 0.72), 0 1px 0 0 rgb(255 230 205 / 0.22) inset;
     --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.1) inset, 0 10px 28px -12px rgb(0 0 0 / 0.65);
-    --shadow-elevated: 0 1px 0 0 rgb(255 255 255 / 0.14) inset, 0 22px 48px -12px rgb(0 0 0 / 0.8);
+    --shadow-elevated:
+      0 1px 0 0 rgb(255 255 255 / 0.14) inset, 0 22px 48px -12px rgb(0 0 0 / 0.8);
     --shadow-fab: 0 12px 30px -4px rgb(0 0 0 / 0.65), 0 0 0 1px rgb(255 255 255 / 0.35);
   }
 
@@ -161,17 +162,17 @@
       linear-gradient(145deg, #fffaf4 0%, #fcefe2 38%, #f7dac0 74%, #f2c39c 100%);
     --surface-glass: linear-gradient(
       180deg,
-      rgb(255 253 250 / 0.78) 0%,
-      rgb(255 247 240 / 0.66) 100%
+      rgb(255 253 250 / 0.82) 0%,
+      rgb(255 247 240 / 0.7) 100%
     );
     --surface-glass-elevated: linear-gradient(
       180deg,
-      rgb(255 254 252 / 0.88) 0%,
-      rgb(255 248 242 / 0.74) 100%
+      rgb(255 254 252 / 0.9) 0%,
+      rgb(255 248 242 / 0.78) 100%
     );
     --surface-glass-border: rgb(255 255 255 / 0.84);
-    --surface-glass-edge: rgb(154 52 18 / 0.14);
-    --surface-control: rgb(255 250 245 / 0.68);
+    --surface-glass-edge: rgb(154 52 18 / 0.16);
+    --surface-control: rgb(255 250 245 / 0.72);
     --btn-primary-bg: linear-gradient(135deg, #1b120e 0%, #5c1f0c 58%, #9a3412 100%);
     --btn-primary-text: #ffffff;
     --btn-primary-shadow:
@@ -180,7 +181,7 @@
       radial-gradient(circle at 88% 12%, rgb(251 146 60 / 0.42), transparent 48%),
       radial-gradient(circle at 10% 95%, rgb(234 88 12 / 0.28), transparent 52%),
       linear-gradient(135deg, #1b120e 0%, #4a190a 45%, #9a3412 85%, #c2410c 100%);
-    --hero-border: rgb(255 255 255 / 0.18);
+    --hero-border: rgb(255 255 255 / 0.2);
     --hero-shadow: 0 16px 40px -12px rgb(124 45 18 / 0.48), 0 1px 0 0 rgb(255 255 255 / 0.18) inset;
     --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.9) inset, 0 8px 24px -10px rgb(92 42 18 / 0.12);
     --shadow-elevated:
@@ -215,7 +216,7 @@
     padding-right: env(safe-area-inset-right);
   }
 
-  /* Fixed ambient canvas layer: avoids iOS WebKit's broken background-attachment: fixed repaint */
+  /* Ambient Glossy Obsidian & Silk Champagne canvas layer */
   body::before {
     content: '';
     position: fixed;
@@ -227,7 +228,7 @@
     background-repeat: no-repeat;
   }
 
-  /* Prevent iOS Safari / iPadOS auto-zoom on form fields with <16px computed font size */
+  /* Prevent iOS Safari / Android auto-zoom on form fields with <16px font size */
   @supports (-webkit-touch-callout: none) {
     input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
     select,
@@ -236,7 +237,6 @@
     }
   }
 
-  /* Reduce motion for users who prefer it */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
@@ -248,49 +248,47 @@
     }
   }
 
-  /* Focus styles */
   :focus-visible {
     @apply rounded-sm outline-2 outline-offset-2 outline-orange-500;
   }
 
-  /* Selection */
   ::selection {
-    background-color: rgb(249 115 22 / 0.2);
+    background-color: rgb(234 88 12 / 0.2);
   }
 }
 
 @layer components {
-  /* App shell */
   .app-shell {
     @apply flex min-h-[100dvh] flex-col;
-    max-width: 768px;
+    max-width: 720px;
     margin: 0 auto;
     width: 100%;
   }
 
-  /* Floating Frosted Bottom Capsule Dock */
+  /* Docked Glossy Obsidian & Ember Glass Bottom Navigation Bar */
   .bottom-nav {
-    @apply fixed inset-x-0 bottom-[calc(10px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[448px] px-3;
+    @apply fixed inset-x-0 bottom-0 z-40 border-t;
+    background: var(--surface-glass-elevated);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    backdrop-filter: blur(20px) saturate(165%);
+    border-color: var(--surface-glass-edge);
+    box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.14) inset;
+    padding-bottom: env(safe-area-inset-bottom);
   }
   .bottom-nav-inner {
-    @apply flex items-center justify-between gap-1 rounded-[26px] p-1.5;
-    background: var(--surface-glass-elevated);
-    -webkit-backdrop-filter: blur(24px) saturate(170%);
-    backdrop-filter: blur(24px) saturate(170%);
-    border: 1px solid var(--surface-glass-border);
-    box-shadow:
-      0 1px 0 0 rgb(255 255 255 / 0.16) inset,
-      0 16px 38px -10px rgb(0 0 0 / 0.45);
+    @apply mx-auto flex max-w-[720px] items-center justify-around gap-1 px-2 py-1.5;
   }
 
-  /* Page padding accounting for floating dock + mobile gesture inset */
+  /* When soft keyboard is open on native Android, hide fixed bottom nav so inputs stay clear */
+  html.keyboard-open .bottom-nav {
+    display: none;
+  }
+
   .page-content {
-    @apply px-4 pt-4;
-    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom));
-    animation: fs-page-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    @apply px-4 pt-3;
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
   }
 
-  /* Financial amounts */
   .amount-positive {
     color: rgb(var(--color-positive));
     @apply font-semibold tabular-nums;
@@ -304,30 +302,30 @@
     @apply font-medium tabular-nums;
   }
 
-  /* Tactile Frosted Glass Cards */
+  /* Signature Glossy Glass Cards */
   .card {
-    @apply rounded-[20px] p-4 transition-all duration-150;
+    @apply rounded-2xl p-4;
     background: var(--surface-glass);
-    -webkit-backdrop-filter: blur(20px) saturate(155%);
-    backdrop-filter: blur(20px) saturate(155%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
     border: 1px solid var(--surface-glass-border);
     box-shadow: var(--shadow-card);
   }
 
   .card-elevated {
-    @apply rounded-2xl p-5;
+    @apply rounded-2xl p-4;
     background: var(--surface-glass-elevated);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
-    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
     border: 1px solid var(--surface-glass-border);
     box-shadow: var(--shadow-elevated);
   }
 
   .card-interactive {
-    @apply rounded-[20px] p-4 transition-all duration-150 active:scale-[0.985];
+    @apply rounded-2xl p-4 transition-all duration-150;
     background: var(--surface-glass);
-    -webkit-backdrop-filter: blur(20px) saturate(155%);
-    backdrop-filter: blur(20px) saturate(155%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
     border: 1px solid var(--surface-glass-border);
     box-shadow: var(--shadow-card);
   }
@@ -336,59 +334,53 @@
     box-shadow: var(--shadow-elevated);
   }
 
-  /* Signature metallic obsidian + ember fintech hero card */
+  /* Signature Glossy Obsidian & Ember Glass Hero Card */
   .balance-hero {
-    @apply relative overflow-hidden rounded-2xl p-6;
+    @apply relative overflow-hidden rounded-2xl p-5;
     background: var(--hero-gradient);
-    color: white;
+    color: #ffffff;
     border: 1px solid var(--hero-border);
     box-shadow: var(--hero-shadow);
   }
 
-  /* Stat item inside hero */
   .stat-item {
     @apply flex-1 text-left;
   }
 
-  /* Pill / chip */
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all duration-150 select-none;
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors duration-150 select-none;
     background: var(--surface-control);
     color: rgb(var(--color-text-secondary));
     border: 1px solid var(--surface-glass-border);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
   }
   .chip:hover {
-    border-color: rgb(var(--color-accent-bright) / 0.45);
+    border-color: rgb(var(--color-accent) / 0.5);
   }
 
-  /* Input fields (16px on mobile prevents iOS Safari auto-zoom on focus) */
   .input {
-    @apply w-full rounded-xl px-3.5 py-2.5 text-base transition-all duration-150 sm:text-sm;
+    @apply w-full rounded-xl px-3.5 py-2.5 text-base transition-colors duration-150 sm:text-sm;
     background: var(--surface-control);
-    border: 1px solid var(--surface-glass-border);
+    border: 1px solid var(--surface-glass-edge);
     color: rgb(var(--color-text-primary));
     outline: none;
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
   }
   .input:hover:not(:disabled):not(:focus) {
-    border-color: rgb(var(--color-text-muted) / 0.45);
+    border-color: rgb(var(--color-text-muted) / 0.6);
   }
   .input:focus {
-    border-color: rgb(var(--color-accent-bright));
-    box-shadow: 0 0 0 3px rgb(var(--color-accent-bright) / 0.2);
+    border-color: rgb(var(--color-accent));
+    box-shadow: 0 0 0 2px rgb(var(--color-accent) / 0.18);
   }
   .input::placeholder {
     color: rgb(var(--color-text-muted));
   }
 
-  /* Tactile Buttons */
+  /* Signature Glossy Obsidian & Ember Buttons */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold select-none;
-    @apply transition-all duration-150 active:scale-[0.97];
-    @apply disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-all duration-150 select-none;
+    @apply disabled:cursor-not-allowed disabled:opacity-50;
     background: var(--btn-primary-bg);
     color: var(--btn-primary-text);
     box-shadow: var(--btn-primary-shadow);
@@ -399,42 +391,35 @@
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium select-none;
-    @apply transition-all duration-150 active:scale-[0.97];
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors duration-150 select-none;
     @apply disabled:cursor-not-allowed disabled:opacity-50;
     background: var(--surface-control);
     color: rgb(var(--color-text-primary));
     border: 1px solid var(--surface-glass-border);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     min-height: 44px;
   }
   .btn-secondary:hover:not(:disabled) {
-    border-color: rgb(var(--color-accent-bright) / 0.45);
-    background: var(--surface-glass-elevated);
+    border-color: rgb(var(--color-accent) / 0.5);
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium select-none;
-    @apply transition-colors duration-150 active:scale-95;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors duration-150 select-none;
     @apply disabled:opacity-50;
     color: rgb(var(--color-text-secondary));
     min-height: 44px;
   }
   .btn-ghost:hover:not(:disabled) {
-    background: var(--surface-control);
+    background: rgb(var(--color-bg-tertiary));
     color: rgb(var(--color-text-primary));
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold select-none;
-    @apply transition-all duration-150 active:scale-[0.97];
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors duration-150 select-none;
     @apply disabled:cursor-not-allowed disabled:opacity-50;
-    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
-    color: white;
-    box-shadow:
-      0 1px 0 0 rgb(255 255 255 / 0.22) inset,
-      0 6px 16px -4px rgb(185 28 28 / 0.55);
+    background: #b91c1c;
+    color: #ffffff;
     min-height: 44px;
   }
   .btn-danger:hover:not(:disabled) {
@@ -445,36 +430,29 @@
     box-shadow: var(--shadow-fab);
   }
 
-  /* Segmented tab rail */
   .segmented {
     @apply grid rounded-xl p-1;
-    background: var(--surface-control);
-    border: 1px solid var(--surface-glass-border);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
+    background: rgb(var(--color-bg-tertiary));
+    border: 1px solid rgb(var(--color-border));
   }
   .segmented-item {
-    @apply rounded-lg py-2 text-xs font-semibold transition-all duration-150 select-none;
+    @apply rounded-lg py-2 text-xs font-semibold transition-colors duration-150 select-none;
   }
   .segmented-item-active {
-    background: var(--surface-glass-elevated);
+    background: rgb(var(--color-bg-secondary));
     color: rgb(var(--color-text-primary));
-    border: 1px solid var(--surface-glass-border);
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+    border: 1px solid rgb(var(--color-border));
   }
 
-  /* Divider */
   .divider {
     border-color: rgb(var(--color-border));
   }
 
-  /* Section header */
   .section-title {
-    @apply text-[11px] font-bold tracking-[0.08em] uppercase;
+    @apply text-[11px] font-semibold tracking-[0.06em] uppercase;
     color: rgb(var(--color-text-muted));
   }
 
-  /* Status badge */
   .badge {
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
   }
@@ -499,7 +477,6 @@
     color: rgb(var(--color-text-secondary));
   }
 
-  /* Smooth shimmer skeleton */
   .skeleton {
     @apply relative overflow-hidden rounded-lg;
     background: rgb(var(--color-bg-tertiary));
@@ -509,59 +486,33 @@
     position: absolute;
     inset: 0;
     transform: translateX(-100%);
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      rgb(255 255 255 / 0.25) 50%,
-      transparent 100%
-    );
+    background: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 0.18) 50%, transparent 100%);
     animation: fs-shimmer 1.5s infinite;
   }
-  :root[data-theme='dark'] .skeleton::after {
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      rgb(255 255 255 / 0.06) 50%,
-      transparent 100%
-    );
-  }
 
-  /* List item */
-  .list-item {
-    @apply flex cursor-pointer items-center gap-3 px-4 py-3.5;
-    @apply transition-colors duration-150;
-    min-height: 52px;
-    border-bottom: 1px solid var(--surface-glass-border);
+  .fs-list-item {
+    @apply flex cursor-pointer items-center gap-3 px-4 py-3.5 transition-colors duration-150;
+    min-height: 54px;
+    border-bottom: 1px solid rgb(var(--color-border));
   }
-  .list-item:hover {
-    background: var(--surface-control);
+  .fs-list-item:hover {
+    background: rgb(var(--color-bg-tertiary) / 0.45);
   }
-  .list-item:active {
-    background: rgb(var(--color-accent-bright) / 0.1);
-  }
-  .list-item:last-child {
+  .fs-list-item:last-child {
     border-bottom: none;
   }
 
-  /* Modal / Sheet animations */
   .sheet-dialog-surface {
-    animation: fs-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @media (min-width: 768px) {
-    .sheet-dialog-surface {
-      animation: fs-dialog-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-    }
+    animation: fs-sheet-up 180ms ease-out both;
   }
 
-  /* Avatar */
   .avatar {
     @apply flex-shrink-0 rounded-full object-cover;
     background: rgb(var(--color-bg-tertiary));
   }
 
-  /* Logo */
   .logo-text {
-    @apply font-black tracking-tight;
+    @apply font-extrabold tracking-tight;
     color: rgb(var(--color-text-primary));
   }
   .logo-accent {
@@ -569,36 +520,14 @@
   }
 }
 
-@keyframes fs-page-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @keyframes fs-sheet-up {
   from {
     opacity: 0;
-    transform: translateY(20px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes fs-dialog-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96) translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
   }
 }
 

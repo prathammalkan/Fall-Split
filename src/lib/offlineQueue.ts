@@ -568,7 +568,10 @@ async function syncOperation(
     if (!Array.isArray(itemizedItems) || itemizedItems.length === 0) {
       return {
         success: false,
-        error: 'Queued itemized expense is missing line items and cannot be synchronized safely',
+        conflict: true,
+        conflictInfo: {
+          reason: 'Queued itemized expense is missing line items and cannot be synchronized safely',
+        },
       };
     }
     response = await supabaseClient.rpc('create_itemized_expense_with_records', {
@@ -584,6 +587,7 @@ async function syncOperation(
     const errorMsg = error.message || '';
     const isPermanent =
       (error as { code?: string }).code === '42501' ||
+      (error as { code?: string }).code === '22023' ||
       (error as { code?: string }).code === '23505' ||
       (error as { code?: string }).code === '23503' ||
       (error as { code?: string }).code === '23514' ||
@@ -765,10 +769,16 @@ async function runSyncLoop(
 
   if (summary.synced > 0) {
     invalidateLedgerCaches(user.id);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fs:offline-queue-synced', { detail: summary }));
+      window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+    }
   }
 
   return summary;
 }
+
+let pendingResyncRequested = false;
 
 export async function syncPendingOperations(
   supabaseClient: import('@supabase/supabase-js').SupabaseClient,
@@ -776,16 +786,29 @@ export async function syncPendingOperations(
 ): Promise<SyncSummary> {
   const emptySummary: SyncSummary = { synced: 0, failed: 0, conflicts: 0, errors: [] };
   if (isSyncInProgress) {
+    pendingResyncRequested = true;
     return emptySummary;
   }
 
   const execute = async (): Promise<SyncSummary> => {
     if (isSyncInProgress) {
+      pendingResyncRequested = true;
       return emptySummary;
     }
     isSyncInProgress = true;
     try {
-      return await runSyncLoop(supabaseClient, options);
+      let aggregated = await runSyncLoop(supabaseClient, options);
+      while (pendingResyncRequested) {
+        pendingResyncRequested = false;
+        const followUp = await runSyncLoop(supabaseClient, options);
+        aggregated = {
+          synced: aggregated.synced + followUp.synced,
+          failed: followUp.failed,
+          conflicts: aggregated.conflicts + followUp.conflicts,
+          errors: followUp.errors,
+        };
+      }
+      return aggregated;
     } finally {
       isSyncInProgress = false;
     }

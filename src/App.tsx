@@ -1,11 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { BellRing, X } from 'lucide-react';
 import { useAuth, useRequireVerified } from './context/AuthContext';
 import { db } from './lib/supabase';
-import { CacheKey, invalidateCache } from './lib/pageCache';
-import { syncExistingPushSubscription } from './lib/pushNotifications';
-import { isSafeRedirect } from './lib/safeRedirect';
+import { CacheKey, invalidateCache, invalidateLedgerCaches } from './lib/pageCache';
+import { syncAppBadge, syncExistingPushSubscription } from './lib/pushNotifications';
+import { isSafeRedirect, sanitizeRedirect } from './lib/safeRedirect';
+import {
+  hideNativeSplash,
+  initNativeLifecycle,
+  isNativePlatform,
+  registerDeepLinkNavigator,
+} from './lib/platform';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LoadingScreen } from './components/ui/LoadingScreen';
@@ -115,7 +121,9 @@ function ServiceWorkerBridge() {
   const [liveToast, setLiveToast] = useState<LivePushBanner | null>(null);
 
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (isNativePlatform() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
 
     const markNotificationRead = (notificationId?: string | null) => {
       if (!notificationId) return;
@@ -141,6 +149,7 @@ function ServiceWorkerBridge() {
               url?: string;
               notificationId?: string;
               type?: string;
+              unreadCount?: number;
             };
           }
         | null
@@ -149,8 +158,11 @@ function ServiceWorkerBridge() {
 
       if (msg.type === 'PUSH_NAVIGATE') {
         markNotificationRead(msg.notificationId);
+        if (user?.id) {
+          invalidateCache(user.id, CacheKey.notifications);
+        }
         if (typeof msg.url === 'string' && isSafeRedirect(msg.url)) {
-          navigate(msg.url);
+          navigate(sanitizeRedirect(msg.url));
         }
         return;
       }
@@ -163,13 +175,13 @@ function ServiceWorkerBridge() {
       if (msg.type === 'PUSH_RECEIVED' && msg.payload) {
         if (user?.id) {
           invalidateCache(user.id, CacheKey.notifications);
-          invalidateCache(user.id, CacheKey.homeBalances);
+          invalidateLedgerCaches(user.id);
+        }
+        if (typeof msg.payload.unreadCount === 'number') {
+          void syncAppBadge(msg.payload.unreadCount);
         }
         window.dispatchEvent(new CustomEvent('fs:push-received', { detail: msg.payload }));
-        const targetUrl =
-          typeof msg.payload.url === 'string' && isSafeRedirect(msg.payload.url)
-            ? msg.payload.url
-            : '/notifications';
+        const targetUrl = sanitizeRedirect(msg.payload.url, '/notifications');
         setLiveToast({
           id: msg.payload.notificationId || String(Date.now()),
           title: msg.payload.title || 'Fall Split alert',
@@ -192,7 +204,7 @@ function ServiceWorkerBridge() {
 
   // Keep existing device subscription synchronized cleanly on authenticated sessions
   useEffect(() => {
-    if (!user?.id || import.meta.env.MODE === 'test') return;
+    if (isNativePlatform() || !user?.id || import.meta.env.MODE === 'test') return;
     void syncExistingPushSubscription({ userId: user.id });
   }, [user?.id]);
 
@@ -247,47 +259,34 @@ function ServiceWorkerBridge() {
   );
 }
 
+function RedirectToVerifyWithReturn() {
+  const location = useLocation();
+  const path = `${location.pathname}${location.search}`;
+  const target =
+    isSafeRedirect(path) && !path.startsWith('/verify-email')
+      ? `/verify-email?redirect=${encodeURIComponent(path)}`
+      : '/verify-email';
+  return <Navigate to={target} replace />;
+}
+
 export default function App() {
   const { session, loading } = useAuth();
   const { ready: verifiedReady } = useRequireVerified();
-  const [introDone, setIntroDone] = useState(() => {
-    if (import.meta.env.MODE === 'test') return true;
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname.startsWith('/auth/') ||
-        window.location.pathname === '/reset-password' ||
-        window.location.pathname === '/verify-email')
-    ) {
-      return true;
-    }
-    try {
-      if (sessionStorage.getItem('fs_intro_shown') === '1') return true;
-      return false;
-    } catch {
-      return false;
-    }
-  });
+  const navigate = useNavigate();
 
   useEffect(() => {
-    if (introDone) return;
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    const timer = setTimeout(
-      () => {
-        try {
-          sessionStorage.setItem('fs_intro_shown', '1');
-        } catch {
-          // Ignore storage unavailability
-        }
-        setIntroDone(true);
-      },
-      prefersReducedMotion ? 0 : 1500
-    );
-    return () => clearTimeout(timer);
-  }, [introDone]);
+    if (import.meta.env.MODE === 'test' || !isNativePlatform()) return;
+    void initNativeLifecycle();
+    return registerDeepLinkNavigator((path) => navigate(path));
+  }, [navigate]);
 
-  // Preload primary tab chunks on idle ~1500ms after mount when network conditions permit
+  useEffect(() => {
+    if (!loading && isNativePlatform()) {
+      void hideNativeSplash();
+    }
+  }, [loading]);
+
+  // Preload primary tab chunks on idle cleanly when network conditions permit
   useEffect(() => {
     if (!session || !verifiedReady || import.meta.env.MODE === 'test' || !shouldPrefetchRoutes()) {
       return;
@@ -311,7 +310,7 @@ export default function App() {
       } else {
         preload();
       }
-    }, 1500);
+    }, 600);
 
     return () => {
       window.clearTimeout(delayTimer);
@@ -323,7 +322,7 @@ export default function App() {
     };
   }, [session, verifiedReady]);
 
-  if (loading || !introDone) return <LoadingScreen />;
+  if (loading) return <LoadingScreen />;
 
   if (!session) {
     return (
@@ -354,11 +353,12 @@ export default function App() {
           <Routes>
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/support" element={<SupportPage />} />
-            <Route path="*" element={<Navigate to="/verify-email" replace />} />
+            <Route path="*" element={<RedirectToVerifyWithReturn />} />
           </Routes>
         </Suspense>
       </ErrorBoundary>
@@ -370,6 +370,8 @@ export default function App() {
       <ServiceWorkerBridge />
       <Suspense fallback={<LoadingScreen variant="inline" />}>
         <Routes>
+          <Route path="/login" element={<Navigate to="/" replace />} />
+          <Route path="/register" element={<Navigate to="/" replace />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />

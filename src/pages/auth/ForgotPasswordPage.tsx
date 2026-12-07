@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../../context/AuthContext';
+import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
 import {
   formatRateLimitMessage,
   getCooldownRemainingSeconds,
@@ -22,7 +23,16 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 export function ForgotPasswordPage() {
-  const { resetPassword } = useAuth();
+  const { resetPassword, session } = useAuth();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect');
+  const safeRedirect = isSafeRedirect(rawRedirect) ? sanitizeRedirect(rawRedirect, '/') : '/';
+  const backTarget = session
+    ? safeRedirect
+    : safeRedirect !== '/'
+      ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
+      : '/login';
+  const backLabel = session ? 'Back to app' : 'Back to sign in';
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const [cooldown, setCooldown] = useState(() =>
@@ -71,8 +81,8 @@ export function ForgotPasswordPage() {
             If an account exists for <strong className="text-primary">{getValues('email')}</strong>,
             you'll receive a password reset link.
           </p>
-          <Link to="/login" className="btn-primary w-full text-center">
-            Back to sign in
+          <Link to={backTarget} className="btn-primary w-full text-center">
+            {backLabel}
           </Link>
         </div>
       </div>
@@ -135,10 +145,10 @@ export function ForgotPasswordPage() {
         </div>
 
         <Link
-          to="/login"
+          to={backTarget}
           className="text-muted mt-6 block text-center text-sm font-medium hover:underline"
         >
-          ← Back to sign in
+          ← {backLabel}
         </Link>
       </div>
     </div>

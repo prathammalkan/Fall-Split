@@ -33,6 +33,9 @@ function getNotificationDestination(n: Notification): string | null {
   if (typeStr === 'expense_deleted') {
     return groupId ? `/groups/${groupId}` : '/activity';
   }
+  if (typeStr === 'group_member_removed') {
+    return '/groups';
+  }
   if (typeStr === 'friend_request') {
     return '/friends';
   }
@@ -227,7 +230,7 @@ export function NotificationsPage() {
                 <button
                   key={n.id}
                   onClick={() => void handleNotificationClick(n)}
-                  className={`flex list-item w-full items-center gap-3 text-left ${!n.read_at ? 'bg-[rgb(var(--color-accent)/0.05)]' : ''} ${isDebtReminder ? 'border-l-2 border-l-[rgb(var(--color-pending))]' : ''}`}
+                  className={`fs-list-item w-full text-left ${!n.read_at ? 'bg-[rgb(var(--color-accent)/0.05)]' : ''} ${isDebtReminder ? 'border-l-2 border-l-[rgb(var(--color-pending))]' : ''}`}
                 >
                   {!n.read_at && (
                     <div

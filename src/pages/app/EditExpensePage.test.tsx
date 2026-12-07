@@ -114,15 +114,15 @@ describe('EditExpensePage atomic updates', () => {
     expect(mocks.dbFrom).not.toHaveBeenCalled();
   });
 
-  it('displays approval requirement notice when editing an expense with other participants', async () => {
+  it('does not display legacy approval requirement notice on instant ledger edits', async () => {
     renderPage();
 
     expect(await screen.findByDisplayValue('Dinner')).toBeTruthy();
     expect(
-      screen.getByText(
+      screen.queryByText(
         /Approval Requirement: Saving changes will reset this expense to pending approval/i
       )
-    ).toBeTruthy();
+    ).toBeNull();
   });
 
   it('supports arithmetic expressions and displays exact floor+remainder equal-split preview', async () => {

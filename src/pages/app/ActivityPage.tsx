@@ -18,11 +18,13 @@ import {
   ChevronUp,
   RefreshCw,
   Edit3,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateLedgerCaches, CacheKey } from '../../lib/pageCache';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
+import { exportCsvDocument } from '../../lib/platform';
 import { formatINR } from '../../lib/formatINR';
 import { evaluateAmountExpression } from '../../lib/money';
 import { CATEGORIES } from '../../lib/categories';
@@ -142,6 +144,7 @@ export function ActivityPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
   const [showInsights, setShowInsights] = useState(false);
+  const [showMoreTools, setShowMoreTools] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [hasMore, setHasMore] = useState(false);
@@ -695,13 +698,10 @@ export function ActivityPage() {
       (i.amountPaise / 100).toFixed(2),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fall-split-activity-${new Date().toISOString().substring(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    void exportCsvDocument(
+      `fall-split-activity-${new Date().toISOString().substring(0, 10)}.csv`,
+      csv
+    );
   };
 
   return (
@@ -835,258 +835,285 @@ export function ActivityPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowInsights((prev) => !prev)}
-                aria-expanded={showInsights}
+                onClick={() => setShowMoreTools((prev) => !prev)}
+                aria-expanded={showMoreTools}
                 className={`chip inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${
-                  showInsights
+                  showMoreTools ||
+                  showInsights ||
+                  showRecurring ||
+                  dateRange !== 'all' ||
+                  categoryFilter !== 'all'
                     ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white'
                     : ''
                 }`}
               >
-                <BarChart3 size={14} aria-hidden="true" />
-                {showInsights ? 'Hide insights' : 'Spending insights'}
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                {showMoreTools ? 'Hide filters' : 'More & filters'}
               </button>
             </div>
-
-            {showInsights && (
-              <Suspense
-                fallback={
-                  <div className="card flex items-center justify-center py-8">
-                    <Spinner size={22} />
-                  </div>
-                }
-              >
-                <SpendingInsights items={items} />
-              </Suspense>
-            )}
 
             {items.length > 0 && (
-              <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    className="flex flex-wrap gap-1.5"
-                    role="group"
-                    aria-label="Date range filter"
-                  >
-                    {(
-                      [
-                        { value: 'all', label: 'All time' },
-                        { value: 'this_month', label: 'This month' },
-                        { value: 'last_30_days', label: 'Last 30 days' },
-                      ] as const
-                    ).map(({ value, label }) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => setDateRange(value)}
-                        aria-pressed={dateRange === value}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                          dateRange === value
-                            ? 'bg-[rgb(var(--color-accent)/0.15)] text-[rgb(var(--color-accent))]'
-                            : 'bg-tertiary text-secondary'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    aria-label="Filter by category"
-                    className="input ml-auto h-8 w-auto min-w-[140px] py-1 text-xs"
-                  >
-                    <option value="all">All categories</option>
-                    <option value="uncategorized">Uncategorized</option>
-                    {availableCategories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="relative">
-                  <Search
-                    size={15}
-                    className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={localSearch}
-                    onChange={(e) => setLocalSearch(e.target.value)}
-                    placeholder="Filter activity by title…"
-                    className="input pl-9 text-sm"
-                    aria-label="Filter activity"
-                  />
-                </div>
-                <div className="card grid grid-cols-3 gap-2 py-2.5 text-center">
-                  <div>
-                    <p className="text-muted text-[11px]">Shown</p>
-                    <p className="text-primary text-sm font-semibold tabular-nums">
-                      {localSummary.count}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-muted text-[11px]">Covered / In</p>
-                    <p className="amount-positive text-sm">{formatINR(localSummary.inflowPaise)}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted text-[11px]">Owed / Paid</p>
-                    <p className="amount-negative text-sm">
-                      {formatINR(localSummary.outflowPaise)}
-                    </p>
-                  </div>
-                </div>
-              </>
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={localSearch}
+                  onChange={(e) => setLocalSearch(e.target.value)}
+                  placeholder="Filter activity by title…"
+                  className="input pl-9 text-sm"
+                  aria-label="Filter activity"
+                />
+              </div>
             )}
 
-            {/* Collapsible Recurring Bills section */}
-            <div className="card overflow-hidden p-0">
-              <button
-                type="button"
-                onClick={() => setShowRecurring((prev) => !prev)}
-                aria-expanded={showRecurring}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Repeat
-                    size={16}
-                    className="text-[rgb(var(--color-accent))]"
-                    aria-hidden="true"
-                  />
-                  <span className="text-primary text-sm font-semibold">Recurring Bills</span>
-                  {recurringBills.length > 0 && (
-                    <span className="bg-tertiary text-secondary rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
-                      {recurringBills.length}
-                    </span>
+            {showMoreTools && (
+              <div className="space-y-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowInsights((prev) => !prev)}
+                    aria-expanded={showInsights}
+                    className={`chip inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${
+                      showInsights
+                        ? 'border-[rgb(var(--color-accent))] bg-[rgb(var(--color-accent))] text-white'
+                        : ''
+                    }`}
+                  >
+                    <BarChart3 size={14} aria-hidden="true" />
+                    {showInsights ? 'Hide insights' : 'Spending insights'}
+                  </button>
+                  {items.length > 0 && (
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      aria-label="Filter by category"
+                      className="input h-8 w-auto min-w-[140px] py-1 text-xs"
+                    >
+                      <option value="all">All categories</option>
+                      <option value="uncategorized">Uncategorized</option>
+                      {availableCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
                   )}
                 </div>
-                {showRecurring ? (
-                  <ChevronUp size={16} className="text-muted" aria-hidden="true" />
-                ) : (
-                  <ChevronDown size={16} className="text-muted" aria-hidden="true" />
-                )}
-              </button>
 
-              {showRecurring && (
-                <div className="space-y-3 border-t border-[rgb(var(--color-border))] px-4 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-muted text-xs">
-                      Scheduled expenses created automatically when due.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleProcessDueNow()}
-                      disabled={processingDue || !hasDbRpc()}
-                      className="btn-secondary min-h-8 flex-shrink-0 px-2.5 py-1 text-xs"
+                {showInsights && (
+                  <Suspense
+                    fallback={
+                      <div className="card flex items-center justify-center py-8">
+                        <Spinner size={22} />
+                      </div>
+                    }
+                  >
+                    <SpendingInsights items={items} />
+                  </Suspense>
+                )}
+
+                {items.length > 0 && (
+                  <>
+                    <div
+                      className="flex flex-wrap gap-1.5"
+                      role="group"
+                      aria-label="Date range filter"
                     >
-                      <RefreshCw
-                        size={13}
-                        className={processingDue ? 'animate-spin' : ''}
+                      {(
+                        [
+                          { value: 'all', label: 'All time' },
+                          { value: 'this_month', label: 'This month' },
+                          { value: 'last_30_days', label: 'Last 30 days' },
+                        ] as const
+                      ).map(({ value, label }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setDateRange(value)}
+                          aria-pressed={dateRange === value}
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                            dateRange === value
+                              ? 'bg-[rgb(var(--color-accent)/0.15)] text-[rgb(var(--color-accent))]'
+                              : 'bg-tertiary text-secondary'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="card grid grid-cols-3 gap-2 py-2.5 text-center">
+                      <div>
+                        <p className="text-muted text-[11px]">Shown</p>
+                        <p className="text-primary text-sm font-semibold tabular-nums">
+                          {localSummary.count}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-muted text-[11px]">Covered / In</p>
+                        <p className="amount-positive text-sm">{formatINR(localSummary.inflowPaise)}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted text-[11px]">Owed / Paid</p>
+                        <p className="amount-negative text-sm">
+                          {formatINR(localSummary.outflowPaise)}
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Collapsible Recurring Bills section */}
+                <div className="overflow-hidden rounded-xl border border-[rgb(var(--color-border))]">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecurring((prev) => !prev)}
+                    aria-expanded={showRecurring}
+                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Repeat
+                        size={15}
+                        className="text-[rgb(var(--color-accent-text))]"
                         aria-hidden="true"
                       />
-                      {processingDue ? 'Processing…' : 'Process due now'}
-                    </button>
-                  </div>
-
-                  {recurringStatus && (
-                    <p className="text-xs font-medium text-[rgb(var(--color-positive))]">
-                      {recurringStatus}
-                    </p>
-                  )}
-                  {recurringError && (
-                    <p className="text-xs text-[rgb(var(--color-negative))]">{recurringError}</p>
-                  )}
-
-                  {recurringLoading ? (
-                    <div className="flex justify-center py-3">
-                      <Spinner size={18} />
+                      <span className="text-primary text-xs font-semibold">Recurring Bills</span>
+                      {recurringBills.length > 0 && (
+                        <span className="bg-tertiary text-secondary rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                          {recurringBills.length}
+                        </span>
+                      )}
                     </div>
-                  ) : recurringBills.length === 0 ? (
-                    <p className="text-muted py-1 text-xs">No recurring bills scheduled yet.</p>
-                  ) : (
-                    <ul className="divide-y divide-[rgb(var(--color-border))]">
-                      {recurringBills.map((bill) => {
-                        const isToggling = togglingRecurringId === bill.id;
-                        const isDeleting = deletingRecurringId === bill.id;
-                        return (
-                          <li
-                            key={bill.id}
-                            className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <p className="text-primary truncate text-sm font-medium">
-                                  {bill.title}
-                                </p>
-                                {!bill.active && (
-                                  <span className="bg-tertiary text-muted rounded px-1.5 py-0.5 text-[10px] font-medium">
-                                    Paused
+                    {showRecurring ? (
+                      <ChevronUp size={15} className="text-muted" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown size={15} className="text-muted" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showRecurring && (
+                    <div className="space-y-3 border-t border-[rgb(var(--color-border))] px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-muted text-xs">
+                          Scheduled expenses created automatically when due.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleProcessDueNow()}
+                          disabled={processingDue || !hasDbRpc()}
+                          className="btn-secondary min-h-8 flex-shrink-0 px-2.5 py-1 text-xs"
+                        >
+                          <RefreshCw
+                            size={13}
+                            className={processingDue ? 'animate-spin' : ''}
+                            aria-hidden="true"
+                          />
+                          {processingDue ? 'Processing…' : 'Process due now'}
+                        </button>
+                      </div>
+
+                      {recurringStatus && (
+                        <p className="text-xs font-medium text-[rgb(var(--color-positive))]">
+                          {recurringStatus}
+                        </p>
+                      )}
+                      {recurringError && (
+                        <p className="text-xs text-[rgb(var(--color-negative))]">{recurringError}</p>
+                      )}
+
+                      {recurringLoading ? (
+                        <div className="flex justify-center py-3">
+                          <Spinner size={18} />
+                        </div>
+                      ) : recurringBills.length === 0 ? (
+                        <p className="text-muted py-1 text-xs">No recurring bills scheduled yet.</p>
+                      ) : (
+                        <ul className="divide-y divide-[rgb(var(--color-border))]">
+                          {recurringBills.map((bill) => {
+                            const isToggling = togglingRecurringId === bill.id;
+                            const isDeleting = deletingRecurringId === bill.id;
+                            return (
+                              <li
+                                key={bill.id}
+                                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-primary truncate text-sm font-medium">
+                                      {bill.title}
+                                    </p>
+                                    {!bill.active && (
+                                      <span className="bg-tertiary text-muted rounded px-1.5 py-0.5 text-[10px] font-medium">
+                                        Paused
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-muted text-xs">
+                                    {formatFrequencyLabel(bill.frequency)}
+                                    {bill.category ? ` · ${bill.category}` : ''}
+                                    {' · Next '}
+                                    {format(
+                                      parseLocalDate(bill.next_run_date) ??
+                                        new Date(bill.next_run_date),
+                                      'MMM d, yyyy'
+                                    )}
+                                  </p>
+                                </div>
+                                <div className="flex flex-shrink-0 items-center gap-1.5">
+                                  <span className="text-primary mr-1 text-sm font-semibold tabular-nums">
+                                    {formatINR(bill.amount_paise)}
                                   </span>
-                                )}
-                              </div>
-                              <p className="text-muted text-xs">
-                                {formatFrequencyLabel(bill.frequency)}
-                                {bill.category ? ` · ${bill.category}` : ''}
-                                {' · Next '}
-                                {format(
-                                  parseLocalDate(bill.next_run_date) ??
-                                    new Date(bill.next_run_date),
-                                  'MMM d, yyyy'
-                                )}
-                              </p>
-                            </div>
-                            <div className="flex flex-shrink-0 items-center gap-1.5">
-                              <span className="text-primary mr-1 text-sm font-semibold tabular-nums">
-                                {formatINR(bill.amount_paise)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => openEditRecurring(bill)}
-                                disabled={isToggling || isDeleting}
-                                className="btn-ghost rounded-lg p-1.5"
-                                aria-label={`Edit ${bill.title}`}
-                                title="Edit"
-                              >
-                                <Edit3 size={15} aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleRecurringActive(bill)}
-                                disabled={isToggling || isDeleting}
-                                className="btn-ghost rounded-lg p-1.5"
-                                aria-label={
-                                  bill.active ? `Pause ${bill.title}` : `Resume ${bill.title}`
-                                }
-                                title={bill.active ? 'Pause' : 'Resume'}
-                              >
-                                {bill.active ? (
-                                  <Pause size={15} aria-hidden="true" />
-                                ) : (
-                                  <Play size={15} aria-hidden="true" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteRecurring(bill)}
-                                disabled={isToggling || isDeleting}
-                                className="btn-ghost rounded-lg p-1.5 text-[rgb(var(--color-negative))]"
-                                aria-label={`Delete ${bill.title}`}
-                                title="Delete"
-                              >
-                                <Trash2 size={15} aria-hidden="true" />
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditRecurring(bill)}
+                                    disabled={isToggling || isDeleting}
+                                    className="btn-ghost rounded-lg p-1.5"
+                                    aria-label={`Edit ${bill.title}`}
+                                    title="Edit"
+                                  >
+                                    <Edit3 size={15} aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleRecurringActive(bill)}
+                                    disabled={isToggling || isDeleting}
+                                    className="btn-ghost rounded-lg p-1.5"
+                                    aria-label={
+                                      bill.active ? `Pause ${bill.title}` : `Resume ${bill.title}`
+                                    }
+                                    title={bill.active ? 'Pause' : 'Resume'}
+                                  >
+                                    {bill.active ? (
+                                      <Pause size={15} aria-hidden="true" />
+                                    ) : (
+                                      <Play size={15} aria-hidden="true" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteRecurring(bill)}
+                                    disabled={isToggling || isDeleting}
+                                    className="btn-ghost rounded-lg p-1.5 text-[rgb(var(--color-negative))]"
+                                    aria-label={`Delete ${bill.title}`}
+                                    title="Delete"
+                                  >
+                                    <Trash2 size={15} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1135,7 +1162,7 @@ export function ActivityPage() {
                     type="button"
                     onClick={() => isSelectable && toggleSelect(item.id)}
                     disabled={!isSelectable}
-                    className={`list-item w-full text-left ${
+                    className={`fs-list-item w-full text-left ${
                       isSelected ? 'bg-[rgb(var(--color-accent)/0.08)]' : ''
                     } ${!isSelectable ? 'opacity-50' : ''}`}
                     aria-pressed={isSelectable ? isSelected : undefined}
@@ -1186,7 +1213,7 @@ export function ActivityPage() {
                     </p>
                   </button>
                 ) : (
-                  <Link key={item.id} to={item.link ?? '#'} className="list-item">
+                  <Link key={item.id} to={item.link ?? '#'} className="fs-list-item">
                     <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
                       {item.type === 'expense' ? (
                         <Receipt size={16} className="text-muted" />

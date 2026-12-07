@@ -334,6 +334,8 @@ describe('webPushCrypto (RFC 8291 / RFC 8292)', () => {
     );
     expect(computePushUrl('debt_reminder', { group_id: 'grp-2' })).toBe('/groups/grp-2');
     expect(computePushUrl('debt_reminder', null)).toBe('/notifications');
+    expect(computePushUrl('group_member_added', { group_id: 'grp-3' })).toBe('/groups/grp-3');
+    expect(computePushUrl('group_member_removed', { group_id: 'grp-3' })).toBe('/groups');
 
     // Unsafe IDs must never inject paths, protocols, or query strings
     expect(computePushUrl('expense_added', { expense_id: '../admin' })).toBe('/notifications');

@@ -28,12 +28,36 @@ function readOpSummary(op: OutboxOperation): ParsedOpSummary {
     typeof op.payload === 'object' && op.payload !== null
       ? (op.payload as Record<string, unknown>)
       : {};
+  const ownerId =
+    typeof payload.creator_id === 'string'
+      ? payload.creator_id
+      : typeof payload.creatorId === 'string'
+        ? payload.creatorId
+        : null;
+  const amountPaise =
+    typeof payload.amount_paise === 'number'
+      ? payload.amount_paise
+      : typeof payload.amountPaise === 'number'
+        ? payload.amountPaise
+        : 0;
+  const expenseDate =
+    typeof payload.expense_date === 'string'
+      ? payload.expense_date
+      : typeof payload.expenseDate === 'string'
+        ? payload.expenseDate
+        : 'No date';
+  const splitMethod =
+    typeof payload.split_method === 'string'
+      ? payload.split_method
+      : typeof payload.splitMethod === 'string'
+        ? payload.splitMethod
+        : 'equal';
   return {
-    ownerId: typeof payload.creatorId === 'string' ? payload.creatorId : null,
+    ownerId,
     title: typeof payload.title === 'string' && payload.title ? payload.title : 'Shared expense',
-    amountPaise: typeof payload.amountPaise === 'number' ? payload.amountPaise : 0,
-    expenseDate: typeof payload.expenseDate === 'string' ? payload.expenseDate : 'No date',
-    splitMethod: typeof payload.splitMethod === 'string' ? payload.splitMethod : 'equal',
+    amountPaise,
+    expenseDate,
+    splitMethod,
   };
 }
 

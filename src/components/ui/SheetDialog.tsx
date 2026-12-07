@@ -61,7 +61,7 @@ export function SheetDialog({ title, onClose, children, role = 'dialog' }: Sheet
       role={role}
       tabIndex={-1}
       aria-label={title}
-      className="sheet-dialog-surface fixed inset-x-0 bottom-0 m-0 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.92)] p-0 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur-2xl backdrop-saturate-150 backdrop:bg-black/60 backdrop:backdrop-blur-[4px] md:inset-0 md:m-auto md:max-h-[90dvh] md:rounded-2xl md:pb-0"
+      className="sheet-dialog-surface fixed inset-x-0 top-auto bottom-0 m-0 mt-auto max-h-[85dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-[var(--surface-glass-border)] bg-[rgb(var(--color-bg-secondary)/0.92)] p-0 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur-2xl backdrop-saturate-150 backdrop:bg-black/60 backdrop:backdrop-blur-[4px] md:inset-0 md:top-0 md:m-auto md:max-h-[90dvh] md:rounded-2xl md:pb-0"
       onCancel={(event) => {
         event.preventDefault();
         onClose();

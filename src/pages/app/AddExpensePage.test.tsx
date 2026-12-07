@@ -123,7 +123,7 @@ describe('AddExpensePage participant loading', () => {
     expect(
       await screen.findByText('Group members could not be loaded. Check access and try again.')
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next: Split' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save expense' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('shows a retryable profile error instead of leaving contacts loading forever', async () => {
@@ -139,11 +139,12 @@ describe('AddExpensePage participant loading', () => {
     expect(
       await screen.findByText('Your profile could not be loaded. Refresh the page or try again.')
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next: Split' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save expense' }).hasAttribute('disabled')).toBe(true);
   });
 
-  it('renders pre-submission confirmation dialog before executing expense save', async () => {
+  it('saves equal split directly in one tap without confirmation popup', async () => {
     mocks.from.mockImplementation(() => emptySuccessBuilder());
+    mocks.rpc.mockResolvedValue({ data: 'direct-exp-1', error: null });
 
     const userEvent = (await import('@testing-library/user-event')).default.setup({
       delay: null,
@@ -157,27 +158,28 @@ describe('AddExpensePage participant loading', () => {
       </MemoryRouter>
     );
 
-    // Wait for contacts to load
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '100');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Team Pizza');
 
-    // Click Next: Split
-    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
-
-    // On split screen, click Save expense
     const saveBtn = await screen.findByRole('button', { name: 'Save expense' });
     await userEvent.click(saveBtn);
 
-    // Confirm dialog is rendered
-    const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm expense submission' });
-    expect(confirmDialog).toBeTruthy();
-    expect(screen.getAllByText('Team Pizza').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('button', { name: 'Confirm & Submit' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Confirm expense submission' })).toBeNull();
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'create_expense_with_records',
+        expect.objectContaining({
+          p_expense: expect.objectContaining({ title: 'Team Pizza', amount_paise: 10000 }),
+        })
+      )
+    );
+    expect(await screen.findByRole('heading', { name: 'Expense added' })).toBeTruthy();
   });
 
-  it('evaluates math expressions, quick chips, and supports 1-tap Save Equal Split with net impact preview', async () => {
+  it('evaluates math expressions, quick chips, and previews net impact on single screen', async () => {
     mockFriendsResponse(makeFriendProfiles(1));
+    mocks.rpc.mockResolvedValue({ data: 'quick-exp-1', error: null });
     const userEvent = (await import('@testing-library/user-event')).default.setup({
       delay: null,
     });
@@ -199,11 +201,16 @@ describe('AddExpensePage participant loading', () => {
     expect(screen.getByText('You lent ₹350.00')).toBeTruthy();
 
     await userEvent.click(screen.getByRole('button', { name: 'Dinner' }));
-    await userEvent.click(screen.getByRole('button', { name: /Save Equal Split/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
 
-    const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm expense submission' });
-    expect(confirmDialog).toBeTruthy();
-    expect(screen.getAllByText('₹700.00').length).toBeGreaterThanOrEqual(1);
+    await waitFor(() =>
+      expect(mocks.rpc).toHaveBeenCalledWith(
+        'create_expense_with_records',
+        expect.objectContaining({
+          p_expense: expect.objectContaining({ title: 'Dinner', amount_paise: 70000 }),
+        })
+      )
+    );
   });
 
   it('defaults to self-only when friend list has more than 4 friends and falls back to offline cache', async () => {
@@ -246,11 +253,11 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '100');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Bistro Night');
-    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More split modes' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'By items' }));
 
-    await userEvent.type(await screen.findByPlaceholderText('Item 1'), 'Pizza');
+    await userEvent.type(await screen.findByPlaceholderText('Item 1', {}, { timeout: 4000 }), 'Pizza');
     const unitPriceInput = screen.getByLabelText(/Unit price for/i);
     await userEvent.type(unitPriceInput, '100');
     await userEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -260,10 +267,9 @@ describe('AddExpensePage participant loading', () => {
     fireEvent.change(screen.getByLabelText(/Tax \/ GST/i), { target: { value: '18' } });
     fireEvent.change(screen.getByLabelText(/Tip \/ Service Charge/i), { target: { value: '10' } });
 
-    expect((await screen.findAllByText('₹104.40')).length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText('₹104.40')).length).toBeGreaterThanOrEqual(1);
 
     await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
 
     await waitFor(() =>
       expect(mocks.rpc).toHaveBeenCalledWith(
@@ -302,7 +308,7 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '100');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Snack Split');
-    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More split modes' }));
 
     await userEvent.click(screen.getByRole('button', { name: '+/- Adjust' }));
 
@@ -317,7 +323,6 @@ describe('AddExpensePage participant loading', () => {
     expect(screen.getByText('Share: ₹35.00')).toBeTruthy();
 
     await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
 
     await waitFor(() =>
       expect(mocks.rpc).toHaveBeenCalledWith(
@@ -353,7 +358,7 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '500');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Cafe Bill');
-    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More split modes' }));
     await userEvent.click(screen.getByRole('button', { name: 'By items' }));
 
     await userEvent.click(await screen.findByRole('button', { name: /Paste bill text/i }));
@@ -367,7 +372,7 @@ describe('AddExpensePage participant loading', () => {
     expect(await screen.findByText(/Imported 2 items from receipt text/i)).toBeTruthy();
     expect(screen.getByDisplayValue('Paneer Tikka')).toBeTruthy();
     expect(screen.getByDisplayValue('Naan')).toBeTruthy();
-    expect((await screen.findAllByText('₹502.50')).length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText('₹502.50')).length).toBeGreaterThanOrEqual(1);
   });
 
   it('validates and uploads receipt photo best-effort without losing saved expense', async () => {
@@ -398,6 +403,7 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '200');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Cab Ride');
+    await userEvent.click(screen.getByRole('button', { name: /More options/i }));
 
     const fileInput = screen.getByLabelText(/Attach receipt/i) as HTMLInputElement;
     const invalidSvg = new File(['<svg/>'], 'bad.svg', { type: 'image/svg+xml' });
@@ -408,8 +414,7 @@ describe('AddExpensePage participant loading', () => {
     fireEvent.change(fileInput, { target: { files: [validJpg] } });
     expect(await screen.findByText('receipt.jpg')).toBeTruthy();
 
-    await userEvent.click(screen.getByRole('button', { name: /Save Equal Split/i }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
 
     await waitFor(() =>
       expect(uploadMock).toHaveBeenCalledWith(
@@ -446,12 +451,12 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '1000');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'WiFi Bill');
+    await userEvent.click(screen.getByRole('button', { name: /More options/i }));
 
     await userEvent.click(screen.getByLabelText('Repeat bill'));
     await userEvent.click(screen.getByRole('button', { name: 'Weekly' }));
 
-    await userEvent.click(screen.getByRole('button', { name: /Save Equal Split/i }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & Submit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save expense' }));
 
     await waitFor(() =>
       expect(mocks.rpc).toHaveBeenCalledWith(
@@ -484,7 +489,7 @@ describe('AddExpensePage participant loading', () => {
     const amountInput = await screen.findByPlaceholderText('0.00');
     await userEvent.type(amountInput, '100');
     await userEvent.type(screen.getByPlaceholderText(/Dinner, taxi/i), 'Lunch');
-    await userEvent.click(screen.getByRole('button', { name: 'Next: Split' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More split modes' }));
     await userEvent.click(screen.getByRole('button', { name: 'By items' }));
 
     expect(await screen.findByText('Enter a name for item 1.')).toBeTruthy();
@@ -514,7 +519,7 @@ describe('AddExpensePage participant loading', () => {
 
     expect(await screen.findByDisplayValue('Uber Trip')).toBeTruthy();
     const userEvent = (await import('@testing-library/user-event')).default.setup({ delay: null });
-    await userEvent.click(screen.getByRole('button', { name: /Date, category, notes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /More options/i }));
     expect(screen.getByDisplayValue(/Airport cab/i)).toBeTruthy();
 
     unmount();

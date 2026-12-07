@@ -60,11 +60,17 @@ export function PaymentRequestModal({
       aria-label={title}
     >
       <div
-        className="absolute inset-0 bg-black/50"
+        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
         aria-hidden="true"
         onClick={() => !loading && onClose()}
       />
-      <div className="relative z-10 w-full max-w-md rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] p-5 shadow-2xl">
+      <div
+        className="card-elevated relative z-10 w-full max-w-md rounded-3xl p-5 shadow-2xl backdrop-blur-md"
+        style={{
+          background: 'var(--surface-glass-elevated)',
+          borderColor: 'var(--surface-glass-edge)',
+        }}
+      >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium tracking-[0.16em] text-[rgb(var(--color-pending))] uppercase">

@@ -22,6 +22,7 @@ import {
   Search,
   Bell,
   Check,
+  Settings,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, db } from '../../lib/supabase';
@@ -31,6 +32,7 @@ import { simplifyDebts } from '../../lib/balances';
 import { CATEGORIES } from '../../lib/categories';
 import { parseLocalDate } from '../../lib/date';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
+import { exportCsvDocument } from '../../lib/platform';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
@@ -121,6 +123,7 @@ export function GroupDetailPage() {
   );
 
   // Group lifecycle controls
+  const [showGroupControls, setShowGroupControls] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
@@ -443,17 +446,14 @@ export function GroupDetailPage() {
       (exp.amount_paise / 100).toFixed(2),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     const slug = group.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
-    a.download = `fall-split-${slug || 'group'}-${getNowIso().substring(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    void exportCsvDocument(
+      `fall-split-${slug || 'group'}-${getNowIso().substring(0, 10)}.csv`,
+      csv
+    );
   };
 
   const toggleSelect = (id: string) => {
@@ -810,11 +810,7 @@ export function GroupDetailPage() {
   const confirmedExpenses = expenses.filter(
     (e) => e.status === 'active' || e.status === 'confirmed'
   );
-  const pendingExpenses = expenses.filter(
-    (e) => e.status === 'pending_approval' || e.status === 'disputed'
-  );
   const confirmedTotalPaise = confirmedExpenses.reduce((a, e) => a + e.amount_paise, 0);
-  const pendingTotalPaise = pendingExpenses.reduce((a, e) => a + e.amount_paise, 0);
   const isAdmin =
     members.some((m) => m.user_id === user?.id && m.role === 'admin') ||
     group.creator_id === user?.id;
@@ -850,6 +846,15 @@ export function GroupDetailPage() {
             )}
             <button
               type="button"
+              onClick={() => setShowGroupControls((prev) => !prev)}
+              className="btn-ghost min-h-10 rounded-full p-2"
+              aria-label="Group settings"
+              aria-expanded={showGroupControls}
+            >
+              <Settings size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={() => navigate(`/expenses/new?groupId=${group.id}`)}
               className="btn-primary inline-flex min-h-10 items-center gap-1.5 px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm"
             >
@@ -866,70 +871,75 @@ export function GroupDetailPage() {
           </div>
         )}
 
-        {/* Group Controls */}
-        <div className="flex flex-wrap items-center gap-2" aria-label="Group controls">
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={openEditGroupModal}
-                className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
-              >
-                <Pencil size={14} aria-hidden="true" />
-                Edit group
-              </button>
-              <button
-                type="button"
-                onClick={() => void openAddFriendModal()}
-                className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
-              >
-                <Users size={14} aria-hidden="true" />
-                Add friend
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleToggleArchive()}
-                disabled={archiving}
-                className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
-              >
-                {isArchived ? (
-                  <ArchiveRestore size={14} aria-hidden="true" />
-                ) : (
-                  <Archive size={14} aria-hidden="true" />
-                )}
-                {archiving
-                  ? isArchived
-                    ? 'Unarchiving…'
-                    : 'Archiving…'
-                  : isArchived
-                    ? 'Unarchive group'
-                    : 'Archive group'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDeleteGroupError(null);
-                  setShowDeleteGroupConfirm(true);
-                }}
-                className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs text-[rgb(var(--color-negative))]"
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                Delete group
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setLeaveError(null);
-              setShowLeaveConfirm(true);
-            }}
-            className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs text-[rgb(var(--color-negative))]"
+        {/* Group Controls (tucked cleanly behind Group settings gear) */}
+        {showGroupControls && (
+          <div
+            className="card flex flex-wrap items-center gap-2"
+            aria-label="Group controls"
           >
-            <LogOut size={14} aria-hidden="true" />
-            Leave group
-          </button>
-        </div>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={openEditGroupModal}
+                  className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  Edit group
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openAddFriendModal()}
+                  className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  <Users size={14} aria-hidden="true" />
+                  Add friend
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleArchive()}
+                  disabled={archiving}
+                  className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  {isArchived ? (
+                    <ArchiveRestore size={14} aria-hidden="true" />
+                  ) : (
+                    <Archive size={14} aria-hidden="true" />
+                  )}
+                  {archiving
+                    ? isArchived
+                      ? 'Unarchiving…'
+                      : 'Archiving…'
+                    : isArchived
+                      ? 'Unarchive group'
+                      : 'Archive group'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteGroupError(null);
+                    setShowDeleteGroupConfirm(true);
+                  }}
+                  className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs text-[rgb(var(--color-negative))]"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  Delete group
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setLeaveError(null);
+                setShowLeaveConfirm(true);
+              }}
+              className="btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs text-[rgb(var(--color-negative))]"
+            >
+              <LogOut size={14} aria-hidden="true" />
+              Leave group
+            </button>
+          </div>
+        )}
         {controlError && <ErrorMessage message={controlError} />}
 
         {group.description && <p className="text-secondary text-sm">{group.description}</p>}
@@ -1030,10 +1040,10 @@ export function GroupDetailPage() {
           )}
         </div>
 
-        {/* Confirmed Ledger Total */}
-        <div className="card">
+        {/* Group Ledger Total */}
+        <div className="card-elevated">
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-muted text-xs">Confirmed group expenses</p>
+            <p className="text-muted text-xs">Group expenses</p>
             <span
               className={
                 myNetPaise > 0
@@ -1055,23 +1065,9 @@ export function GroupDetailPage() {
             {formatINR(confirmedTotalPaise)}
           </p>
           <p className="text-muted mt-1 text-xs">
-            {confirmedExpenses.length} confirmed expense{confirmedExpenses.length !== 1 ? 's' : ''}
+            {confirmedExpenses.length} expense{confirmedExpenses.length !== 1 ? 's' : ''}
           </p>
         </div>
-
-        {/* In-Flight & Pending Breakdown */}
-        {pendingExpenses.length > 0 && (
-          <div className="card space-y-1.5 border-l-4 border-l-[rgb(var(--color-pending))]">
-            <p className="text-muted text-xs font-semibold tracking-wider uppercase">
-              In-Flight & Pending Breakdown
-            </p>
-            <p className="text-secondary text-xs">
-              {pendingExpenses.length} expense{pendingExpenses.length !== 1 ? 's' : ''} awaiting
-              participant approval ({formatINR(pendingTotalPaise)}) — excluded from confirmed
-              balances until accepted.
-            </p>
-          </div>
-        )}
 
         {/* On-device simplified debt suggestions */}
         {balanceError && (
@@ -1270,7 +1266,7 @@ export function GroupDetailPage() {
                         type="button"
                         disabled={!isOwned}
                         onClick={() => isOwned && toggleSelect(e.id)}
-                        className={`list-item w-full text-left ${!isOwned ? 'opacity-50' : ''}`}
+                        className={`fs-list-item w-full text-left ${!isOwned ? 'opacity-50' : ''}`}
                       >
                         <div className="mr-2 flex-shrink-0">
                           {isOwned ? (
@@ -1308,7 +1304,7 @@ export function GroupDetailPage() {
                     );
                   }
                   return (
-                    <Link key={e.id} to={`/expenses/${e.id}`} className="list-item">
+                    <Link key={e.id} to={`/expenses/${e.id}`} className="fs-list-item">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="text-primary truncate text-sm font-medium">{e.title}</p>

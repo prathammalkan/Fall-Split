@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { isSafeRedirect } from '../../lib/safeRedirect';
+import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
 import { LoadingScreen } from '../../components/ui/LoadingScreen';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
@@ -112,10 +112,10 @@ export function AuthCallbackPage() {
       }
       const queryRedirect = searchParams.get('redirect') || hashParams.get('redirect');
       if (isSafeRedirect(queryRedirect)) {
-        return queryRedirect;
+        return sanitizeRedirect(queryRedirect, '/');
       }
       if (isSafeRedirect(storedRedirect)) {
-        return storedRedirect;
+        return sanitizeRedirect(storedRedirect, '/');
       }
       return '/';
     };
@@ -218,9 +218,13 @@ export function AuthCallbackPage() {
         // Fall through to listener or timeout
       });
 
-    // Listen for SIGNED_IN — fired when Supabase auto-exchanges the PKCE code or implicit token
+    // Listen for SIGNED_IN or PASSWORD_RECOVERY — fired when Supabase auto-exchanges PKCE or implicit token
     const sub = supabase.auth.onAuthStateChange((event, session) => {
       if (!active || handled) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        completeNavigation('/reset-password');
+        return;
+      }
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session) {
         completeNavigation(getDestination(typeParam));
       }
@@ -228,6 +232,36 @@ export function AuthCallbackPage() {
     subscription = sub.data.subscription;
 
     const code = searchParams.get('code');
+
+    // Also try explicit code exchange if Supabase hasn't already exchanged it cleanly (avoids 12s hang on verifier mismatch)
+    if (code) {
+      void supabase.auth.getSession().then(async ({ data: { session } }) => {
+        if (!active || handled) return;
+        if (session) {
+          completeNavigation(getDestination(typeParam));
+          return;
+        }
+        try {
+          const { data: exData, error: exErr } = await supabase.auth.exchangeCodeForSession(code);
+          if (!active || handled) return;
+          if (exData.session) {
+            completeNavigation(getDestination(typeParam));
+            return;
+          }
+          if (
+            exErr &&
+            /verifier|expired|invalid|already|flow state/i.test(exErr.message ?? '')
+          ) {
+            displayError(
+              'This verification link was opened in a different browser or has expired. If your email was confirmed, you can sign in directly.',
+              true
+            );
+          }
+        } catch {
+          // Leave timeout fallback
+        }
+      });
+    }
 
     // Safety timeout
     timeout = setTimeout(
@@ -365,7 +399,18 @@ export function AuthCallbackPage() {
             </div>
           )}
 
-          <button onClick={() => navigate('/login')} className="btn-secondary mt-4 w-full">
+          <button
+            onClick={() => {
+              const queryRedirect = searchParams.get('redirect');
+              const safeRedirect = isSafeRedirect(queryRedirect)
+                ? sanitizeRedirect(queryRedirect, '/')
+                : '/';
+              navigate(
+                safeRedirect !== '/' ? `/login?redirect=${encodeURIComponent(safeRedirect)}` : '/login'
+              );
+            }}
+            className="btn-secondary mt-4 w-full"
+          >
             Back to sign in
           </button>
         </div>

@@ -8,7 +8,6 @@ import {
   Check,
   Clock,
   AlertTriangle,
-  CheckCircle2,
   MessageSquare,
   History,
   Send,
@@ -41,17 +40,6 @@ interface ShareRow {
   amount_paise: number;
   percentage: number | null;
   share_weight: number | null;
-  profile: { display_name: string; avatar_url: string | null } | null;
-}
-
-interface ApprovalRow {
-  id: string;
-  user_id: string;
-  status: 'pending' | 'approved' | 'disputed';
-  dispute_reason: string | null;
-  dispute_category: string | null;
-  created_at: string;
-  responded_at: string | null;
   profile: { display_name: string; avatar_url: string | null } | null;
 }
 
@@ -90,7 +78,6 @@ interface ExpenseData {
   expense_payers: PayerRow[];
   expense_shares: ShareRow[];
   expense_items?: ExpenseItemRow[];
-  expense_approvals?: ApprovalRow[];
   expense_comments?: ExpenseCommentWithAuthor[];
   expense_history?: ExpenseHistoryWithActor[];
 }
@@ -109,14 +96,6 @@ function readHistoryField(
   return data[primaryKey] !== undefined ? data[primaryKey] : data[fallbackKey];
 }
 
-const DISPUTE_CATEGORIES = [
-  'Incorrect total',
-  'Incorrect personal share',
-  'Incorrect payer',
-  'Incorrect participant list',
-  'Other',
-];
-
 export function ExpenseDetailPage() {
   const { expenseId } = useParams<{ expenseId: string }>();
   const { user } = useAuth();
@@ -128,15 +107,6 @@ export function ExpenseDetailPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-
-  // Approval and Dispute state
-  const [approving, setApproving] = useState(false);
-  const [disputing, setDisputing] = useState(false);
-  const [showDisputeModal, setShowDisputeModal] = useState(false);
-  const [disputeCategory, setDisputeCategory] = useState<string>('Incorrect personal share');
-  const [disputeReason, setDisputeReason] = useState<string>('');
-  const [approvalError, setApprovalError] = useState<string | null>(null);
-  const [showConfirmedModal, setShowConfirmedModal] = useState(false);
 
   // Receipt photo state
   const [receiptSignedUrl, setReceiptSignedUrl] = useState<string | null>(null);
@@ -208,21 +178,6 @@ export function ExpenseDetailPage() {
           }
         }
 
-        let approvals: ApprovalRow[] = [];
-        try {
-          const { data: approvalData, error: approvalErr } = await supabase
-            .from('expense_approvals')
-            .select(
-              'id, user_id, status, dispute_reason, dispute_category, created_at, responded_at, profile:user_id (id, display_name, avatar_url, username)'
-            )
-            .eq('expense_id', expenseId);
-          if (!approvalErr && Array.isArray(approvalData)) {
-            approvals = approvalData as unknown as ApprovalRow[];
-          }
-        } catch {
-          // Table not present yet in unmigrated database
-        }
-
         let loadedComments: ExpenseCommentWithAuthor[] = [];
         try {
           const { data: commentData, error: commentErr } = await supabase
@@ -287,7 +242,6 @@ export function ExpenseDetailPage() {
         const fullExpense: ExpenseData = {
           ...(data as unknown as ExpenseData),
           expense_items: loadedItems,
-          expense_approvals: approvals,
           expense_comments: loadedComments,
           expense_history: loadedHistory,
         };
@@ -329,69 +283,6 @@ export function ExpenseDetailPage() {
       clearTimeout(timer);
     };
   }, [fetchExpense]);
-
-  const handleApprove = async () => {
-    if (!expense || !user) return;
-    setApproving(true);
-    setApprovalError(null);
-    try {
-      const { data: res, error: err } = (await db.rpc('respond_to_expense_approval', {
-        p_expense_id: expense.id,
-        p_action: 'approve',
-      })) as {
-        data: { success?: boolean; all_approved?: boolean; expense_status?: string } | null;
-        error: { message: string } | null;
-      };
-
-      if (err) {
-        setApprovalError(toSafeErrorMessage(err, 'Could not approve expense.'));
-        return;
-      }
-
-      if (res?.all_approved || res?.expense_status === 'confirmed') {
-        setShowConfirmedModal(true);
-      }
-      invalidateLedgerCaches(user.id);
-      await load(true);
-    } catch (e) {
-      setApprovalError(toSafeErrorMessage(e, 'Failed to approve expense.'));
-    } finally {
-      setApproving(false);
-    }
-  };
-
-  const handleDispute = async () => {
-    if (!expense || !user) return;
-    const cleanReason = disputeReason.trim();
-    if (cleanReason.length < 3) {
-      setApprovalError('A valid dispute reason of at least 3 characters is required.');
-      return;
-    }
-    setDisputing(true);
-    setApprovalError(null);
-    try {
-      const { error: err } = (await db.rpc('respond_to_expense_approval', {
-        p_expense_id: expense.id,
-        p_action: 'dispute',
-        p_dispute_category: disputeCategory,
-        p_dispute_reason: cleanReason,
-      })) as { error: { message: string } | null };
-
-      if (err) {
-        setApprovalError(toSafeErrorMessage(err, 'Could not record dispute.'));
-        return;
-      }
-
-      setShowDisputeModal(false);
-      setDisputeReason('');
-      invalidateLedgerCaches(user.id);
-      await load(true);
-    } catch (e) {
-      setApprovalError(toSafeErrorMessage(e, 'Failed to record dispute.'));
-    } finally {
-      setDisputing(false);
-    }
-  };
 
   const handleAddComment = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -455,10 +346,15 @@ export function ExpenseDetailPage() {
       }
       await removeOperationsForExpense(expense.id, user.id);
       invalidateLedgerCaches(user.id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      }
       if (expense.group?.id) {
         navigate(`/groups/${expense.group.id}`, { replace: true });
-      } else {
+      } else if (typeof window !== 'undefined' && window.history.length > 1) {
         navigate(-1);
+      } else {
+        navigate('/activity', { replace: true });
       }
     } catch (err) {
       setDeleteError(toSafeErrorMessage(err, 'Failed to delete expense.'));
@@ -489,13 +385,8 @@ export function ExpenseDetailPage() {
 
   const payers = expense.expense_payers;
   const shares = expense.expense_shares;
-  const approvals = expense.expense_approvals ?? [];
   const creator = expense.creator;
   const group = expense.group;
-
-  const userShare = shares.find((s) => s.user_id === user?.id);
-  const myApproval = approvals.find((a) => a.user_id === user?.id);
-  const canApproveOrDispute = myApproval && myApproval.status === 'pending';
 
   const participantNameById = new Map<string, string>();
   if (creator?.display_name) participantNameById.set(expense.creator_id, creator.display_name);
@@ -666,89 +557,6 @@ export function ExpenseDetailPage() {
           </div>
         </div>
 
-        {/* Action card for participant approval */}
-        {canApproveOrDispute && (
-          <div className="card border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.05)] p-4">
-            <div className="flex items-start gap-3">
-              <Clock className="mt-0.5 text-[rgb(var(--color-pending))]" size={20} />
-              <div className="flex-1">
-                <p className="text-primary text-sm font-semibold">Your approval is required</p>
-                <p className="text-muted mt-0.5 text-xs">
-                  Review your allocated share of {formatINR(userShare?.amount_paise ?? 0)} and
-                  confirm or dispute this expense.
-                </p>
-                {approvalError && (
-                  <p className="mt-2 text-xs text-[rgb(var(--color-negative))]">{approvalError}</p>
-                )}
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleApprove()}
-                    disabled={approving}
-                    className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium"
-                  >
-                    {approving ? <Spinner size={14} /> : <Check size={14} />} Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowDisputeModal(true)}
-                    disabled={approving}
-                    className="btn-secondary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[rgb(var(--color-negative))]"
-                  >
-                    <AlertTriangle size={14} /> Dispute
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Participant Approvals List */}
-        {approvals.length > 0 && (
-          <div>
-            <p className="section-title mb-2">Participant approvals</p>
-            <div className="card overflow-hidden p-0">
-              {approvals.map((app) => (
-                <div key={app.id} className="list-item">
-                  <Avatar
-                    src={app.profile?.avatar_url ?? null}
-                    name={app.profile?.display_name ?? 'Participant'}
-                    size={32}
-                  />
-                  <div className="flex-1">
-                    <p className="text-primary text-sm font-medium">
-                      {app.profile?.display_name ?? 'Participant'}
-                    </p>
-                    {app.status === 'disputed' && (
-                      <p className="mt-0.5 text-xs text-[rgb(var(--color-negative))]">
-                        Disputed: {app.dispute_category ?? 'General dispute'}
-                        {app.dispute_reason ? ` — "${app.dispute_reason}"` : ''}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    {app.status === 'approved' && (
-                      <span className="badge-positive inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs">
-                        <Check size={12} /> Approved
-                      </span>
-                    )}
-                    {app.status === 'disputed' && (
-                      <span className="badge-negative inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs">
-                        <AlertTriangle size={12} /> Disputed
-                      </span>
-                    )}
-                    {app.status === 'pending' && (
-                      <span className="badge-pending inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs">
-                        <Clock size={12} /> Pending
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {(expense.expense_items?.length ?? 0) > 0 && (
           <div>
             <p className="section-title mb-2">Itemized breakdown</p>
@@ -796,7 +604,7 @@ export function ExpenseDetailPage() {
           <p className="section-title mb-2">Paid by</p>
           <div className="card overflow-hidden p-0">
             {payers.map((p) => (
-              <div key={p.user_id} className="list-item">
+              <div key={p.user_id} className="fs-list-item">
                 <Avatar
                   src={p.profile?.avatar_url ?? null}
                   name={p.profile?.display_name ?? 'Unknown'}
@@ -821,7 +629,7 @@ export function ExpenseDetailPage() {
               const payerAmt = payers.find((p) => p.user_id === s.user_id)?.amount_paise ?? 0;
               const netPaise = isPayer ? payerAmt - s.amount_paise : -s.amount_paise;
               return (
-                <div key={s.user_id} className="list-item">
+                <div key={s.user_id} className="fs-list-item">
                   <Avatar
                     src={s.profile?.avatar_url ?? null}
                     name={s.profile?.display_name ?? 'Unknown'}
@@ -968,7 +776,7 @@ export function ExpenseDetailPage() {
           >
             <span className="flex items-center gap-1.5">
               <History size={14} />
-              Edit & Approval History {history.length > 0 ? `(${history.length})` : ''}
+              Edit History {history.length > 0 ? `(${history.length})` : ''}
             </span>
             <ChevronDown
               size={14}
@@ -1035,6 +843,7 @@ export function ExpenseDetailPage() {
                 <button
                   type="button"
                   onClick={() => setShowReceiptZoom(false)}
+                  aria-label="Close receipt photo"
                   className="btn-secondary px-3 py-1 text-xs"
                 >
                   Close
@@ -1083,104 +892,6 @@ export function ExpenseDetailPage() {
                 >
                   {deleting ? <Spinner size={16} /> : <Trash2 size={16} />}
                   {deleting ? 'Deleting...' : 'Delete'}
-                </button>
-              </div>
-            </div>
-          </SheetDialog>
-        )}
-
-        {/* Dispute Modal (Requirement B7) */}
-        {showDisputeModal && (
-          <SheetDialog title="Dispute expense" onClose={() => setShowDisputeModal(false)}>
-            <div className="space-y-4 p-5">
-              <h2 className="text-primary text-lg font-bold">Dispute expense</h2>
-              <p className="text-secondary text-sm">
-                Select a reason why you are disputing this expense:
-              </p>
-              <div className="space-y-2">
-                {DISPUTE_CATEGORIES.map((cat) => (
-                  <label
-                    key={cat}
-                    className="text-primary flex cursor-pointer items-center gap-2.5 text-sm"
-                  >
-                    <input
-                      type="radio"
-                      name="disputeCategory"
-                      value={cat}
-                      checked={disputeCategory === cat}
-                      onChange={() => setDisputeCategory(cat)}
-                      className="accent-[rgb(var(--color-accent))]"
-                    />
-                    <span>{cat}</span>
-                  </label>
-                ))}
-              </div>
-              <div>
-                <label htmlFor="dispute-reason-input" className="text-muted mb-1 block text-xs">
-                  Reason for dispute <span className="text-[rgb(var(--color-negative))]">*</span>
-                </label>
-                <textarea
-                  id="dispute-reason-input"
-                  value={disputeReason}
-                  onChange={(e) => setDisputeReason(e.target.value)}
-                  className="input min-h-[80px] w-full text-sm"
-                  placeholder="Explain what needs to be corrected (minimum 3 characters)..."
-                  maxLength={500}
-                />
-                <p className="text-muted mt-1 text-[11px]">
-                  Provide a specific explanation so other participants understand why this expense
-                  is disputed.
-                </p>
-              </div>
-              {approvalError && <ErrorMessage message={approvalError} />}
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowDisputeModal(false)}
-                  className="btn-secondary flex-1"
-                  disabled={disputing}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDispute()}
-                  className="btn-danger inline-flex flex-1 items-center justify-center gap-1.5"
-                  disabled={disputing || !disputeCategory || disputeReason.trim().length < 3}
-                >
-                  {disputing ? <Spinner size={16} /> : null} Submit dispute
-                </button>
-              </div>
-            </div>
-          </SheetDialog>
-        )}
-
-        {/* Final Confirmation Modal (Requirement C2) */}
-        {showConfirmedModal && (
-          <SheetDialog title="Expense confirmed" onClose={() => setShowConfirmedModal(false)}>
-            <div className="p-6 text-center">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[rgb(var(--color-positive)/0.12)] text-[rgb(var(--color-positive))]">
-                <CheckCircle2 size={32} />
-              </div>
-              <h2 className="text-primary text-xl font-bold">Expense confirmed</h2>
-              <p className="text-secondary mt-2 text-sm">
-                All required participants have approved this expense. Confirmed balances have been
-                updated.
-              </p>
-              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-                <button
-                  type="button"
-                  onClick={() => navigate('/friends')}
-                  className="btn-primary w-full px-6 py-2.5 text-sm font-medium sm:w-auto"
-                >
-                  View Balances
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmedModal(false)}
-                  className="btn-secondary w-full px-6 py-2.5 text-sm font-medium sm:w-auto"
-                >
-                  Done
                 </button>
               </div>
             </div>

@@ -52,6 +52,9 @@ describe('FriendDetailPage Settlement & Balance Breakdown', () => {
       if (rpcName === 'get_profile_for_user') {
         return Promise.resolve({ data: [mockFriendProfile], error: null });
       }
+      if (rpcName === 'record_instant_settlement') {
+        return Promise.resolve({ data: 'settlement-new-1', error: null });
+      }
       if (rpcName === 'propose_settlement') {
         return Promise.resolve({ data: 'settlement-new-1', error: null });
       }
@@ -107,47 +110,31 @@ describe('FriendDetailPage Settlement & Balance Breakdown', () => {
     ).toBeTruthy();
   });
 
-  it('Requirement D1 & D2: shows 2-step settlement confirmation and reported payment notice', async () => {
+  it('supports instant 1-tap settlement recording without multi-step confirmation wall', async () => {
     renderFriendDetail();
     const settleBtn = await screen.findByRole('button', { name: /Settle up/i });
     fireEvent.click(settleBtn);
 
-    // Enter amount in step 1
     const amountInput = screen.getByLabelText('Settlement amount in rupees');
     expect(amountInput).toBeTruthy();
     fireEvent.change(amountInput, { target: { value: '500' } });
 
-    const continueBtn = screen.getByRole('button', { name: 'Continue' });
-    fireEvent.click(continueBtn);
+    const settleNowBtn = screen.getByRole('button', { name: /Settle now/i });
+    fireEvent.click(settleNowBtn);
 
-    // Step 2: D1 Confirmation Dialog appears
-    expect(await screen.findByText('Confirm payment details')).toBeTruthy();
-    expect(
-      screen.getByText(
-        /This will notify Bob Friend to confirm receipt\. Your balance will update once they confirm\./i
-      )
-    ).toBeTruthy();
-
-    const confirmAndSendBtn = screen.getByRole('button', { name: /Confirm & Send Notice/i });
-    fireEvent.click(confirmAndSendBtn);
-
-    // D2: Reported Notice appears
     await waitFor(() => {
       expect(mocks.dbRpc).toHaveBeenCalledWith(
-        'propose_settlement',
+        'record_instant_settlement',
         expect.objectContaining({
-          p_recipient_id: 'friend-user-2',
+          p_other_user_id: 'friend-user-2',
           p_amount_paise: 50000,
+          p_direction: 'paid',
         })
       );
     });
 
-    expect(await screen.findByText('Payment reported')).toBeTruthy();
-    expect(
-      screen.getByText(
-        /Payment of ₹500\.00 reported to Bob Friend\. Awaiting their confirmation\./i
-      )
-    ).toBeTruthy();
+    expect(await screen.findByText('Settlement recorded')).toBeTruthy();
+    expect(screen.getByText(/Settled ₹500\.00 with Bob Friend\./i)).toBeTruthy();
   });
 
   it('Requirement D3: recipient can confirm or reject incoming reported payment', async () => {

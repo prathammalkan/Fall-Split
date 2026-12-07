@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -47,6 +47,43 @@ export function ResetPasswordPage() {
     return null;
   });
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    const code = searchParams.get('code');
+    const rawHash =
+      typeof window !== 'undefined' && window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : '';
+    const hashParams = new URLSearchParams(rawHash);
+    const accessToken = hashParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token');
+
+    if (session || (!code && !(accessToken && refreshToken))) return;
+
+    let cancelled = false;
+    const restoreSession = async () => {
+      if (code) {
+        const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
+        if (!cancelled && exchangeErr) {
+          setError('Your password reset link has expired or was opened in another browser.');
+        }
+        return;
+      }
+      if (accessToken && refreshToken) {
+        const { error: setErr } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (!cancelled && setErr) {
+          setError('Your password reset link has expired or is invalid.');
+        }
+      }
+    };
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, session]);
 
   const {
     register,

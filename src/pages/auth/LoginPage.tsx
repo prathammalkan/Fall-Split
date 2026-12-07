@@ -12,7 +12,7 @@ import {
   recordRateLimitHit,
   setCooldownSeconds,
 } from '../../lib/rateLimiter';
-import { isSafeRedirect } from '../../lib/safeRedirect';
+import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
 import { Logo } from '../../components/brand/Logo';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
@@ -76,12 +76,24 @@ export function LoginPage() {
     const resetOAuthLoading = () => {
       setGoogleLoading(false);
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setGoogleLoading(false);
+      }
+    };
     window.addEventListener('pageshow', resetOAuthLoading);
-    return () => window.removeEventListener('pageshow', resetOAuthLoading);
+    window.addEventListener('fs:native-browser-finished', resetOAuthLoading);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pageshow', resetOAuthLoading);
+      window.removeEventListener('fs:native-browser-finished', resetOAuthLoading);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const rawRedirect = searchParams.get('redirect');
-  const redirectTo = isSafeRedirect(rawRedirect) ? rawRedirect : '/';
+  const redirectTo = isSafeRedirect(rawRedirect) ? sanitizeRedirect(rawRedirect, '/') : '/';
+  const redirectQuery = redirectTo !== '/' ? `?redirect=${encodeURIComponent(redirectTo)}` : '';
 
   const {
     register,
@@ -170,10 +182,6 @@ export function LoginPage() {
   if (magicLinkSent) {
     return (
       <div className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-8">
-        <div
-          className="pointer-events-none absolute top-1/4 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-[rgb(var(--color-accent-bright)/0.1)] blur-3xl"
-          aria-hidden="true"
-        />
         <div className="card-elevated relative w-full max-w-sm rounded-3xl p-6 text-center sm:p-7">
           <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-[rgb(var(--color-positive)/0.12)] ring-1 ring-[rgb(var(--color-positive)/0.25)]">
             <Mail size={30} className="text-[rgb(var(--color-positive))]" />
@@ -200,10 +208,6 @@ export function LoginPage() {
 
   return (
     <div className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-8">
-      <div
-        className="pointer-events-none absolute -top-16 left-1/2 h-80 w-80 -translate-x-1/2 rounded-full bg-[rgb(var(--color-accent-bright)/0.1)] blur-3xl"
-        aria-hidden="true"
-      />
       <div className="relative w-full max-w-[390px]">
         <div className="mb-6 text-center">
           <Logo size={42} className="mx-auto mb-3 shadow-md" />
@@ -376,7 +380,7 @@ export function LoginPage() {
 
                 <div className="flex justify-end">
                   <Link
-                    to="/forgot-password"
+                    to={`/forgot-password${redirectQuery}`}
                     className="text-muted text-xs font-medium hover:text-[rgb(var(--color-accent-text))]"
                   >
                     Forgot password?
@@ -404,7 +408,7 @@ export function LoginPage() {
         <p className="text-muted mt-6 text-center text-sm">
           No account?{' '}
           <Link
-            to="/register"
+            to={`/register${redirectQuery}`}
             className="font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
           >
             Create one

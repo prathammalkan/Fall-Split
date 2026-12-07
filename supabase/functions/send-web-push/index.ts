@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.208.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
+  base64UrlEncode,
   computePushUrl,
   createVapidJwt,
   encryptWebPushPayload,
@@ -58,6 +59,90 @@ interface NotificationPreferencesRow {
   reminder_enabled: boolean;
 }
 
+interface NativePushTokenRow {
+  id: string;
+  platform: 'android' | 'ios';
+  token: string;
+}
+
+interface FcmServiceAccount {
+  client_email: string;
+  private_key: string;
+  project_id: string;
+}
+
+function getFcmConfig(): FcmServiceAccount | null {
+  const raw = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON')?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<FcmServiceAccount>;
+    if (
+      typeof parsed.client_email === 'string' &&
+      typeof parsed.private_key === 'string' &&
+      typeof parsed.project_id === 'string' &&
+      parsed.client_email &&
+      parsed.private_key &&
+      parsed.project_id
+    ) {
+      return {
+        client_email: parsed.client_email,
+        private_key: parsed.private_key,
+        project_id: parsed.project_id,
+      };
+    }
+  } catch {
+    console.error('Invalid FCM_SERVICE_ACCOUNT_JSON secret');
+  }
+  return null;
+}
+
+async function getFcmAccessToken(sa: FcmServiceAccount): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const enc = new TextEncoder();
+  const headerB64 = base64UrlEncode(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claimB64 = base64UrlEncode(
+    enc.encode(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: 'https://oauth2.googleapis.com/token',
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    )
+  );
+  const signingInput = `${headerB64}.${claimB64}`;
+  const pem = sa.private_key
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const binaryKey = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const cryptoKey = await crypto.subtle.importKey(
+    'pkcs8',
+    binaryKey.buffer,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', cryptoKey, enc.encode(signingInput));
+  const assertion = `${signingInput}.${base64UrlEncode(sig)}`;
+
+  const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
+  });
+  const tokenJson = (await tokenResp.json()) as { access_token?: string };
+  if (!tokenResp.ok || !tokenJson.access_token) {
+    throw new Error(`Failed to obtain FCM access token (${tokenResp.status})`);
+  }
+  return tokenJson.access_token;
+}
+
 interface PushMessagePayload {
   title: string;
   body: string;
@@ -72,7 +157,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DEFAULT_ALLOWED_ORIGINS = ['https://fall-split.vercel.app'];
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://fall-split.vercel.app',
+  'https://app.fallsplit.internal',
+  'capacitor://app.fallsplit.internal',
+];
 const LOCAL_DEV_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:4173'];
 
 /**
@@ -264,23 +353,50 @@ async function deliverToSubscriptions(params: {
   vapidPublic: string;
   vapidPrivateJwk: JsonWebKey;
   vapidSubject: string;
-}): Promise<{ sent: number; failed: number; removed: number; total: number }> {
+}): Promise<{
+  sent: number;
+  failed: number;
+  removed: number;
+  total: number;
+  nativePendingSetup: number;
+}> {
   const { adminClient, userId, message, vapidPublic, vapidPrivateJwk, vapidSubject } = params;
 
-  const { data: subscriptions, error: subError } = await adminClient
-    .from('push_subscriptions')
-    .select('id, endpoint, p256dh, auth')
-    .eq('user_id', userId)
-    .order('last_used_at', { ascending: false, nullsFirst: false })
-    .limit(MAX_SUBSCRIPTIONS_PER_USER);
+  const [{ data: subscriptions, error: subError }, { data: nativeTokens, error: nativeError }] =
+    await Promise.all([
+      adminClient
+        .from('push_subscriptions')
+        .select('id, endpoint, p256dh, auth')
+        .eq('user_id', userId)
+        .order('last_used_at', { ascending: false, nullsFirst: false })
+        .limit(MAX_SUBSCRIPTIONS_PER_USER),
+      adminClient
+        .from('native_push_tokens')
+        .select('id, platform, token')
+        .eq('user_id', userId)
+        .order('last_used_at', { ascending: false, nullsFirst: false })
+        .limit(MAX_SUBSCRIPTIONS_PER_USER),
+    ]);
 
   if (subError) {
     throw new Error(`Failed to fetch push subscriptions: ${subError.message}`);
   }
+  if (nativeError) {
+    console.error('Failed to fetch native push tokens:', nativeError.message);
+  }
 
   const rows = ((subscriptions ?? []) as PushSubscriptionRow[]).slice(0, MAX_SUBSCRIPTIONS_PER_USER);
-  if (rows.length === 0) {
-    return { sent: 0, failed: 0, removed: 0, total: 0 };
+  const nativeRows = ((nativeTokens ?? []) as NativePushTokenRow[]).slice(
+    0,
+    MAX_SUBSCRIPTIONS_PER_USER
+  );
+
+  const fcmConfig = nativeRows.length > 0 ? getFcmConfig() : null;
+  const fcmNativeRows = fcmConfig ? nativeRows.filter((row) => row.platform === 'android') : [];
+  const nativePendingSetup = fcmConfig ? 0 : nativeRows.length;
+
+  if (rows.length === 0 && fcmNativeRows.length === 0) {
+    return { sent: 0, failed: 0, removed: 0, total: 0, nativePendingSetup };
   }
 
   const payloadText = JSON.stringify(message);
@@ -288,8 +404,18 @@ async function deliverToSubscriptions(params: {
   let failed = 0;
   let removed = 0;
 
-  await Promise.all(
-    rows.map(async (sub) => {
+  let fcmAccessToken: string | null = null;
+  if (fcmConfig && fcmNativeRows.length > 0) {
+    try {
+      fcmAccessToken = await getFcmAccessToken(fcmConfig);
+    } catch (err) {
+      console.error('FCM auth failed:', err instanceof Error ? err.message : String(err));
+      failed += fcmNativeRows.length;
+    }
+  }
+
+  await Promise.all([
+    ...rows.map(async (sub) => {
       try {
         if (!isSafePushEndpoint(sub.endpoint)) {
           failed++;
@@ -356,10 +482,80 @@ async function deliverToSubscriptions(params: {
           err instanceof Error ? err.message : String(err)
         );
       }
-    })
-  );
+    }),
+    ...fcmNativeRows.map(async (nativeRow) => {
+      if (!fcmAccessToken || !fcmConfig) return;
+      try {
+        const fcmResp = await fetch(
+          `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(fcmConfig.project_id)}/messages:send`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${fcmAccessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              message: {
+                token: nativeRow.token,
+                notification: {
+                  title: message.title,
+                  body: message.body,
+                },
+                data: {
+                  url: message.url,
+                  type: message.type ?? 'notification',
+                  ...(message.notificationId ? { notificationId: message.notificationId } : {}),
+                },
+                android: {
+                  priority: 'high',
+                  notification: {
+                    tag: message.tag,
+                  },
+                },
+              },
+            }),
+            signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
+          }
+        );
+        const bodyText = await fcmResp.text().catch(() => '');
+        if (fcmResp.ok) {
+          sent++;
+          await adminClient
+            .from('native_push_tokens')
+            .update({ last_used_at: new Date().toISOString() })
+            .eq('id', nativeRow.id);
+        } else if (
+          fcmResp.status === 404 ||
+          fcmResp.status === 410 ||
+          bodyText.includes('UNREGISTERED')
+        ) {
+          const { error: delErr } = await adminClient
+            .from('native_push_tokens')
+            .delete()
+            .eq('id', nativeRow.id);
+          if (!delErr) removed++;
+        } else {
+          failed++;
+          console.error('FCM delivery non-OK status:', fcmResp.status, bodyText);
+        }
+      } catch (err) {
+        failed++;
+        console.error(
+          'FCM delivery error for native token',
+          nativeRow.id,
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }),
+  ]);
 
-  return { sent, failed, removed, total: rows.length };
+  return {
+    sent,
+    failed,
+    removed,
+    total: rows.length + fcmNativeRows.length,
+    nativePendingSetup,
+  };
 }
 
 serve(async (req: Request) => {
@@ -523,7 +719,9 @@ serve(async (req: Request) => {
             mode: 'test',
             ...result,
             error:
-              'No active push subscription found for your account. Tap Enable push on this device first.',
+              result.nativePendingSetup > 0
+                ? 'Your Android push token is saved. Configure FCM_SERVICE_ACCOUNT_JSON in Supabase Edge Function secrets to deliver native pushes.'
+                : 'No active push subscription found for your account. Tap Enable push on this device first.',
           },
           200,
           responseHeaders

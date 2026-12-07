@@ -1,19 +1,9 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RefreshCw, WifiOff, AlertCircle, Inbox } from 'lucide-react';
 import { BottomNav } from './BottomNav';
 import { OfflineOutboxModal } from '../ui/OfflineOutboxModal';
-import { Spinner } from '../ui/Spinner';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-
-const QuickSplitModal = lazy(() =>
-  import('../ui/QuickSplitModal').then((m) => ({ default: m.QuickSplitModal }))
-);
-
-interface QuickSplitTriggerDetail {
-  friendId?: string;
-  groupId?: string;
-}
 
 function shouldHideBottomNav(pathname: string): boolean {
   return (
@@ -29,19 +19,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     useOnlineStatus();
   const [syncing, setSyncing] = useState(false);
   const [outboxOpen, setOutboxOpen] = useState(false);
-  const [quickSplitDetail, setQuickSplitDetail] = useState<QuickSplitTriggerDetail | null>(null);
 
   useEffect(() => {
     const handleOpen = () => setOutboxOpen(true);
-    const handleOpenQuickSplit = (event: Event) => {
-      const custom = event as CustomEvent<QuickSplitTriggerDetail | undefined>;
-      setQuickSplitDetail(custom.detail ?? {});
-    };
     window.addEventListener('fs:open-outbox-inspector', handleOpen);
-    window.addEventListener('fs:open-quick-split', handleOpenQuickSplit);
     return () => {
       window.removeEventListener('fs:open-outbox-inspector', handleOpen);
-      window.removeEventListener('fs:open-quick-split', handleOpenQuickSplit);
     };
   }, []);
 
@@ -59,14 +42,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-shell">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)] backdrop-blur-md"
+        style={{ background: 'var(--surface-glass-elevated)' }}
+      />
       {!isOnline && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5">
             <WifiOff size={14} aria-hidden="true" />
-            Offline — expenses saved on this device will sync when you reconnect
+            Offline — changes saved on device
           </span>
           {(pendingCount > 0 || conflictCount > 0) && (
             <button
@@ -83,7 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && syncError && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5">
             <AlertCircle size={14} aria-hidden="true" />
@@ -111,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {isOnline && !syncError && pendingCount > 0 && (
         <div
           role="status"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-accent))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
@@ -120,8 +108,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             disabled={syncing}
+            className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25 disabled:opacity-60"
             onClick={() => void handleSyncNow()}
-            className="rounded-md bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 disabled:opacity-60"
           >
             {syncing ? 'Syncing…' : 'Sync now'}
           </button>
@@ -130,20 +118,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={() => setOutboxOpen(true)}
             className="rounded-md bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
           >
-            Inspect
+            Details
           </button>
         </div>
       )}
 
-      {isOnline && !syncError && conflictCount > 0 && (
+      {isOnline && !syncError && pendingCount === 0 && conflictCount > 0 && (
         <div
           role="alert"
-          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-negative))] px-3 py-2 text-center text-xs font-medium text-white shadow-xs"
+          className="relative z-30 flex flex-wrap items-center justify-center gap-2.5 border-b border-white/10 bg-[rgb(var(--color-pending))] px-3 py-2 text-center text-xs font-medium text-white"
         >
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             <Inbox size={13} aria-hidden="true" />
-            {conflictCount} offline {conflictCount === 1 ? 'expense needs' : 'expenses need'}{' '}
-            attention
+            {conflictCount} offline {conflictCount === 1 ? 'expense' : 'expenses'} needs attention
           </span>
           <button
             type="button"
@@ -155,31 +142,20 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <main className="flex-1">{children}</main>
+      <main className="flex-1" id="main-content">
+        {children}
+      </main>
+
       {!hideBottomNav && <BottomNav />}
 
-      <OfflineOutboxModal
-        open={outboxOpen}
-        isOnline={isOnline}
-        onClose={() => setOutboxOpen(false)}
-        onSyncNow={handleSyncNow}
-        onQueueUpdated={refreshQueueStatus}
-      />
-
-      {quickSplitDetail !== null && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45">
-              <Spinner size={28} />
-            </div>
-          }
-        >
-          <QuickSplitModal
-            initialFriendId={quickSplitDetail.friendId}
-            initialGroupId={quickSplitDetail.groupId}
-            onClose={() => setQuickSplitDetail(null)}
-          />
-        </Suspense>
+      {outboxOpen && (
+        <OfflineOutboxModal
+          open={outboxOpen}
+          isOnline={isOnline}
+          onClose={() => setOutboxOpen(false)}
+          onSyncNow={handleSyncNow}
+          onQueueUpdated={refreshQueueStatus}
+        />
       )}
     </div>
   );

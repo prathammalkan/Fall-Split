@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Mail, RefreshCw, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
 import { getCooldownRemainingSeconds, setCooldownSeconds } from '../../lib/rateLimiter';
 import { Logo } from '../../components/brand/Logo';
 import { Spinner } from '../../components/ui/Spinner';
@@ -10,6 +11,10 @@ const VERIFY_RESEND_KEY = 'fs_verify_resend_cd';
 
 export function VerifyEmailPage() {
   const { user, resendVerificationEmail, signOut } = useAuth();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect');
+  const redirectTo = isSafeRedirect(rawRedirect) ? sanitizeRedirect(rawRedirect) : undefined;
+  const loginHref = redirectTo && redirectTo !== '/' ? `/login?redirect=${encodeURIComponent(redirectTo)}` : '/login';
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +33,7 @@ export function VerifyEmailPage() {
     setSending(true);
     setError(null);
     setSent(false);
-    const { error: resendErr } = await resendVerificationEmail(user.email);
+    const { error: resendErr } = await resendVerificationEmail(user.email, redirectTo);
     setSending(false);
     if (resendErr) {
       setError('Could not resend verification email right now. Please try again shortly.');
@@ -88,7 +93,7 @@ export function VerifyEmailPage() {
             </button>
           </div>
         ) : (
-          <Link to="/login" className="btn-secondary block w-full text-center">
+          <Link to={loginHref} className="btn-secondary block w-full text-center">
             Back to sign in
           </Link>
         )}

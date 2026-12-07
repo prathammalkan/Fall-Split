@@ -15,7 +15,14 @@ import { clearOperationsForUser } from '../lib/offlineQueue';
 import { clearAllCaches, clearCacheForUser } from '../lib/pageCache';
 import { syncAppBadge, unsubscribeBrowserPush } from '../lib/pushNotifications';
 import { resetRateLimits } from '../lib/rateLimiter';
-import { isSafeRedirect } from '../lib/safeRedirect';
+import { isSafeRedirect, sanitizeRedirect } from '../lib/safeRedirect';
+import {
+  isNativePlatform,
+  NATIVE_AUTH_CALLBACK_URL,
+  NATIVE_PASSWORD_RESET_URL,
+  startNativeGoogleOAuth,
+  unregisterNativePushToken,
+} from '../lib/platform';
 import type { Profile } from '../types';
 
 interface AuthState {
@@ -48,10 +55,36 @@ interface AuthContextValue extends AuthState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function clearTransientUserStorage(userId?: string | null) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('post_auth_redirect');
+      sessionStorage.removeItem('fs_reg_resend_cd');
+      sessionStorage.removeItem('fs_verify_resend_cd');
+      sessionStorage.removeItem('fs_cb_resend_cd');
+      if (userId) {
+        sessionStorage.removeItem(`fs:draft:expense:${userId}`);
+      }
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith('fs:draft:expense:')) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage unavailability in restricted contexts
+  }
+}
+
 function getAuthCallbackUrl(redirectTo?: string): string {
-  const callback = new URL('/auth/callback', window.location.origin);
-  if (redirectTo && redirectTo !== '/' && isSafeRedirect(redirectTo)) {
-    callback.searchParams.set('redirect', redirectTo);
+  const baseUrl = isNativePlatform()
+    ? NATIVE_AUTH_CALLBACK_URL
+    : new URL('/auth/callback', window.location.origin).toString();
+  const callback = new URL(baseUrl);
+  const safe = sanitizeRedirect(redirectTo, '');
+  if (safe && safe !== '/' && isSafeRedirect(safe)) {
+    callback.searchParams.set('redirect', safe);
   }
   return callback.toString();
 }
@@ -133,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const enforceDeactivatedSignOut = useCallback(async (userId: string) => {
     currentUserIdRef.current = null;
     clearAllCaches();
+    clearTransientUserStorage(userId);
     resetRateLimits();
     void syncAppBadge(0);
     void clearOperationsForUser(userId).catch(() => {});
@@ -291,6 +325,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async (redirectTo?: string) => {
+    if (isNativePlatform()) {
+      return startNativeGoogleOAuth(redirectTo);
+    }
     // Always use the current origin so the callback returns to the same domain
     // (localhost in dev, Vercel in prod). Using VITE_APP_URL here causes a
     // cross-origin mismatch that breaks the PKCE/implicit code exchange.
@@ -332,16 +369,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    // Best-effort cleanup of browser push subscription before revoking the JWT.
+    // Best-effort cleanup of push tokens before revoking the JWT.
     await Promise.race([
-      unsubscribeBrowserPush(),
+      Promise.all([unsubscribeBrowserPush(), unregisterNativePushToken()]),
       new Promise<void>((resolve) => {
         setTimeout(resolve, 1500);
       }),
     ]).catch(() => {});
 
+    const signingOutUserId = currentUserIdRef.current;
     currentUserIdRef.current = null;
     clearAllCaches();
+    clearTransientUserStorage(signingOutUserId);
     resetRateLimits();
     void syncAppBadge(0);
     try {
@@ -365,7 +404,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = useCallback(async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
+      redirectTo: isNativePlatform()
+        ? NATIVE_PASSWORD_RESET_URL
+        : `${window.location.origin}/reset-password`,
     });
     return { error: error as Error | null };
   }, []);
@@ -407,13 +448,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: async () => {
         await Promise.race([
-          unsubscribeBrowserPush(),
+          Promise.all([
+            unsubscribeBrowserPush({ skipRemoteDelete: true }),
+            unregisterNativePushToken({ skipRemoteDelete: true }),
+          ]),
           new Promise<void>((resolve) => {
             setTimeout(resolve, 1500);
           }),
         ]).catch(() => {});
+        const deletedUserId = currentUserIdRef.current ?? userId;
         currentUserIdRef.current = null;
         clearAllCaches();
+        clearTransientUserStorage(deletedUserId);
         resetRateLimits();
         void syncAppBadge(0);
         try {

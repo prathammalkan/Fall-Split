@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Users, Layers, Plus, Share2, QrCode, Camera } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -16,10 +16,14 @@ const InviteQrScanner = lazy(() =>
 export function PeoplePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab') === 'groups' ? 'groups' : 'friends';
-  const [activeTab, setActiveTab] = useState<'friends' | 'groups'>(initialTab);
+  const urlTab = searchParams.get('tab') === 'groups' ? 'groups' : 'friends';
+  const [activeTab, setActiveTab] = useState<'friends' | 'groups'>(urlTab);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showInviteScanner, setShowInviteScanner] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(urlTab);
+  }, [urlTab]);
 
   const switchTab = (tab: 'friends' | 'groups') => {
     setActiveTab(tab);

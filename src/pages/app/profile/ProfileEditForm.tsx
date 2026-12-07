@@ -3,6 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { db } from '../../../lib/supabase';
+import { invalidateLedgerCaches } from '../../../lib/pageCache';
 import { Spinner } from '../../../components/ui/Spinner';
 import type { Profile } from '../../../types';
 
@@ -137,6 +138,10 @@ export function ProfileEditForm({
       writeSucceeded = true;
 
       try {
+        invalidateLedgerCaches(userId);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+        }
         await refreshProfile();
         onSaved();
       } catch (refreshErr) {

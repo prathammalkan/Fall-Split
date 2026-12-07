@@ -389,6 +389,7 @@ if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in se
         /^\/sitemap\.xml$/,
         /^\/llms\.txt$/,
         /^\/manifest\.webmanifest$/,
+        /^\/\.well-known\//,
       ],
     })
   );

@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../../context/AuthContext';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
-import { isSafeRedirect } from '../../lib/safeRedirect';
+import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
 import { Logo } from '../../components/brand/Logo';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
@@ -92,7 +92,7 @@ export function RegisterPage() {
       return;
     }
     const rawRedirect = searchParams.get('redirect');
-    const redirectTo = isSafeRedirect(rawRedirect) ? rawRedirect : '/';
+    const redirectTo = isSafeRedirect(rawRedirect) ? sanitizeRedirect(rawRedirect, '/') : '/';
     if (redirectTo !== '/') {
       try {
         sessionStorage.setItem('post_auth_redirect', redirectTo);
@@ -121,7 +121,7 @@ export function RegisterPage() {
     setResendSuccess(false);
 
     const rawRedirect = searchParams.get('redirect');
-    const redirectTo = isSafeRedirect(rawRedirect) ? rawRedirect : undefined;
+    const redirectTo = isSafeRedirect(rawRedirect) ? sanitizeRedirect(rawRedirect) : undefined;
 
     const { error } = await resendVerificationEmail(registeredEmail, redirectTo);
     setResendLoading(false);
@@ -198,7 +198,18 @@ export function RegisterPage() {
             </button>
           </div>
 
-          <button onClick={() => navigate('/login')} className="btn-primary w-full">
+          <button
+            onClick={() => {
+              const rawRedirect = searchParams.get('redirect');
+              const redirectTo = isSafeRedirect(rawRedirect)
+                ? sanitizeRedirect(rawRedirect, '/')
+                : '/';
+              navigate(
+                redirectTo !== '/' ? `/login?redirect=${encodeURIComponent(redirectTo)}` : '/login'
+              );
+            }}
+            className="btn-primary w-full"
+          >
             Back to sign in
           </button>
           <div className="mt-6">
@@ -209,12 +220,15 @@ export function RegisterPage() {
     );
   }
 
+  const rawRedirectParam = searchParams.get('redirect');
+  const safeRedirectParam = isSafeRedirect(rawRedirectParam)
+    ? sanitizeRedirect(rawRedirectParam, '/')
+    : '/';
+  const redirectQuery =
+    safeRedirectParam !== '/' ? `?redirect=${encodeURIComponent(safeRedirectParam)}` : '';
+
   return (
     <div className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-8">
-      <div
-        className="pointer-events-none absolute -top-16 left-1/2 h-80 w-80 -translate-x-1/2 rounded-full bg-[rgb(var(--color-accent-bright)/0.1)] blur-3xl"
-        aria-hidden="true"
-      />
       <div className="relative w-full max-w-[390px]">
         <div className="mb-6 text-center">
           <Logo size={42} className="mx-auto mb-3 shadow-md" />
@@ -382,7 +396,7 @@ export function RegisterPage() {
         <p className="text-muted mt-6 text-center text-sm">
           Already have an account?{' '}
           <Link
-            to="/login"
+            to={`/login${redirectQuery}`}
             className="font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
           >
             Sign in

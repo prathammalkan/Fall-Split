@@ -46,6 +46,22 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Mobile / Capacitor build artifacts & signing secrets
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/app/*.keystore
+android/app/*.jks
+*.keystore
+*.jks
+*.apk
+*.aab
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+
 # Test artifacts
 coverage/
 playwright-report/

@@ -215,7 +215,7 @@ export function GroupsPage({ embedded = false }: { embedded?: boolean } = {}) {
             ) : (
               <div className="card overflow-hidden p-0">
                 {filteredGroups.map((g) => (
-                  <Link key={g.id} to={`/groups/${g.id}`} className="list-item">
+                  <Link key={g.id} to={`/groups/${g.id}`} className="fs-list-item">
                     <div className="bg-tertiary flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl text-xl">
                       {GROUP_ICONS[g.type] ?? '⚡'}
                     </div>

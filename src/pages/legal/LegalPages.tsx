@@ -65,9 +65,10 @@ export function PrivacyPage() {
       <section>
         <h2>1. Project purpose and scope</h2>
         <p>
-          Fall Split is a private, non-commercial shared expense ledger Progressive Web App (PWA)
-          built and maintained by <strong>Pratham Malkan</strong> for personal use among friends. It
-          is not offered as a commercial financial product or public SaaS service.
+          Fall Split is a private, non-commercial shared expense ledger web and mobile application
+          (available via browser PWA, Android, and iOS) built and maintained by{' '}
+          <strong>Pratham Malkan</strong> for personal use among friends. It is not offered as a
+          commercial financial product or public SaaS service.
         </p>
       </section>
       <section>
@@ -81,12 +82,13 @@ export function PrivacyPage() {
             <strong>Social &amp; Ledger Records:</strong> Friend connections, invite tokens, group
             memberships, optional offline guest contacts, shared expense titles, notes, categories,
             dates, integer-paise amounts, itemized line-item splits, recurring expense templates,
-            approval/dispute states, and settlement confirmations.
+            edit history, and settlement records.
           </li>
           <li>
             <strong>Receipts &amp; Notifications:</strong> Optional receipt photos you choose to
-            attach to an expense, in-app activity records, notification preferences, and browser Web
-            Push subscription endpoints when you opt in to device alerts.
+            attach to an expense, in-app activity records, notification preferences, Web Push
+            subscription endpoints, and native device push tokens (Android/iOS) when you opt in to
+            device alerts.
           </li>
         </ul>
       </section>
@@ -94,10 +96,11 @@ export function PrivacyPage() {
         <h2>3. How information is used and shared</h2>
         <p>
           Information is used solely to authenticate your session, reconcile shared INR balances in
-          integer paise, enforce two-party expense approvals and settlement confirmations, sync
-          offline queues, and deliver requested notifications. Expense and settlement details are
-          visible strictly to participants authorized in that friend pair or group. When settling
-          up, your counterparty may view the UPI ID you chose to save so they can open an external
+          integer paise, maintain shared group and friend ledgers with instant updates and
+          settlement records, sync offline queues, and deliver requested notifications. Expense and
+          settlement details are visible strictly to participants authorized in that friend pair or
+          group. When settling up, your counterparty may view the UPI ID you chose to save so they
+          can open an external
           UPI app; Fall Split never processes, holds, or verifies monetary transfers.
         </p>
       </section>
@@ -196,28 +199,29 @@ export function TermsPage() {
             expense participants.
           </li>
           <li>
-            Verify approval statuses and itemized totals before marking or confirming a settlement.
+            Review split allocations and itemized totals before recording or settling a balance.
           </li>
           <li>Do not abuse push alerts, invite links, or shared ledger tools.</li>
         </ul>
       </section>
       <section>
-        <h2>3. Two-party consent, calculations, and payments</h2>
+        <h2>3. Shared ledger calculations and external payments</h2>
         <p>
-          Fall Split is an accounting and calculation utility. Shared expenses require participant
-          approval before affecting confirmed balances, and settlements require recipient
-          confirmation. Fall Split is not a bank, escrow provider, payment aggregator, or money
-          transmitter. All UPI or cash transfers happen directly between individuals outside the
-          app; a confirmed settlement records only the participants&apos; in-app acknowledgement.
+          Fall Split is an accounting and calculation utility. Shared expenses and recorded
+          settlements update group and friend balances directly so everyone stays aligned in real
+          time. Fall Split is not a bank, escrow provider, payment aggregator, or money transmitter.
+          All UPI or cash transfers happen directly between individuals outside the app; an in-app
+          settlement serves purely as a shared bookkeeping record.
         </p>
       </section>
       <section>
         <h2>4. Availability and offline records</h2>
         <p>
           As a private project, Fall Split is provided on an as-available basis without commercial
-          uptime warranties. Offline submissions queued in your browser&apos;s IndexedDB rely on
-          local device storage until reconnected; users should keep independent backups of critical
-          personal records (or use Profile JSON/CSV export).
+          uptime warranties. Offline submissions queued in your device&apos;s IndexedDB rely on
+          local storage until reconnected; users can export backups anytime via{' '}
+          <strong>Profile → Data &amp; Account</strong> (JSON) or CSV exports from Activity,
+          Friends, and Groups.
         </p>
       </section>
       <section>
@@ -259,22 +263,23 @@ export function SupportPage() {
       <section>
         <h2>Push notifications &amp; offline sync</h2>
         <p>
-          If device push alerts do not arrive after installing the PWA, open{' '}
-          <strong>Profile → Notifications</strong>, confirm browser notification permission is set
-          to Allow for <code>fall-split.vercel.app</code>, tap <strong>Send test alert</strong>, and
-          ensure OS focus/Do Not Disturb modes are off. Offline-queued expenses synchronize
-          automatically when connectivity returns.
+          If push alerts do not arrive on web or mobile, open{' '}
+          <strong>Profile → Notifications</strong>, confirm notification permissions are allowed in
+          your browser or device settings, tap <strong>Send test alert</strong> on web (or
+          re-enable notifications on Android/iOS), and ensure OS focus/Do Not Disturb modes are off.
+          Offline-queued expenses synchronize automatically when connectivity returns.
         </p>
       </section>
       <section>
         <h2>Data export and account deletion</h2>
         <p>
-          You can download your financial records in JSON or CSV format from{' '}
-          <strong>Profile → Data &amp; Account</strong>, or permanently delete your account via{' '}
+          You can download your full account records as JSON anytime from{' '}
+          <strong>Profile → Data &amp; Account</strong> (and CSV statements directly from Activity,
+          Friends, or Groups), or permanently delete your account via{' '}
           <strong>Profile → Delete account</strong>. Deletion permanently removes your login
-          identity, personal profile details, receipt attachments, notification history, push
-          subscriptions, and local offline queues while retaining pseudonymized shared ledger sums
-          for other participants.
+          identity, personal profile details, receipt attachments, notification history, push tokens
+          and subscriptions, and local offline queues while retaining pseudonymized shared ledger
+          sums for other participants.
         </p>
       </section>
     </LegalDocument>

@@ -24,7 +24,11 @@ const BASE_SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-const DEFAULT_ALLOWED_ORIGINS = ['https://fall-split.vercel.app'];
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://fall-split.vercel.app',
+  'https://app.fallsplit.internal',
+  'capacitor://app.fallsplit.internal',
+];
 const LOCAL_DEV_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:4173'];
 
 function resolveCorsHeaders(req: Request): Record<string, string> | null {

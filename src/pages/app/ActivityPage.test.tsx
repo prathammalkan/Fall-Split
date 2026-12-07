@@ -253,6 +253,7 @@ describe('ActivityPage', () => {
     expect(await screen.findByText('Team Lunch')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Spending insights' })).toBeNull();
 
+    await user.click(screen.getByRole('button', { name: 'More & filters' }));
     await user.click(screen.getByRole('button', { name: 'Spending insights' }));
 
     const insightsRegion = await screen.findByRole('region', { name: 'Spending insights' });
@@ -346,6 +347,8 @@ describe('ActivityPage', () => {
     expect(screen.getByText('Old Flight')).toBeTruthy();
     expect(screen.getByText('Uncategorized Snack')).toBeTruthy();
 
+    await user.click(screen.getByRole('button', { name: 'More & filters' }));
+
     // Filter by category: Food & Drink
     const categorySelect = screen.getByLabelText('Filter by category');
     await user.selectOptions(categorySelect, 'Food & Drink');
@@ -429,6 +432,7 @@ describe('ActivityPage', () => {
       </MemoryRouter>
     );
 
+    await user.click(await screen.findByRole('button', { name: 'More & filters' }));
     const toggleRecurring = await screen.findByRole('button', { name: /Recurring Bills/i });
     await user.click(toggleRecurring);
 

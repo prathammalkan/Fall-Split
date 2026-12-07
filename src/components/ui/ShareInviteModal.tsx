@@ -8,6 +8,7 @@ import { useDialogAccessibility } from '../../hooks/useDialogAccessibility';
 import { Spinner } from './Spinner';
 import { getInviteUrl } from '../../lib/inviteUrl';
 import { copyTextToClipboard } from '../../lib/clipboard';
+import { getPublicAppOrigin, shareLinkOrText } from '../../lib/platform';
 
 interface ShareInviteModalProps {
   onClose: () => void;
@@ -45,7 +46,7 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
       invitationUrl = getInviteUrl(
         token,
         import.meta.env['VITE_APP_URL'] as string | undefined,
-        window.location.origin,
+        getPublicAppOrigin(),
         import.meta.env.PROD
       );
     } catch (error) {
@@ -90,18 +91,12 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
 
   const shareLink = async () => {
     if (!inviteUrl) return;
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: 'Fall Split — Join me',
-          text: 'Use this link to connect with me on Fall Split!',
-          url: inviteUrl,
-        });
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        await copyLink();
-      }
-    } else {
+    const result = await shareLinkOrText({
+      title: 'Fall Split — Join me',
+      text: 'Use this link to connect with me on Fall Split!',
+      url: inviteUrl,
+    });
+    if (result === 'unavailable') {
       await copyLink();
     }
   };
@@ -115,8 +110,18 @@ export function ShareInviteModal({ onClose, type = 'friend', groupId }: ShareInv
       aria-modal="true"
       aria-label={type === 'group' ? 'Invite to group' : 'Invite friend'}
     >
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl bg-[rgb(var(--color-bg))] p-5 shadow-xl">
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        className="card-elevated relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-3xl p-5 shadow-2xl"
+        style={{
+          background: 'var(--surface-glass-elevated)',
+          borderColor: 'var(--surface-glass-edge)',
+        }}
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-primary text-base font-semibold">
             {type === 'group' ? 'Invite to group' : 'Invite friend'}

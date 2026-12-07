@@ -141,7 +141,7 @@ describe('GroupDetailPage', () => {
     });
   });
 
-  it('renders group details, member count, and confirmed ledger vs pending breakdown', async () => {
+  it('renders group details, member count, and group ledger total without legacy breakdown clutter', async () => {
     renderPage();
 
     expect(await screen.findByText('Trip to Manali')).toBeTruthy();
@@ -150,13 +150,10 @@ describe('GroupDetailPage', () => {
     expect(screen.getByText('Admin User')).toBeTruthy();
     expect(screen.getByText('Regular Member')).toBeTruthy();
 
-    // Confirmed ledger
-    expect(screen.getByText('Confirmed group expenses')).toBeTruthy();
+    // Group ledger total
+    expect(screen.getByText('Group expenses')).toBeTruthy();
     expect(screen.getAllByText('₹1,500.00')).toHaveLength(2);
-
-    // In-Flight breakdown
-    expect(screen.getByText('In-Flight & Pending Breakdown')).toBeTruthy();
-    expect(screen.getByText(/1 expense awaiting participant approval/)).toBeTruthy();
+    expect(screen.queryByText('In-Flight & Pending Breakdown')).toBeNull();
 
     // Expenses list
     expect(screen.getByText('Cab ride')).toBeTruthy();
@@ -211,6 +208,7 @@ describe('GroupDetailPage', () => {
 
     const { unmount } = renderPage();
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Group settings' }));
     const archiveBtn = await screen.findByRole('button', { name: 'Archive group' });
     fireEvent.click(archiveBtn);
 
@@ -227,6 +225,7 @@ describe('GroupDetailPage', () => {
     mocks.user = { id: 'member-user-id' };
     renderPage();
     await screen.findByText('Trip to Manali');
+    fireEvent.click(screen.getByRole('button', { name: 'Group settings' }));
     expect(screen.queryByRole('button', { name: /Archive group/i })).toBeNull();
     expect(screen.getByRole('button', { name: 'Leave group' })).toBeTruthy();
   });
@@ -244,6 +243,7 @@ describe('GroupDetailPage', () => {
 
     renderPage();
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Group settings' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Leave group' }));
     expect(await screen.findByText('Leave Trip to Manali?')).toBeTruthy();
 
@@ -315,6 +315,7 @@ describe('GroupDetailPage', () => {
       '/friends/member-user-id?settle=1&amount=500.00&groupId=group-100'
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Group settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit group' }));
     const nameInput = await screen.findByLabelText(/Group name/i);
     fireEvent.change(nameInput, { target: { value: 'Trip to Spiti' } });

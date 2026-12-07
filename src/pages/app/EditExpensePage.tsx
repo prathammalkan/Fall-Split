@@ -630,6 +630,7 @@ export function EditExpensePage() {
         const receiptPath = `${user.id}/${expenseId}.${compressed.extension}`;
         const bucket = storageClient?.from('receipts');
         if (!bucket || typeof bucket.upload !== 'function') {
+          invalidateLedgerCaches(user.id);
           setError('Changes saved, but receipt storage is unavailable.');
           return;
         }
@@ -638,6 +639,7 @@ export function EditExpensePage() {
           upsert: true,
         });
         if (uploadError) {
+          invalidateLedgerCaches(user.id);
           setError('Changes saved, but receipt photo upload failed.');
           return;
         }
@@ -646,6 +648,7 @@ export function EditExpensePage() {
           p_receipt_path: receiptPath,
         });
         if (attachErr) {
+          invalidateLedgerCaches(user.id);
           setError('Changes saved, but receipt photo could not be linked.');
           return;
         }
@@ -654,6 +657,7 @@ export function EditExpensePage() {
           p_expense_id: expenseId,
         });
         if (detachErr) {
+          invalidateLedgerCaches(user.id);
           setError('Changes saved, but receipt photo could not be removed.');
           return;
         }
@@ -664,6 +668,9 @@ export function EditExpensePage() {
       }
 
       invalidateLedgerCaches(user.id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      }
       navigate(`/expenses/${expenseId}`, { replace: true });
     } catch {
       setError('Failed to save changes. The expense was not updated. Please try again.');
@@ -695,9 +702,6 @@ export function EditExpensePage() {
   const activeShareParticipants = editShares.filter((s) => s.selected);
   const editedPayersValid = !splitEdited || Boolean(computeEditedPayers(newAmount));
   const editedSharesValid = !splitEdited || Boolean(computeEditedShares(newAmount));
-  const hasOtherParticipants = splitEdited
-    ? activeShareParticipants.some((s) => s.userId !== original.creator_id)
-    : original.expense_shares.some((s) => s.user_id !== original.creator_id);
   const canSave = splitEdited
     ? amountValid && editedPayersValid && editedSharesValid
     : !isNonEqualSplit || !amountChanged;
@@ -1323,16 +1327,6 @@ export function EditExpensePage() {
               ⚠ This expense uses a "{original.split_method}" split. Open "Edit payers & split"
               above to update shares for {formatINR(newAmount)}, or restore{' '}
               {formatINR(original.amount_paise)}.
-            </p>
-          </div>
-        )}
-
-        {hasOtherParticipants && (
-          <div className="rounded-xl border border-[rgb(var(--color-pending)/0.3)] bg-[rgb(var(--color-pending)/0.08)] p-3">
-            <p className="text-xs font-medium text-[rgb(var(--color-pending))]">
-              ⚠ Approval Requirement: Saving changes will reset this expense to pending approval.
-              All other participants will need to review and re-approve their shares before it
-              affects confirmed balances.
             </p>
           </div>
         )}

@@ -1,12 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from './HomePage';
+import { clearAllCaches } from '../../lib/pageCache';
 
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
-  dbRpc: vi.fn(),
   user: { id: 'current-user-1' },
 }));
 
@@ -18,9 +18,6 @@ vi.mock('../../lib/supabase', () => ({
   supabase: {
     from: mocks.from,
     rpc: mocks.rpc,
-  },
-  db: {
-    rpc: mocks.dbRpc,
   },
 }));
 
@@ -46,9 +43,10 @@ function renderHomePage() {
   );
 }
 
-describe('HomePage Pending Actions & Balance Dashboard', () => {
+describe('HomePage Minimal Balance Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearAllCaches();
 
     mocks.rpc.mockResolvedValue({
       data: [{ other_user_id: 'friend-alice', net_paise: -35000 }],
@@ -76,24 +74,64 @@ describe('HomePage Pending Actions & Balance Dashboard', () => {
     });
   });
 
-  it('renders all caught up message in Pending Actions when no approvals or settlements are pending', async () => {
+  it('renders clean net balance and friend row without showcase clutter', async () => {
     renderHomePage();
-    expect(
-      await screen.findByText('All caught up! No pending approvals or settlements.')
-    ).toBeTruthy();
-    expect(screen.getByText('Pending Actions')).toBeTruthy();
-    expect(screen.getByText('Alice Wonder')).toBeTruthy();
+
+    expect(await screen.findByText('Alice Wonder')).toBeTruthy();
+    expect(screen.getByText('Overall balance')).toBeTruthy();
+    expect(screen.getAllByText('₹350.00').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Pending Actions')).toBeNull();
   });
 
-  it('surfaces pending actions: approvals, incoming settlements, and disputes', async () => {
+  it('shows settled state, quick actions, and sections cleanly when balances are zero', async () => {
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+    renderHomePage();
+
+    expect(await screen.findByText('All settled up')).toBeTruthy();
+    expect(screen.getByText('No unsettled friend balances')).toBeTruthy();
+    expect(screen.getByText('Create a group')).toBeTruthy();
+    expect(screen.getByText('No splits recorded yet')).toBeTruthy();
+  });
+
+  it('renders groups and recent splits summary rows when available', async () => {
     mocks.from.mockImplementation((table: string) => {
-      if (table === 'discoverable_profiles') {
+      if (table === 'group_members') {
         return createQueryBuilder([
           {
-            id: 'friend-alice',
-            username: 'alice',
-            display_name: 'Alice Wonder',
-            avatar_url: null,
+            group_id: 'group-1',
+            groups: { id: 'group-1', name: 'Goa Weekend', type: 'trip', archived_at: null },
+          },
+        ]);
+      }
+      if (table === 'expense_payers') {
+        return createQueryBuilder([
+          {
+            expense_id: 'exp-1',
+            amount_paise: 120000,
+            expenses: {
+              id: 'exp-1',
+              title: 'Beach Shack Dinner',
+              amount_paise: 120000,
+              expense_date: '2026-12-06',
+              status: 'confirmed',
+              category: 'food',
+            },
+          },
+        ]);
+      }
+      if (table === 'expense_shares') {
+        return createQueryBuilder([
+          {
+            expense_id: 'exp-1',
+            amount_paise: 40000,
+            expenses: {
+              id: 'exp-1',
+              title: 'Beach Shack Dinner',
+              amount_paise: 120000,
+              expense_date: '2026-12-06',
+              status: 'confirmed',
+              category: 'food',
+            },
           },
         ]);
       }
@@ -103,107 +141,31 @@ describe('HomePage Pending Actions & Balance Dashboard', () => {
           Promise.resolve({ count: 0, error: null }).then(resolve);
         return b;
       }
-      if (table === 'settlements') {
-        return createQueryBuilder([
-          {
-            id: 'settlement-incoming-99',
-            payer_id: 'friend-alice',
-            recipient_id: 'current-user-1',
-            amount_paise: 15000,
-            created_at: new Date().toISOString(),
-            status: 'proposed',
-            payer: { display_name: 'Alice Wonder' },
-            recipient: { display_name: 'Me' },
-          },
-        ]);
-      }
-      if (table === 'expense_approvals') {
-        return createQueryBuilder([
-          {
-            id: 'approval-1',
-            expense_id: 'expense-lunch',
-            status: 'pending',
-            created_at: new Date().toISOString(),
-            expenses: {
-              id: 'expense-lunch',
-              title: 'Team Lunch',
-              amount_paise: 80000,
-              creator_id: 'friend-alice',
-              creator: { display_name: 'Alice Wonder' },
-            },
-          },
-        ]);
-      }
-      if (table === 'expenses') {
-        let statusFilter = '';
-        const b = createQueryBuilder([]);
-        b.eq = vi.fn((col: string, val: string) => {
-          if (col === 'status') statusFilter = val;
-          return b;
-        });
-        b.then = (resolve: (v: unknown) => unknown) => {
-          if (statusFilter === 'pending_approval') {
-            return Promise.resolve({
-              data: [
-                {
-                  id: 'expense-submitted-1',
-                  title: 'Movie Night',
-                  amount_paise: 60000,
-                  created_at: new Date().toISOString(),
-                  status: 'pending_approval',
-                  approvals: [{ id: 'app-1', status: 'approved' }],
-                },
-              ],
-              error: null,
-            }).then(resolve);
-          }
-          if (statusFilter === 'disputed') {
-            return Promise.resolve({
-              data: [
-                {
-                  id: 'expense-disputed-1',
-                  title: 'Weekend Cab',
-                  amount_paise: 40000,
-                  created_at: new Date().toISOString(),
-                  status: 'disputed',
-                  approvals: [{ dispute_category: 'Wrong share', dispute_reason: 'Too high' }],
-                },
-              ],
-              error: null,
-            }).then(resolve);
-          }
-          return Promise.resolve({ data: [], error: null }).then(resolve);
-        };
-        return b;
-      }
       return createQueryBuilder([]);
     });
 
     renderHomePage();
 
-    // 1. Expense awaiting approval
-    expect(await screen.findByText('Team Lunch')).toBeTruthy();
-    expect(screen.getByText(/Awaiting your approval/i)).toBeTruthy();
+    expect(await screen.findByText('Goa Weekend')).toBeTruthy();
+    expect(screen.getByText('Beach Shack Dinner')).toBeTruthy();
+    expect(screen.getByText('₹800.00')).toBeTruthy();
+  });
 
-    // 2. Incoming settlement with quick response buttons
-    expect(screen.getByText(/Alice Wonder reported paying you ₹150\.00/i)).toBeTruthy();
-    const confirmBtn = screen.getByRole('button', { name: /Confirm Receipt/i });
-    expect(confirmBtn).toBeTruthy();
-
-    // 3. Disputed expense
-    expect(screen.getByText('Weekend Cab')).toBeTruthy();
-    expect(screen.getByText(/Issue: Wrong share/i)).toBeTruthy();
-
-    // 4. Submitted expense
-    expect(screen.getByText('Movie Night')).toBeTruthy();
-
-    // Respond to incoming settlement
-    fireEvent.click(confirmBtn);
-    await waitFor(() => {
-      expect(mocks.dbRpc).toHaveBeenCalledWith('respond_to_settlement', {
-        p_settlement_id: 'settlement-incoming-99',
-        p_action: 'confirm',
-      });
+  it('safely upgrades legacy cached snapshots missing groups and recentExpenses arrays', async () => {
+    const legacyPayload = JSON.stringify({
+      data: {
+        netPaise: -35000,
+        owedToPaise: 0,
+        owingPaise: 35000,
+        friends: [],
+      },
+      unreadCount: 0,
+      refreshedAt: Date.now(),
     });
+    localStorage.setItem('fs_cache_v1_current-user-1_home_balances', legacyPayload);
+
+    renderHomePage();
+
+    expect(await screen.findByText('Alice Wonder')).toBeTruthy();
   });
 });

@@ -647,6 +647,30 @@ export type Database = {
           settled_at?: string | null;
         };
       };
+      native_push_tokens: {
+        Row: {
+          id: string;
+          user_id: string;
+          platform: 'android' | 'ios';
+          token: string;
+          device_label: string | null;
+          last_used_at: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          platform: 'android' | 'ios';
+          token: string;
+          device_label?: string | null;
+          last_used_at?: string;
+          created_at?: string;
+        };
+        Update: {
+          device_label?: string | null;
+          last_used_at?: string;
+        };
+      };
     };
     Views: {
       discoverable_profiles: {
@@ -947,6 +971,52 @@ export type Database = {
       delete_push_subscription: {
         Args: { p_endpoint: string };
         Returns: undefined;
+      };
+      upsert_native_push_token: {
+        Args: {
+          p_platform: string;
+          p_token: string;
+          p_device_label?: string | null;
+        };
+        Returns: string;
+      };
+      delete_native_push_token: {
+        Args: {
+          p_platform: string;
+          p_token: string;
+        };
+        Returns: undefined;
+      };
+      record_instant_settlement: {
+        Args: {
+          p_other_user_id: string;
+          p_amount_paise: number;
+          p_idempotency_key: string;
+          p_direction?: 'paid' | 'received';
+          p_group_id?: string | null;
+        };
+        Returns: string;
+      };
+      get_user_group_net_balances: {
+        Args: Record<string, never>;
+        Returns: {
+          group_id: string;
+          net_paise: number;
+        }[];
+      };
+      get_counterparty_summary: {
+        Args: { p_user_id: string };
+        Returns: {
+          id: string;
+          username: string;
+          display_name: string;
+          avatar_url: string | null;
+          bio: string | null;
+          upi_id: string | null;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        }[];
       };
     };
     Enums: {

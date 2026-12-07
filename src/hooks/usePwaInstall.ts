@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { isNativePlatform } from '../lib/platform';
 
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -130,11 +131,12 @@ export function usePwaInstall(): UsePwaInstallResult {
     return choice.outcome;
   }, [deferredPrompt, dismiss]);
 
+  const nativeApp = isNativePlatform();
   return {
-    canInstall: deferredPrompt !== null && !isInstalled,
-    isIosInstallable: isIosSafari && !isInstalled,
-    isIosBrowserInstallHint: isIos && !isIosSafari && !isInstalled,
-    isInstalled,
+    canInstall: !nativeApp && deferredPrompt !== null && !isInstalled,
+    isIosInstallable: !nativeApp && isIosSafari && !isInstalled,
+    isIosBrowserInstallHint: !nativeApp && isIos && !isIosSafari && !isInstalled,
+    isInstalled: nativeApp ? true : isInstalled,
     dismissed,
     promptInstall,
     dismiss,

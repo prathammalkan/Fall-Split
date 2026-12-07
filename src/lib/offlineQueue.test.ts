@@ -631,7 +631,7 @@ describe('offlineQueue', () => {
     expect(await hasOutboxOperations()).toBe(true);
   });
 
-  it('sends itemized payloads atomically and fails legacy incomplete items visibly', async () => {
+  it('sends itemized payloads atomically and flags legacy incomplete items as conflict visibly', async () => {
     const userId = 'user-1';
     const idempotencyKey = 'itemized-operation-1';
     const expensePayload = {
@@ -677,7 +677,7 @@ describe('offlineQueue', () => {
     const summary = await syncPendingOperations(client);
     const operations = await getAllOperations();
 
-    expect(summary).toMatchObject({ synced: 1, failed: 1, conflicts: 0 });
+    expect(summary).toMatchObject({ synced: 1, failed: 0, conflicts: 1 });
     expect(summary.errors[0]?.message).toContain('missing line items');
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith('create_itemized_expense_with_records', {
@@ -692,6 +692,6 @@ describe('offlineQueue', () => {
     expect(
       operations.find((operation) => operation.idempotencyKey === 'legacy-itemized-operation')
         ?.state
-    ).toBe('failed');
+    ).toBe('conflict');
   });
 });

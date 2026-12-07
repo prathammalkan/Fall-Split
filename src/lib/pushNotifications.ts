@@ -448,7 +448,9 @@ export async function subscribeBrowserPush(
  * Unsubscribe the active browser push subscription and remove it from public.push_subscriptions.
  * Never throws; always returns a structured status object.
  */
-export async function unsubscribeBrowserPush(): Promise<PushActionResult> {
+export async function unsubscribeBrowserPush(options?: {
+  skipRemoteDelete?: boolean;
+}): Promise<PushActionResult> {
   try {
     if (!isPushSupported()) {
       return {
@@ -479,7 +481,7 @@ export async function unsubscribeBrowserPush(): Promise<PushActionResult> {
     const endpoint = subscription.endpoint;
     let backendError: string | null = null;
 
-    if (db && endpoint) {
+    if (!options?.skipRemoteDelete && db && endpoint) {
       if (typeof db.rpc === 'function') {
         const { error: deleteError } = await db.rpc('delete_push_subscription', {
           p_endpoint: endpoint,

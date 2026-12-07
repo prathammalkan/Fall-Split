@@ -9,6 +9,8 @@ describe('PWA manifest, Workbox, and mobile shell config', () => {
     expect(viteConfigSource).toContain("display_override: ['standalone', 'minimal-ui']");
     expect(viteConfigSource).toContain('shortcuts:');
     expect(viteConfigSource).toContain("url: '/expenses/new'");
+    expect(viteConfigSource).toContain("text: 'text'");
+    expect(viteConfigSource).toContain("url: 'url'");
     expect(viteConfigSource).toContain("purpose: 'maskable'");
     expect(viteConfigSource).toContain("purpose: 'any'");
   });

@@ -8,7 +8,6 @@ import {
   Check,
   X,
   Clock,
-  AlertTriangle,
   ShieldCheck,
   Copy,
   QrCode,
@@ -39,6 +38,12 @@ import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
 import { formatINR, parseINR } from '../../lib/formatINR';
 import { parseLocalDate } from '../../lib/date';
+import {
+  exportCsvDocument,
+  isUpiAppLaunchSupported,
+  launchUpiPayment,
+  triggerSuccessHaptic,
+} from '../../lib/platform';
 import type { Profile } from '../../types';
 
 const QRCode = lazy(() => import('react-qr-code'));
@@ -73,10 +78,11 @@ export function FriendDetailPage() {
   const { userId: friendId } = useParams<{ userId: string }>();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const settleGroupId = searchParams.get('groupId');
   const [friendProfile, setFriendProfile] = useState<Profile | null>(null);
   const [netPaise, setNetPaise] = useState(0);
+  const [groupNetPaise, setGroupNetPaise] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +90,6 @@ export function FriendDetailPage() {
   const [settleAmount, setSettleAmount] = useState('');
   const [settleError, setSettleError] = useState<string | null>(null);
   const [showSettle, setShowSettle] = useState(false);
-  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [showUpiQr, setShowUpiQr] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
   const [balanceLoaded, setBalanceLoaded] = useState(false);
@@ -112,11 +117,6 @@ export function FriendDetailPage() {
   const [showUnfriendConfirm, setShowUnfriendConfirm] = useState(false);
   const [unfriending, setUnfriending] = useState(false);
   const [unfriendError, setUnfriendError] = useState<string | null>(null);
-
-  const pendingExpenses = useMemo(
-    () => sharedExpenses.filter((e) => e.status === 'pending_approval' || e.status === 'disputed'),
-    [sharedExpenses]
-  );
 
   const filteredSharedExpenses = useMemo(() => {
     const q = expenseQuery.trim().toLowerCase();
@@ -154,39 +154,43 @@ export function FriendDetailPage() {
       }
       setError(null);
       try {
-        // Run profile, balances, pending settlements, and shared expenses in parallel
-        const [profileRes, balancesRes, settlementsRes, expensesRes] = await Promise.all([
-          db.rpc('get_profile_for_user', { p_user_id: friendId }),
-          supabase.rpc('get_friend_balances'),
-          supabase
-            .from('settlements')
-            .select('id, payer_id, recipient_id, amount_paise, status, created_at')
-            .or(
-              `and(payer_id.eq.${user.id},recipient_id.eq.${friendId}),and(payer_id.eq.${friendId},recipient_id.eq.${user.id})`
-            )
-            .in('status', ['proposed', 'pending'])
-            .order('created_at', { ascending: false }),
-          Promise.resolve(
+        // Run profile, balances, optional scoped group balance, settlements, and shared expenses in parallel
+        const [profileRes, counterpartyRes, balancesRes, groupBalancesRes, settlementsRes, expensesRes] =
+          await Promise.all([
+            db.rpc('get_profile_for_user', { p_user_id: friendId }),
+            Promise.resolve(db.rpc('get_counterparty_summary', { p_user_id: friendId })).catch(
+              () => ({ data: null, error: null })
+            ),
+            supabase.rpc('get_friend_balances'),
+            settleGroupId
+              ? Promise.resolve(db.rpc('get_group_balances', { p_group_id: settleGroupId })).catch(
+                  () => ({ data: null, error: null })
+                )
+              : Promise.resolve({ data: null, error: null }),
             supabase
-              .from('expenses')
-              .select(
-                `
+              .from('settlements')
+              .select('id, payer_id, recipient_id, amount_paise, status, created_at')
+              .or(
+                `and(payer_id.eq.${user.id},recipient_id.eq.${friendId}),and(payer_id.eq.${friendId},recipient_id.eq.${user.id})`
+              )
+              .in('status', ['proposed', 'pending'])
+              .order('created_at', { ascending: false }),
+            Promise.resolve(
+              supabase
+                .from('expenses')
+                .select(
+                  `
             id, title, amount_paise, expense_date, status, created_at,
             expense_payers (user_id, amount_paise),
             expense_shares (user_id, amount_paise)
           `
-              )
-              .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
-              .order('expense_date', { ascending: false })
-              .limit(scanLimit)
-          ).catch(() => ({ data: null })),
-        ]);
+                )
+                .in('status', ['active', 'confirmed', 'pending_approval', 'disputed'])
+                .order('expense_date', { ascending: false })
+                .limit(scanLimit)
+            ).catch(() => ({ data: null })),
+          ]);
 
-        const profile = profileRes.data?.[0] as Profile | undefined;
-        if (profileRes.error || !profile) {
-          if (cached.data === null) setError('User not found.');
-          return;
-        }
         if (balancesRes.error) throw balancesRes.error;
         if (settlementsRes.error) throw settlementsRes.error;
 
@@ -196,6 +200,37 @@ export function FriendDetailPage() {
         }[];
         const friendBal = balanceRows.find((b) => b.other_user_id === friendId);
         const nextNetPaise = friendBal ? Number(friendBal.net_paise) : 0;
+
+        let nextGroupNetPaise: number | null = null;
+        if (settleGroupId && Array.isArray(groupBalancesRes?.data)) {
+          const gRow = (
+            groupBalancesRes.data as Array<{ other_user_id: string; net_paise: number }>
+          ).find((b) => b.other_user_id === friendId);
+          nextGroupNetPaise = gRow ? Number(gRow.net_paise) : 0;
+        }
+
+        const primaryProf = profileRes.data?.[0] as Profile | undefined;
+        const counterpartyProf = (
+          counterpartyRes as { data?: Profile[] | null } | null
+        )?.data?.[0] as Profile | undefined;
+        let profile = primaryProf ?? counterpartyProf;
+        if (!profile && (nextNetPaise !== 0 || (nextGroupNetPaise ?? 0) !== 0)) {
+          profile = {
+            id: friendId,
+            username: 'deleted',
+            display_name: 'Deleted User',
+            avatar_url: null,
+            bio: null,
+            upi_id: null,
+            created_at: '',
+            updated_at: '',
+            deleted_at: '1',
+          };
+        }
+        if (!profile) {
+          if (cached.data === null) setError('User not found.');
+          return;
+        }
         const nextPendingSettlements = (settlementsRes.data ?? []) as PendingSettlementItem[];
 
         interface RawExpenseRow {
@@ -235,6 +270,7 @@ export function FriendDetailPage() {
 
         setFriendProfile(profile);
         setNetPaise(nextNetPaise);
+        setGroupNetPaise(nextGroupNetPaise);
         setBalanceLoaded(true);
         setPendingSettlements(nextPendingSettlements);
         setSharedExpenses(nextSharedExpenses);
@@ -255,8 +291,11 @@ export function FriendDetailPage() {
         setLoadingMoreExpenses(false);
       }
     },
-    [friendId, user]
+    [friendId, settleGroupId, user]
   );
+
+  const effectiveNetPaise =
+    settleGroupId && groupNetPaise !== null ? groupNetPaise : netPaise;
 
   useEffect(() => {
     void Promise.resolve().then(() => load(false, FRIEND_EXPENSE_SCAN_STEP));
@@ -275,13 +314,23 @@ export function FriendDetailPage() {
     if (rawAmount) {
       const parsed = Number(rawAmount);
       if (Number.isFinite(parsed) && parsed > 0) {
-        const outstandingRupees = Math.abs(netPaise) / 100;
+        const outstandingRupees = Math.abs(effectiveNetPaise) / 100;
         const bounded = outstandingRupees > 0 ? Math.min(parsed, outstandingRupees) : parsed;
         return bounded.toFixed(2);
       }
     }
-    return netPaise !== 0 ? (Math.abs(netPaise) / 100).toFixed(2) : '';
-  }, [netPaise, searchParams]);
+    return effectiveNetPaise !== 0 ? (Math.abs(effectiveNetPaise) / 100).toFixed(2) : '';
+  }, [effectiveNetPaise, searchParams]);
+
+  const closeSettleModal = useCallback(() => {
+    setShowSettle(false);
+    setSettleAmount('');
+    setSettleError(null);
+    setSettlementKey('');
+    if (searchParams.has('settle') || searchParams.has('groupId') || searchParams.has('amount')) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const openSettleSheet = useCallback(
     (prefillRupees?: string) => {
@@ -295,11 +344,16 @@ export function FriendDetailPage() {
   // Auto-open Settle Up sheet once when navigated via ?settle=1
   useEffect(() => {
     if (autoOpenedSettleRef.current) return;
-    if (balanceLoaded && netPaise < 0 && searchParams.get('settle') === '1') {
+    if (
+      balanceLoaded &&
+      effectiveNetPaise !== 0 &&
+      !friendProfile?.deleted_at &&
+      searchParams.get('settle') === '1'
+    ) {
       autoOpenedSettleRef.current = true;
       void Promise.resolve().then(() => openSettleSheet());
     }
-  }, [balanceLoaded, netPaise, searchParams, openSettleSheet]);
+  }, [balanceLoaded, effectiveNetPaise, friendProfile?.deleted_at, searchParams, openSettleSheet]);
 
   const handleCopyUpiId = async () => {
     if (!friendProfile?.upi_id) return;
@@ -310,7 +364,8 @@ export function FriendDetailPage() {
     }
   };
 
-  const handleOpenConfirm = () => {
+  const handleInstantSettle = async () => {
+    if (!user || !friendId) return;
     setSettleError(null);
     const paise = parseINR(settleAmount);
     if (!paise || paise <= 0) {
@@ -318,30 +373,13 @@ export function FriendDetailPage() {
       return;
     }
 
-    const outstanding = Math.abs(netPaise);
+    const outstanding = Math.abs(effectiveNetPaise);
     if (paise > outstanding && outstanding > 0) {
-      setSettleError(
-        `This is more than the outstanding amount (${formatINR(outstanding)}). Are you sure? Enter the correct amount to continue.`
-      );
+      setSettleError(`Amount exceeds the outstanding balance (${formatINR(outstanding)}).`);
       return;
     }
 
-    if (netPaise >= 0) {
-      setSettleError(
-        `You are not the one who owes money in this relationship. Ask ${friendProfile?.display_name ?? 'them'} to record payment instead.`
-      );
-      return;
-    }
-
-    setShowConfirmDialog(true);
-  };
-
-  const handleConfirmAndSendNotice = async () => {
-    if (!user || !friendId) return;
-    setSettleError(null);
-    const paise = parseINR(settleAmount);
-    if (!paise || paise <= 0) return;
-
+    const direction = effectiveNetPaise > 0 ? 'received' : 'paid';
     const limitResult = consumeRateLimit(
       'settlementPropose',
       RATE_LIMITS.settlementPropose,
@@ -349,7 +387,6 @@ export function FriendDetailPage() {
     );
     if (!limitResult.allowed) {
       setSettleError(formatRateLimitMessage('settlement requests', limitResult.retryAfterSeconds));
-      setShowConfirmDialog(false);
       return;
     }
 
@@ -357,36 +394,55 @@ export function FriendDetailPage() {
     try {
       const idempotencyKey = settlementKey || crypto.randomUUID();
       setSettlementKey(idempotencyKey);
-      const { error: insErr } = await db.rpc('propose_settlement', {
-        p_recipient_id: friendId,
+
+      let rpcError: unknown = null;
+      const instantRes = await db.rpc('record_instant_settlement', {
+        p_other_user_id: friendId,
         p_amount_paise: paise,
         p_idempotency_key: idempotencyKey,
+        p_direction: direction,
         ...(settleGroupId ? { p_group_id: settleGroupId } : {}),
       });
+      rpcError = instantRes.error;
 
-      if (insErr) {
+      if (
+        rpcError &&
+        direction === 'paid' &&
+        typeof rpcError === 'object' &&
+        'code' in rpcError &&
+        (rpcError as { code?: unknown }).code === 'PGRST202'
+      ) {
+        const legacyRes = await db.rpc('propose_settlement', {
+          p_recipient_id: friendId,
+          p_amount_paise: paise,
+          p_idempotency_key: idempotencyKey,
+          ...(settleGroupId ? { p_group_id: settleGroupId } : {}),
+        });
+        rpcError = legacyRes.error;
+      }
+
+      if (rpcError) {
         setSettleError(
-          toSafeErrorMessage(insErr, 'Could not create settlement. Please try again.')
+          toSafeErrorMessage(rpcError, 'Could not record settlement. Please try again.')
         );
-        setShowConfirmDialog(false);
         return;
       }
 
-      setShowConfirmDialog(false);
-      setShowSettle(false);
-      setSettleAmount('');
-      setSettlementKey('');
+      closeSettleModal();
+      void triggerSuccessHaptic();
       setReportedNotice(
-        `Payment of ${formatINR(paise)} reported to ${friendProfile?.display_name}. Awaiting their confirmation. Unconfirmed payments do not reduce your confirmed balance until accepted.`
+        `Settled ${formatINR(paise)} with ${friendProfile?.display_name ?? 'friend'}.`
       );
       invalidateLedgerCaches(user.id);
       if (settleGroupId) {
         invalidateCache(user.id, CacheKey.groupDetail(settleGroupId));
       }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      }
       await load(true, expenseScanLimit);
     } catch (err) {
-      setSettleError(toSafeErrorMessage(err, 'Could not create settlement. Please try again.'));
-      setShowConfirmDialog(false);
+      setSettleError(toSafeErrorMessage(err, 'Could not record settlement. Please try again.'));
     } finally {
       setSettling(false);
     }
@@ -525,13 +581,8 @@ export function FriendDetailPage() {
       ].join(',')
     );
     const csv = [header.join(','), ...lines].join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fall-split-${(friendProfile?.username || 'friend').replace(/[^a-z0-9_-]/gi, '')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = `fall-split-${(friendProfile?.username || 'friend').replace(/[^a-z0-9_-]/gi, '')}.csv`;
+    void exportCsvDocument(filename, csv);
   };
 
   if (loading)
@@ -547,12 +598,13 @@ export function FriendDetailPage() {
       </div>
     );
 
-  const hasValidUpi = isValidUpiId(friendProfile.upi_id);
-  const outstandingPaise = Math.abs(netPaise);
+  const isDeletedFriend = Boolean(friendProfile.deleted_at || friendProfile.username === 'deleted');
+  const hasValidUpi = !isDeletedFriend && isValidUpiId(friendProfile.upi_id);
+  const outstandingPaise = Math.abs(effectiveNetPaise);
   const halfOutstandingPaise = Math.round(outstandingPaise / 2);
   const paiseToSettle = parseINR(settleAmount) || outstandingPaise;
   const upiLink =
-    netPaise < 0 && hasValidUpi
+    !isDeletedFriend && effectiveNetPaise < 0 && hasValidUpi
       ? buildSafeUpiUrl(friendProfile.upi_id, paiseToSettle, friendProfile.display_name)
       : null;
 
@@ -573,18 +625,20 @@ export function FriendDetailPage() {
             >
               <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setUnfriendError(null);
-                setShowUnfriendConfirm(true);
-              }}
-              className="btn-ghost min-h-10 rounded-full p-2 text-[rgb(var(--color-negative))]"
-              aria-label="Remove friend"
-              title="Remove friend"
-            >
-              <UserMinus size={18} />
-            </button>
+            {!isDeletedFriend && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUnfriendError(null);
+                  setShowUnfriendConfirm(true);
+                }}
+                className="btn-ghost min-h-10 rounded-full p-2 text-[rgb(var(--color-negative))]"
+                aria-label="Remove friend"
+                title="Remove friend"
+              >
+                <UserMinus size={18} />
+              </button>
+            )}
           </div>
         }
       />
@@ -638,7 +692,7 @@ export function FriendDetailPage() {
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-primary text-sm font-semibold">Payment reported</p>
+              <p className="text-primary text-sm font-semibold">Settlement recorded</p>
               <p className="text-secondary mt-0.5 text-xs">{reportedNotice}</p>
             </div>
             <button
@@ -755,52 +809,30 @@ export function FriendDetailPage() {
           </div>
         )}
 
-        {/* Requirement F: Transparent Balance Breakdown & Ledger Status */}
-        {balanceLoaded && (pendingExpenses.length > 0 || pendingSettlements.length > 0) && (
+        {/* Transparent breakdown when legacy pending settlements exist */}
+        {balanceLoaded && pendingSettlements.length > 0 && (
           <div className="card space-y-3">
             <p className="text-muted text-xs font-semibold tracking-wider uppercase">
               In-Flight & Pending Breakdown
             </p>
             <div className="space-y-2 text-xs">
-              {pendingExpenses.length > 0 && (
-                <div className="flex items-center justify-between rounded-lg bg-[rgb(var(--color-pending)/0.06)] p-2.5">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle size={14} className="text-[rgb(var(--color-pending))]" />
-                    <div>
-                      <p className="text-primary font-medium">Expenses awaiting approval</p>
-                      <p className="text-muted text-[11px]">
-                        {pendingExpenses.length} {pendingExpenses.length === 1 ? 'item' : 'items'}{' '}
-                        not yet applied to confirmed balance
-                      </p>
-                    </div>
+              <div className="flex items-center justify-between rounded-lg bg-[rgb(var(--color-pending)/0.06)] p-2.5">
+                <div className="flex items-center gap-2">
+                  <Clock size={14} className="text-[rgb(var(--color-pending))]" />
+                  <div>
+                    <p className="text-primary font-medium">Reported settlements</p>
+                    <p className="text-muted text-[11px]">
+                      {pendingSettlements.length}{' '}
+                      {pendingSettlements.length === 1 ? 'item' : 'items'} awaiting confirmation
+                    </p>
                   </div>
-                  <span className="font-semibold text-[rgb(var(--color-pending))] tabular-nums">
-                    {formatINR(
-                      pendingExpenses.reduce((sum, item) => sum + item.user_share_paise, 0)
-                    )}
-                  </span>
                 </div>
-              )}
-
-              {pendingSettlements.length > 0 && (
-                <div className="flex items-center justify-between rounded-lg bg-[rgb(var(--color-pending)/0.06)] p-2.5">
-                  <div className="flex items-center gap-2">
-                    <Clock size={14} className="text-[rgb(var(--color-pending))]" />
-                    <div>
-                      <p className="text-primary font-medium">Reported settlements</p>
-                      <p className="text-muted text-[11px]">
-                        {pendingSettlements.length}{' '}
-                        {pendingSettlements.length === 1 ? 'item' : 'items'} awaiting confirmation
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-semibold text-[rgb(var(--color-pending))] tabular-nums">
-                    {formatINR(
-                      pendingSettlements.reduce((sum, item) => sum + item.amount_paise, 0)
-                    )}
-                  </span>
-                </div>
-              )}
+                <span className="font-semibold text-[rgb(var(--color-pending))] tabular-nums">
+                  {formatINR(
+                    pendingSettlements.reduce((sum, item) => sum + item.amount_paise, 0)
+                  )}
+                </span>
+              </div>
             </div>
             <p className="text-muted text-[11px]">
               All pending items remain separate from your official ledger until confirmed by both
@@ -810,30 +842,30 @@ export function FriendDetailPage() {
         )}
 
         {/* Actions */}
-        {balanceLoaded && netPaise !== 0 && !showSettle && (
+        {balanceLoaded && !isDeletedFriend && netPaise !== 0 && !showSettle && (
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
-              {netPaise < 0 && (
+              <button
+                type="button"
+                onClick={() => openSettleSheet()}
+                className="btn-secondary min-w-[130px] flex-1"
+              >
+                <Handshake size={16} aria-hidden="true" /> Settle up
+              </button>
+              {upiLink && isUpiAppLaunchSupported() && (
                 <button
                   type="button"
-                  onClick={() => openSettleSheet()}
-                  className="btn-secondary min-w-[130px] flex-1"
-                >
-                  <Handshake size={16} aria-hidden="true" /> Settle up
-                </button>
-              )}
-              {upiLink && (
-                <a
-                  href={upiLink}
+                  onClick={() => {
+                    launchUpiPayment(upiLink);
+                  }}
                   className="btn-primary min-w-[130px] flex-1 text-center"
-                  rel="noopener noreferrer"
                   aria-label={`Pay ${friendProfile.display_name} via UPI`}
                 >
                   <ExternalLink size={16} aria-hidden="true" /> Pay via UPI
-                </a>
+                </button>
               )}
               {netPaise > 0 && (
-                <div className="flex-1 space-y-2">
+                <div className="w-full space-y-2">
                   <div className="flex flex-col gap-2 rounded-lg border border-[rgb(var(--color-positive)/0.2)] bg-[rgb(var(--color-positive)/0.08)] p-3 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
                     <p className="text-muted text-xs">
                       Ask {friendProfile.display_name} to pay you back
@@ -876,7 +908,7 @@ export function FriendDetailPage() {
                   onClick={() => openSettleSheet((outstandingPaise / 100).toFixed(2))}
                   className="btn-secondary flex-1 py-2 text-xs"
                 >
-                  <Check size={15} aria-hidden="true" /> I&apos;ve paid
+                  <Check size={15} aria-hidden="true" /> Mark settled
                 </button>
               </div>
             )}
@@ -922,7 +954,7 @@ export function FriendDetailPage() {
                   <Link
                     key={exp.id}
                     to={`/expenses/${exp.id}`}
-                    className="list-item"
+                    className="fs-list-item"
                     role="listitem"
                   >
                     <div className="bg-tertiary flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
@@ -980,12 +1012,7 @@ export function FriendDetailPage() {
         {showSettle && (
           <SheetDialog
             title={`Settle up with ${friendProfile.display_name}`}
-            onClose={() => {
-              setShowSettle(false);
-              setSettleAmount('');
-              setSettleError(null);
-              setSettlementKey('');
-            }}
+            onClose={closeSettleModal}
           >
             <div className="p-5">
               <div className="mb-4 flex items-start justify-between gap-3">
@@ -996,12 +1023,7 @@ export function FriendDetailPage() {
                   <h2 className="text-primary mt-1 text-xl font-semibold">Settle up</h2>
                 </div>
                 <button
-                  onClick={() => {
-                    setShowSettle(false);
-                    setSettleAmount('');
-                    setSettleError(null);
-                    setSettlementKey('');
-                  }}
+                  onClick={closeSettleModal}
                   className="btn-ghost rounded-full p-1.5"
                   aria-label="Close settlement form"
                 >
@@ -1010,21 +1032,23 @@ export function FriendDetailPage() {
               </div>
 
               <p className="text-secondary mb-4 text-sm">
-                Record a payment sent to {friendProfile.display_name}. They must confirm receipt
-                before your balance updates.
+                {effectiveNetPaise > 0
+                  ? `Record a payment you received from ${friendProfile.display_name}.`
+                  : `Record a payment to ${friendProfile.display_name}.`}
               </p>
 
               {upiLink && (
-                <div className="mb-4 flex items-center justify-between gap-2 rounded-lg bg-[rgb(var(--color-pending)/0.08)] p-2.5">
+                <div className="mb-4 flex items-center justify-between gap-2 rounded-lg bg-[rgb(var(--color-bg-tertiary))] p-2.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <AlertCircle
                       size={14}
-                      className="flex-shrink-0 text-[rgb(var(--color-pending))]"
+                      className="flex-shrink-0 text-[rgb(var(--color-accent-text))]"
                       aria-hidden="true"
                     />
                     <p className="text-muted text-xs">
-                      Pay via UPI and record the amount so {friendProfile.display_name} can confirm
-                      receipt.
+                      {isUpiAppLaunchSupported()
+                        ? `Pay via UPI first, or mark settled once transferred.`
+                        : `Copy UPI ID (${friendProfile.upi_id}) and tap Settle now after paying.`}
                     </p>
                   </div>
                   <button
@@ -1033,7 +1057,7 @@ export function FriendDetailPage() {
                       setShowSettle(false);
                       setShowUpiQr(true);
                     }}
-                    className="flex-shrink-0 text-xs font-semibold text-[rgb(var(--color-accent))] hover:underline"
+                    className="flex-shrink-0 text-xs font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
                   >
                     QR
                   </button>
@@ -1088,18 +1112,19 @@ export function FriendDetailPage() {
 
               <div className="mt-4 flex gap-2">
                 <button
-                  onClick={() => {
-                    setShowSettle(false);
-                    setSettleAmount('');
-                    setSettleError(null);
-                    setSettlementKey('');
-                  }}
+                  onClick={closeSettleModal}
                   className="btn-secondary flex-1"
+                  disabled={settling}
                 >
                   Cancel
                 </button>
-                <button onClick={handleOpenConfirm} className="btn-primary flex-1">
-                  Continue
+                <button
+                  type="button"
+                  onClick={() => void handleInstantSettle()}
+                  className="btn-primary flex-1"
+                  disabled={settling}
+                >
+                  {settling ? <Spinner size={16} /> : null} Settle now
                 </button>
               </div>
             </div>
@@ -1169,14 +1194,16 @@ export function FriendDetailPage() {
                     </>
                   )}
                 </button>
-                <a
-                  href={upiLink}
-                  rel="noopener noreferrer"
-                  className="btn-secondary flex-1 text-xs"
-                >
-                  <ExternalLink size={14} aria-hidden="true" />
-                  Open UPI app
-                </a>
+                {isUpiAppLaunchSupported() && (
+                  <button
+                    type="button"
+                    onClick={() => launchUpiPayment(upiLink)}
+                    className="btn-secondary flex-1 text-xs"
+                  >
+                    <ExternalLink size={14} aria-hidden="true" />
+                    Open UPI app
+                  </button>
+                )}
               </div>
 
               <button
@@ -1190,59 +1217,6 @@ export function FriendDetailPage() {
                 <Check size={16} aria-hidden="true" />
                 I&apos;ve paid — Record {formatINR(paiseToSettle)}
               </button>
-            </div>
-          </SheetDialog>
-        )}
-
-        {/* Requirement D1: Confirmation sheet/dialog */}
-        {showConfirmDialog && (
-          <SheetDialog title="Confirm payment details" onClose={() => setShowConfirmDialog(false)}>
-            <div className="p-5">
-              <div className="mb-4">
-                <p className="text-xs font-medium tracking-[0.16em] text-[rgb(var(--color-pending))] uppercase">
-                  Step 2 of 2 • Confirmation
-                </p>
-                <h3 className="text-primary mt-1 text-lg font-bold">Confirm payment details</h3>
-              </div>
-
-              <div className="space-y-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-secondary))] p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted text-sm">Paying</span>
-                  <span className="text-primary font-semibold">{friendProfile.display_name}</span>
-                </div>
-                <div className="flex items-center justify-between border-t border-[rgb(var(--color-border))] pt-2.5">
-                  <span className="text-muted text-sm">Amount</span>
-                  <span className="text-primary text-base font-bold tabular-nums">
-                    {formatINR(paiseToSettle)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 rounded-lg bg-[rgb(var(--color-pending)/0.08)] p-3">
-                <p className="text-secondary text-xs leading-relaxed">
-                  This will notify {friendProfile.display_name} to confirm receipt. Your balance
-                  will update once they confirm.
-                </p>
-              </div>
-
-              <div className="mt-5 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmDialog(false)}
-                  disabled={settling}
-                  className="btn-secondary flex-1"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleConfirmAndSendNotice()}
-                  disabled={settling}
-                  className="btn-primary flex-1"
-                >
-                  {settling ? <Spinner size={16} /> : null} Confirm & Send Notice
-                </button>
-              </div>
             </div>
           </SheetDialog>
         )}

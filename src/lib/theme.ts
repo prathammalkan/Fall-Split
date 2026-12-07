@@ -5,6 +5,8 @@
  * and causes zero server-side requests.
  */
 
+import { syncNativeStatusBar } from './platform';
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 const STORAGE_KEY = 'fs_theme_preference';
@@ -53,6 +55,8 @@ export function applyTheme(preference: ThemePreference): void {
   if (statusBarMeta) {
     statusBarMeta.setAttribute('content', resolvedDark ? 'black-translucent' : 'default');
   }
+
+  void syncNativeStatusBar(resolvedDark);
 }
 
 export function setThemePreference(preference: ThemePreference): void {

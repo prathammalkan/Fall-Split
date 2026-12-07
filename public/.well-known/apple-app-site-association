@@ -1,0 +1,14 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["REPLACE_WITH_APPLE_TEAM_ID.com.fallsplit.app"],
+        "components": [
+          { "/": "/invite/*", "comment": "Friend and group invitations" },
+          { "/": "/auth/callback", "comment": "OAuth and email callback" },
+          { "/": "/reset-password", "comment": "Password recovery callback" }
+        ]
+      }
+    ]
+  }
+}

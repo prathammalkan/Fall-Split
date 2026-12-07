@@ -88,7 +88,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
   // Guest contacts state (non-Fall-Split friends)
   const [guestContacts, setGuestContacts] = useState<GuestContact[]>([]);
   const [guestExpenses, setGuestExpenses] = useState<GuestExpense[]>([]);
-  const [guestSectionOpen, setGuestSectionOpen] = useState(true);
+  const [guestSectionOpen, setGuestSectionOpen] = useState(false);
   const [guestError, setGuestError] = useState<string | null>(null);
   const [guestActionLoading, setGuestActionLoading] = useState<string | null>(null);
 
@@ -245,30 +245,37 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
           supabase
             .from('guest_contacts')
             .select('id, owner_id, display_name, contact_hint, created_at')
-        ).catch(() => ({ data: null, error: null })),
+        ).catch((err: unknown) => ({ data: null, error: err })),
         Promise.resolve(
           supabase
             .from('guest_expenses')
             .select(
               'id, owner_id, guest_id, title, total_paise, guest_share_paise, paid_by_owner, expense_date, settled_at, created_at'
             )
-        ).catch(() => ({ data: null, error: null })),
+        ).catch((err: unknown) => ({ data: null, error: err })),
       ]);
+
+      if (contactsRes?.error || expensesRes?.error) {
+        setGuestError('Could not load guest contacts right now.');
+      } else {
+        setGuestError(null);
+      }
 
       if (!contactsRes?.error && Array.isArray(contactsRes?.data)) {
         setGuestContacts(contactsRes.data as unknown as GuestContact[]);
+      } else if (contactsRes?.error) {
+        setGuestContacts((prev) => prev);
       } else {
         setGuestContacts([]);
       }
 
       if (!expensesRes?.error && Array.isArray(expensesRes?.data)) {
         setGuestExpenses(expensesRes.data as unknown as GuestExpense[]);
-      } else {
+      } else if (!expensesRes?.error) {
         setGuestExpenses([]);
       }
     } catch {
-      setGuestContacts([]);
-      setGuestExpenses([]);
+      setGuestError('Could not load guest contacts right now.');
     }
   }, [user]);
 
@@ -320,7 +327,8 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
             data = (rpcRes.data ?? []) as unknown as Profile[];
           }
         } else {
-          const escapedPrefix = trimmed.replace(/[\\%_]/g, '\\$&');
+          const cleanPrefix = trimmed.replace(/^@+/, '');
+          const escapedPrefix = cleanPrefix.replace(/[\\%_]/g, '\\$&');
           const res = await supabase
             .from('discoverable_profiles')
             .select('id, username, display_name, avatar_url')
@@ -456,6 +464,42 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
       setActionError('Could not update friend request. Check your connection and try again.');
     } finally {
       setRequestActionLoading(null);
+    }
+  };
+
+  const handleQuickAddGuestFromSearch = async () => {
+    const cleanQuery = searchQuery.trim().replace(/^@+/, '');
+    if (!cleanQuery) return;
+    if (typeof db?.rpc !== 'function') {
+      setGuestName(cleanQuery.slice(0, 60));
+      setAddGuestError(null);
+      setShowAddGuestModal(true);
+      return;
+    }
+    const looksLikeContactHint = /[@+\d]/.test(cleanQuery) && cleanQuery.includes('@');
+    if (looksLikeContactHint) {
+      setGuestName('');
+      setGuestHint(cleanQuery.slice(0, 100));
+      setAddGuestError(null);
+      setShowAddGuestModal(true);
+      return;
+    }
+    setAddingGuest(true);
+    setActionError(null);
+    try {
+      const { error: rpcErr } = await db.rpc('create_guest_contact', {
+        p_display_name: cleanQuery.slice(0, 60),
+        p_contact_hint: null,
+      });
+      if (rpcErr) throw rpcErr;
+      setSearchQuery('');
+      setSearchResults([]);
+      setGuestSectionOpen(true);
+      await loadGuests();
+    } catch (err) {
+      setActionError(toSafeErrorMessage(err, 'Could not add contact. Please try again.'));
+    } finally {
+      setAddingGuest(false);
     }
   };
 
@@ -689,37 +733,61 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
         {actionError && <ErrorMessage message={actionError} />}
         {loadError && <ErrorMessage message={loadError} retry={() => void load(true)} />}
 
-        {/* Search */}
-        <div className="relative mb-4">
-          <Search
-            size={16}
-            className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              setSearchQuery(nextVal);
-              if (nextVal.trim().length < 2) {
-                setSearchResults([]);
-                setSearchError(null);
-              }
-            }}
-            placeholder="Find someone by username…"
-            className="input pl-9"
-            autoComplete="off"
-            aria-label="Search users by username"
-          />
-          {searching && (
-            <div className="absolute top-1/2 right-3 -translate-y-1/2">
-              <Spinner size={16} />
-            </div>
-          )}
+        {/* Unified Splitwise-style Friend Search + Quick Actions */}
+        <div className="mb-4 space-y-2.5">
+          <div className="relative">
+            <Search
+              size={16}
+              className="text-muted absolute top-1/2 left-3 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setSearchQuery(nextVal);
+                if (nextVal.trim().length < 2) {
+                  setSearchResults([]);
+                  setSearchError(null);
+                }
+              }}
+              placeholder="Search name or @username…"
+              className="input pl-9"
+              autoComplete="off"
+              aria-label="Search users by name or username"
+            />
+            {searching && (
+              <div className="absolute top-1/2 right-3 -translate-y-1/2">
+                <Spinner size={16} />
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAddGuestError(null);
+                setShowAddGuestModal(true);
+              }}
+              className="btn-secondary min-h-9 justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
+            >
+              <UserPlus size={14} aria-hidden="true" />
+              Quick add off-app
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowInviteModal(true)}
+              className="btn-secondary min-h-9 justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
+            >
+              <Share2 size={14} aria-hidden="true" />
+              Share invite link
+            </button>
+          </div>
         </div>
 
-        {/* Search results */}
+        {/* Search results + 1-tap instant fallback */}
         {showSearch && (
           <div className="card mb-4 overflow-hidden p-0" aria-label="Search results">
             <p className="sr-only" aria-live="polite">
@@ -729,9 +797,33 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
             </p>
             {searchError && <ErrorMessage message={searchError} />}
             {searchResults.length === 0 && !searching && !searchError && (
-              <p className="text-muted p-4 text-center text-sm">
-                No users found for "{searchQuery}"
-              </p>
+              <div className="space-y-3 p-4 text-center">
+                <p className="text-secondary text-sm font-medium">
+                  No Fall Split profile matched &ldquo;{searchQuery.trim()}&rdquo;
+                </p>
+                <p className="text-muted text-xs">
+                  Add them off-app right now to split expenses immediately, or share an invite link.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={addingGuest}
+                    onClick={() => void handleQuickAddGuestFromSearch()}
+                    className="btn-primary min-h-9 px-3.5 py-1.5 text-xs"
+                  >
+                    <UserPlus size={14} aria-hidden="true" />
+                    {addingGuest ? 'Adding…' : `Add "${searchQuery.trim().slice(0, 24)}" off-app`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInviteModal(true)}
+                    className="btn-secondary min-h-9 px-3.5 py-1.5 text-xs"
+                  >
+                    <QrCode size={14} aria-hidden="true" />
+                    Invite via link
+                  </button>
+                </div>
+              </div>
             )}
             {searching && (
               <div className="flex justify-center p-4">
@@ -739,26 +831,65 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </div>
             )}
             <ul className="divide-y divide-[rgb(var(--color-border))]">
-              {searchResults.map((profile) => (
-                <li key={profile.id} className="list-item">
-                  <Avatar src={profile.avatar_url} name={profile.display_name} size={36} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-primary text-sm font-medium">{profile.display_name}</p>
-                    <p className="text-muted text-xs">@{profile.username}</p>
-                  </div>
+              {searchResults.map((profile) => {
+                const alreadyFriend = friends.some((f) => f.profile.id === profile.id);
+                const pendingReq = pending.find((p) => p.profile.id === profile.id);
+                return (
+                  <li key={profile.id} className="fs-list-item">
+                    <Avatar src={profile.avatar_url} name={profile.display_name} size={36} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-primary text-sm font-medium">{profile.display_name}</p>
+                      <p className="text-muted text-xs">@{profile.username}</p>
+                    </div>
+                    {alreadyFriend ? (
+                      <Link
+                        to={`/friends/${profile.id}`}
+                        className="chip text-xs font-semibold text-[rgb(var(--color-positive))]"
+                      >
+                        Connected
+                      </Link>
+                    ) : pendingReq ? (
+                      <span className="badge-neutral text-xs">
+                        {pendingReq.direction === 'received' ? 'Needs reply' : 'Requested'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void sendRequest(profile.id)}
+                        className="btn-primary px-3 py-1.5 text-xs"
+                        disabled={!emailVerified || requestActionLoading !== null}
+                        aria-label={`Send friend request to ${profile.display_name}`}
+                        title={!emailVerified ? 'Verify your email to send requests' : undefined}
+                      >
+                        <UserPlus size={14} aria-hidden="true" /> Add
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {searchResults.length > 0 && !searching && (
+              <div className="border-t border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg-tertiary)/0.45)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-muted text-xs">Don&apos;t see them?</span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void sendRequest(profile.id)}
-                    className="btn-primary px-3 py-1.5 text-xs"
-                    disabled={!emailVerified || requestActionLoading !== null}
-                    aria-label={`Send friend request to ${profile.display_name}`}
-                    title={!emailVerified ? 'Verify your email to send requests' : undefined}
+                    disabled={addingGuest}
+                    onClick={() => void handleQuickAddGuestFromSearch()}
+                    className="text-xs font-semibold text-[rgb(var(--color-accent-text))] hover:underline"
                   >
-                    <UserPlus size={14} aria-hidden="true" /> Add
+                    + Add off-app
                   </button>
-                </li>
-              ))}
-            </ul>
+                  <button
+                    type="button"
+                    onClick={() => setShowInviteModal(true)}
+                    className="text-secondary text-xs font-medium hover:underline"
+                  >
+                    Share invite
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -768,7 +899,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
             <p className="section-title mb-2">Pending requests</p>
             <div className="card overflow-hidden p-0" role="list">
               {pending.map((req) => (
-                <div key={req.id} className="list-item" role="listitem">
+                <div key={req.id} className="fs-list-item" role="listitem">
                   <Avatar src={req.profile.avatar_url} name={req.profile.display_name} size={36} />
                   <div className="min-w-0 flex-1">
                     <p className="text-primary text-sm font-medium">{req.profile.display_name}</p>
@@ -828,9 +959,19 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <EmptyState
             icon={Users}
             title="No friends yet"
-            description="Search for someone by username, or share your invite link for them to scan"
+            description="Search by name or @username above, add an off-app contact immediately, or share your invite link"
             action={
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setAddGuestError(null);
+                    setShowAddGuestModal(true);
+                  }}
+                >
+                  <UserPlus size={16} aria-hidden="true" /> Add off-app friend
+                </button>
                 <button className="btn-primary" onClick={() => setShowInviteModal(true)}>
                   <QrCode size={16} aria-hidden="true" /> Share invite link
                 </button>
@@ -851,7 +992,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     <Link
                       key={f.friendRequestId}
                       to={`/friends/${f.profile.id}`}
-                      className="list-item"
+                      className="fs-list-item"
                       role="listitem"
                       aria-label={`${f.profile.display_name}${f.netPaise !== 0 ? `, ${f.netPaise > 0 ? 'owes you' : 'you owe'} ${formatINR(Math.abs(f.netPaise))}` : ', settled up'}`}
                     >
@@ -907,7 +1048,7 @@ export function FriendsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setAddGuestError(null);
                   setShowAddGuestModal(true);
                 }}
-                className="btn-secondary inline-flex min-h-8 items-center gap-1 px-2.5 py-1 text-xs"
+                className="btn-secondary inline-flex min-h-8 flex-shrink-0 items-center gap-1 whitespace-nowrap px-2.5 py-1 text-xs"
               >
                 <UserPlus size={13} aria-hidden="true" />
                 Add guest

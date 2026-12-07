@@ -15,6 +15,7 @@ import {
   X,
   Wallet,
   Inbox,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/supabase';
@@ -34,6 +35,13 @@ import {
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { detectIosDevice, detectStandalonePwa } from '../../hooks/usePwaInstall';
 import { copyTextToClipboard } from '../../lib/clipboard';
+import {
+  exportTextDocument,
+  hasNativePushToken,
+  isNativePlatform,
+  registerNativePushNotifications,
+  unregisterNativePushToken,
+} from '../../lib/platform';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Avatar } from '../../components/ui/Avatar';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -93,8 +101,10 @@ export function ProfilePage() {
   const [syncingOffline, setSyncingOffline] = useState(false);
   const { isOnline, pendingCount, conflictCount, syncError, retrySync } = useOnlineStatus();
 
-  const pushSupported = isPushSupported();
+  const nativeApp = isNativePlatform();
+  const pushSupported = nativeApp ? true : isPushSupported();
   const [pushConfigured, setPushConfigured] = useState(() => {
+    if (nativeApp) return true;
     try {
       return isWebPushConfigured();
     } catch {
@@ -104,7 +114,11 @@ export function ProfilePage() {
   const [permissionState, setPermissionState] = useState<PushPermissionState>(() =>
     safeGetPermissionState()
   );
-  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(() =>
+    nativeApp ? hasNativePushToken() : false
+  );
+  const [exportingData, setExportingData] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [pushJustSubscribed, setPushJustSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
@@ -124,6 +138,17 @@ export function ProfilePage() {
       }
     });
     if (!pushSupported) return;
+    if (nativeApp) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) {
+          setPushConfigured(true);
+          setPushSubscribed(hasNativePushToken());
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     void (async () => {
       try {
         const resolvedKey = await resolveVapidPublicKey();
@@ -152,7 +177,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [pushSupported, user?.id]);
+  }, [nativeApp, pushSupported, user?.id]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -187,12 +212,96 @@ export function ProfilePage() {
     };
   }, [user?.id]);
 
+  const handleExportAccountData = async () => {
+    if (!user || exportingData) return;
+    setExportingData(true);
+    setExportFeedback(null);
+    try {
+      const [expRes, setRes, grpRes, frRes, guestRes] = await Promise.all([
+        db
+          .from('expenses')
+          .select('id, title, amount_paise, currency, split_method, expense_date, category, notes, status, group_id, created_at')
+          .order('expense_date', { ascending: false })
+          .limit(1000),
+        db
+          .from('settlements')
+          .select('id, payer_id, recipient_id, amount_paise, currency, status, group_id, confirmed_at, created_at')
+          .or(`payer_id.eq.${user.id},recipient_id.eq.${user.id}`)
+          .order('created_at', { ascending: false })
+          .limit(500),
+        db
+          .from('group_members')
+          .select('group_id, role, joined_at, groups(id, name, type, archived_at)')
+          .eq('user_id', user.id)
+          .is('removed_at', null),
+        db
+          .from('friend_requests')
+          .select('id, sender_id, receiver_id, status, created_at')
+          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`),
+        db
+          .from('guest_contacts')
+          .select('id, display_name, contact_hint, created_at')
+          .eq('owner_id', user.id),
+      ]);
+
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        account: {
+          id: user.id,
+          email: user.email,
+          profile: profile
+            ? {
+                username: profile.username,
+                display_name: profile.display_name,
+                upi_id: profile.upi_id,
+                bio: profile.bio,
+              }
+            : null,
+        },
+        notificationPreferences: notifPrefs,
+        friends: frRes.data ?? [],
+        guestContacts: guestRes.data ?? [],
+        groups: grpRes.data ?? [],
+        expenses: expRes.data ?? [],
+        settlements: setRes.data ?? [],
+      };
+
+      const today = new Date().toISOString().slice(0, 10);
+      await exportTextDocument(
+        `fall-split-data-${today}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json;charset=utf-8;'
+      );
+      setExportFeedback('Account data exported.');
+    } catch {
+      setExportFeedback('Could not export account data right now.');
+    } finally {
+      setExportingData(false);
+    }
+  };
+
   const handleTogglePush = async () => {
     if (!user || pushBusy || sendingTestPush) return;
     setPushBusy(true);
     setPushFeedback(null);
     setTestPushFeedback(null);
     try {
+      if (nativeApp) {
+        if (pushSubscribed) {
+          const res = await unregisterNativePushToken();
+          if (res.ok) {
+            setPushSubscribed(false);
+          }
+          setPushFeedback(res.message);
+        } else {
+          const res = await registerNativePushNotifications();
+          if (res.ok) {
+            setPushSubscribed(true);
+          }
+          setPushFeedback(res.message);
+        }
+        return;
+      }
       const result = pushSubscribed
         ? await unsubscribeBrowserPush()
         : await subscribeBrowserPush({ userId: user.id });
@@ -232,6 +341,7 @@ export function ProfilePage() {
   };
 
   const canSendTestPush =
+    !nativeApp &&
     pushSupported &&
     pushConfigured &&
     permissionState !== 'denied' &&
@@ -495,11 +605,11 @@ export function ProfilePage() {
           </div>
         )}
 
-        {!deletionBlocked && <PwaInstallCard variant="card" />}
+        {!deletionBlocked && !nativeApp && <PwaInstallCard variant="card" />}
 
         {!deletionBlocked && (
           <div className="card mb-4 overflow-hidden p-0">
-            <Link to="/notifications" className="list-item">
+            <Link to="/notifications" className="fs-list-item">
               <Bell size={18} className="text-muted" />
               <span className="text-primary flex-1 text-sm font-medium">Notifications</span>
               <ChevronRight size={16} className="text-muted" />
@@ -519,7 +629,9 @@ export function ProfilePage() {
                   />
                 </div>
                 <div>
-                  <p className="text-primary text-sm font-semibold">Notifications &amp; Web Push</p>
+                  <p className="text-primary text-sm font-semibold">
+                    {nativeApp ? 'Notifications & Device Push' : 'Notifications & Web Push'}
+                  </p>
                   <p className="text-muted text-xs">
                     {iosSafariHint
                       ? 'On iPhone/iPad, tap Share → Add to Home Screen first to enable background alerts'
@@ -554,7 +666,7 @@ export function ProfilePage() {
               </span>
             </div>
 
-            {pushSupported && pushConfigured && permissionState !== 'denied' && (
+            {pushSupported && (nativeApp || (pushConfigured && permissionState !== 'denied')) && (
               <div className="space-y-2">
                 <button
                   type="button"
@@ -567,9 +679,13 @@ export function ProfilePage() {
                   {pushBusy ? <Spinner size={15} /> : null}
                   {pushBusy
                     ? 'Updating push settings…'
-                    : pushSubscribed
-                      ? 'Disable push on this device'
-                      : 'Enable push on this device'}
+                    : nativeApp
+                      ? pushSubscribed
+                        ? 'Disable push on this device'
+                        : 'Enable device notifications'
+                      : pushSubscribed
+                        ? 'Disable push on this device'
+                        : 'Enable push on this device'}
                 </button>
 
                 {canSendTestPush && (
@@ -606,17 +722,19 @@ export function ProfilePage() {
                   {
                     key: 'push_enabled',
                     label: 'OS background alerts',
-                    description: 'Master switch for web push alerts when app is closed',
+                    description: nativeApp
+                      ? 'Master switch for push alerts when app is closed'
+                      : 'Master switch for web push alerts when app is closed',
                   },
                   {
                     key: 'expense_notifications',
                     label: 'Expense alerts',
-                    description: 'New expenses, edits, and dispute updates',
+                    description: 'New expenses, edits, and split updates',
                   },
                   {
                     key: 'settlement_notifications',
                     label: 'Settlement alerts',
-                    description: 'Payment proposals and confirmations',
+                    description: 'Payments and settled balances',
                   },
                   {
                     key: 'friend_notifications',
@@ -701,6 +819,33 @@ export function ProfilePage() {
             })}
           </div>
         </div>
+
+        {!deletionBlocked && user && (
+          <section className="card mb-4 space-y-2.5" aria-label="Data and Account">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-primary text-sm font-medium">Data &amp; Account</p>
+                <p className="text-muted text-xs">
+                  Download your profile, friends, expenses, and settlements as JSON
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleExportAccountData()}
+                disabled={exportingData}
+                className="btn-secondary min-h-9 flex-shrink-0 px-3 py-1.5 text-xs"
+              >
+                {exportingData ? <Spinner size={14} /> : <Download size={14} aria-hidden="true" />}
+                {exportingData ? 'Exporting…' : 'Export data'}
+              </button>
+            </div>
+            {exportFeedback && (
+              <p className="text-secondary text-xs" role="status">
+                {exportFeedback}
+              </p>
+            )}
+          </section>
+        )}
 
         <nav
           aria-label="Legal and support"
