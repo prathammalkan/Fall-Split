@@ -8,6 +8,7 @@ describe('LoadingScreen', () => {
 
     expect(screen.getByRole('status', { name: 'Loading Fall Split' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Fall Split logo' })).toBeTruthy();
+    expect(screen.getByText('Developed by Pratham Malkan')).toBeTruthy();
   });
 
   it('renders compact inline loading status', () => {

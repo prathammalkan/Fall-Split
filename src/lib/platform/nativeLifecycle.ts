@@ -56,7 +56,7 @@ export function hasNativePushToken(): boolean {
   try {
     return Boolean(
       localStorage.getItem(NATIVE_PUSH_TOKEN_KEY)?.trim() ||
-        localStorage.getItem(NATIVE_OS_ALERTS_KEY) === '1'
+      localStorage.getItem(NATIVE_OS_ALERTS_KEY) === '1'
     );
   } catch {
     return false;
@@ -96,7 +96,9 @@ export async function hideNativeSplash(): Promise<void> {
  * Starts OAuth login in Chrome Custom Tabs / ASWebAuthenticationSession (RFC 8252)
  * instead of an embedded WebView that Google blocks with `disallowed_useragent`.
  */
-export async function startNativeGoogleOAuth(redirectTo?: string): Promise<{ error: Error | null }> {
+export async function startNativeGoogleOAuth(
+  redirectTo?: string
+): Promise<{ error: Error | null }> {
   const callback = new URL(NATIVE_AUTH_CALLBACK_URL);
   if (redirectTo && redirectTo !== '/' && isSafeRedirect(redirectTo)) {
     callback.searchParams.set('redirect', redirectTo);

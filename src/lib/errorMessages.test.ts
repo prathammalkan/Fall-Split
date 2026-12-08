@@ -25,7 +25,7 @@ describe('errorMessages & financial URL sanitization', () => {
   });
 
   it('preserves explicitly allowlisted business rule messages', () => {
-    const msg = 'Cannot delete expense while a related settlement is pending confirmation';
+    const msg = 'Members with unsettled balances cannot be removed from this group.';
     expect(toSafeErrorMessage({ message: msg }, 'Fallback')).toBe(msg);
   });
 

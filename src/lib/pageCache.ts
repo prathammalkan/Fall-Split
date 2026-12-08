@@ -1,23 +1,10 @@
 /**
  * pageCache.ts — account-scoped two-tier (memory L1 + bounded localStorage L2) read cache.
- *
- * Provides stale-while-revalidate semantics for frequently-viewed data (home
- * balances, friends list, groups list, activity feed, detail pages, search)
- * so mobile PWA launches render immediately from device storage while refreshing
- * silently in the background.
- *
- * Design constraints:
- *  - Only non-secret ledger summary snapshots for primary views are hydrated
- *    to L2 localStorage (capped in size and scoped per userId).
- *  - Each cache slot is strictly keyed by userId and cleared synchronously from
- *    both L1 and L2 on sign-out or account switch via clearCacheForUser().
- *  - TTL-based expiry: fresh for 30 s, stale after 30 s (immediate UI render
- *    while a background refresh runs).
  */
 
-export const STALE_TTL_MS = 30_000; // 30 seconds
-export const SEARCH_CACHE_TTL_MS = 60_000; // 60 seconds for username prefix lookups
-export const MAX_PERSISTED_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours max L2 retention
+export const STALE_TTL_MS = 30_000;
+export const SEARCH_CACHE_TTL_MS = 60_000;
+export const MAX_PERSISTED_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES_PER_USER = 60;
 const STORAGE_PREFIX = 'fs_pc_';
 const MAX_STORAGE_BYTES = 256 * 1024;
@@ -38,7 +25,6 @@ export const CacheKey = {
   groupsList: 'groups:list',
   activityFeed: 'activity:feed',
   notifications: 'notifications:list',
-  settlementsList: 'settlements:list',
   friendDetail: (friendId: string) => `friend:${friendId}`,
   groupDetail: (groupId: string) => `group:${groupId}`,
   expenseDetail: (expenseId: string) => `expense:${expenseId}`,
@@ -51,7 +37,6 @@ const PERSISTENT_KEYS = new Set<string>([
   CacheKey.groupsList,
   CacheKey.activityFeed,
   CacheKey.notifications,
-  CacheKey.settlementsList,
 ]);
 
 const PERSISTENT_PREFIXES = ['group:'] as const;
@@ -88,7 +73,6 @@ function writePersistedMap(userId: string, map: Record<string, CacheEntry<unknow
 
     let encoded = JSON.stringify(working);
     if (encoded.length > MAX_STORAGE_BYTES) {
-      // Evict oldest prefixed detail entries (e.g. group:*) first, then primary keys if still over quota.
       const sortedForEviction = keys.sort((a, b) => {
         const aPrimary = PERSISTENT_KEYS.has(a) ? 1 : 0;
         const bPrimary = PERSISTENT_KEYS.has(b) ? 1 : 0;
@@ -111,7 +95,7 @@ function writePersistedMap(userId: string, map: Record<string, CacheEntry<unknow
       window.localStorage.setItem(`${STORAGE_PREFIX}${userId}`, encoded);
     }
   } catch {
-    // Ignore QuotaExceeded / private-mode storage restrictions
+    // Ignore storage restrictions
   }
 }
 
@@ -215,7 +199,6 @@ export function invalidateLedgerCaches(userId: string): void {
   userStore.delete(CacheKey.groupsList);
   userStore.delete(CacheKey.activityFeed);
   userStore.delete(CacheKey.notifications);
-  userStore.delete(CacheKey.settlementsList);
   for (const k of userStore.keys()) {
     if (k.startsWith('friend:') || k.startsWith('group:') || k.startsWith('expense:')) {
       userStore.delete(k);
@@ -224,7 +207,6 @@ export function invalidateLedgerCaches(userId: string): void {
   syncPersistentSubset(userId, userStore);
 }
 
-/** Call on sign-out or account switch to prevent another account from seeing prior data. */
 export function clearCacheForUser(userId: string): void {
   store.delete(userId);
   if (typeof window !== 'undefined' && window.localStorage && userId) {
@@ -236,7 +218,6 @@ export function clearCacheForUser(userId: string): void {
   }
 }
 
-/** Clear all cached entries across all users (primarily for test isolation). */
 export function clearAllCaches(): void {
   store.clear();
   if (typeof window !== 'undefined' && window.localStorage) {

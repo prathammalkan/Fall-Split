@@ -67,7 +67,11 @@ describe('20261211100000 final release hardening migration', () => {
     expect(pushFn).toContain('LIMIT 10');
 
     const expenseFn = getFunctionBlock('create_expense_with_records');
-    expect(expenseFn).toContain("pg_catalog.btrim(COALESCE(NULLIF(p_expense->>'category', 'null'), ''))");
-    expect(expenseFn).toContain("pg_catalog.btrim(COALESCE(NULLIF(p_expense->>'notes', 'null'), ''))");
+    expect(expenseFn).toContain(
+      "pg_catalog.btrim(COALESCE(NULLIF(p_expense->>'category', 'null'), ''))"
+    );
+    expect(expenseFn).toContain(
+      "pg_catalog.btrim(COALESCE(NULLIF(p_expense->>'notes', 'null'), ''))"
+    );
   });
 });

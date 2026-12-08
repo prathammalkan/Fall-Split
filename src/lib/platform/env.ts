@@ -44,7 +44,10 @@ export function isUpiAppLaunchSupported(): boolean {
 function isLocalhostUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const host = parsed.hostname
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .replace(/\.$/, '');
     return (
       host === 'localhost' ||
       host.endsWith('.localhost') ||

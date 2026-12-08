@@ -431,7 +431,7 @@ describe('service worker push and notificationclick listeners', () => {
     );
   });
 
-  it('handles pushsubscriptionchange and sync outbox events cleanly', async () => {
+  it('handles pushsubscriptionchange events cleanly without registration sync listeners', async () => {
     const postMessage = vi.fn();
     const client = {
       url: `${window.location.origin}/`,
@@ -460,18 +460,6 @@ describe('service worker push and notificationclick listeners', () => {
       type: 'PUSH_SUBSCRIPTION_CHANGED',
       subscription: { endpoint: 'https://push.example/renewed' },
     });
-
-    waitUntilPromises.length = 0;
-    const syncHandler = swMocks.listeners.get('sync');
-    syncHandler?.({
-      tag: 'fall-split-outbox-sync',
-      waitUntil: (promise: Promise<unknown>) => waitUntilPromises.push(promise),
-    });
-    await Promise.all(waitUntilPromises);
-
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'OFFLINE_SYNC_TRIGGER',
-      tag: 'fall-split-outbox-sync',
-    });
+    expect(swMocks.listeners.has('sync')).toBe(false);
   });
 });

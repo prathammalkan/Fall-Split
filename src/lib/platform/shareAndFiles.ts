@@ -67,10 +67,7 @@ export async function shareLinkOrText(params: {
       });
       return 'shared';
     } catch (error) {
-      if (
-        error instanceof Error &&
-        /cancel|abort|dismissed/i.test(error.message)
-      ) {
+      if (error instanceof Error && /cancel|abort|dismissed/i.test(error.message)) {
         return 'cancelled';
       }
       return 'unavailable';

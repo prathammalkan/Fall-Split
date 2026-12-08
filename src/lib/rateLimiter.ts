@@ -37,6 +37,10 @@ export const RATE_LIMITS = {
     maxRequests: 5,
     windowMs: 300_000,
   },
+  groupCreate: {
+    maxRequests: 8,
+    windowMs: 300_000,
+  },
   expenseCreate: {
     maxRequests: 10,
     windowMs: 60_000,

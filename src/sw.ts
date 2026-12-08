@@ -21,10 +21,6 @@ interface SwExtendableEvent extends Event {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-interface SwSyncEvent extends SwExtendableEvent {
-  readonly tag: string;
-}
-
 interface SwPushMessageData {
   text(): string;
 }
@@ -95,7 +91,6 @@ interface SwGlobal {
     type: 'pushsubscriptionchange',
     listener: (event: SwPushSubscriptionChangeEvent) => void
   ): void;
-  addEventListener(type: 'sync', listener: (event: SwSyncEvent) => void): void;
 }
 
 declare const self: SwGlobal;
@@ -105,7 +100,6 @@ const DEFAULT_BODY = 'You have a new update.';
 const DEFAULT_URL = '/notifications';
 const NOTIFICATION_ICON = '/icons/icon-192x192.png';
 const NOTIFICATION_BADGE = '/icons/icon-72x72.png';
-const OUTBOX_SYNC_TAG = 'fall-split-outbox-sync';
 const MAX_TITLE_LEN = 120;
 const MAX_BODY_LEN = 300;
 const MAX_TAG_LEN = 64;
@@ -148,9 +142,7 @@ export function resolveNotificationUrl(rawUrl: unknown): string {
   return trimmed;
 }
 
-/**
- * Parses a raw Web Push payload string into normalized, bounded notification fields.
- */
+/** Parses a raw Web Push payload string into normalized, bounded notification fields. */
 export function parsePushPayload(rawText: string | null | undefined): PushNotificationPayload {
   const fallback: PushNotificationPayload = {
     title: DEFAULT_TITLE,
@@ -366,16 +358,6 @@ async function handlePushSubscriptionChange(event: SwPushSubscriptionChangeEvent
   }
 }
 
-async function handleOutboxSync(tag: string): Promise<void> {
-  if (tag !== OUTBOX_SYNC_TAG) return;
-  const sameOriginClients = await getSameOriginWindowClients();
-  for (const client of sameOriginClients) {
-    if (typeof client.postMessage === 'function') {
-      client.postMessage({ type: 'OFFLINE_SYNC_TRIGGER', tag });
-    }
-  }
-}
-
 if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in self) {
   cleanupOutdatedCaches();
   precacheAndRoute(self.__WB_MANIFEST ?? []);
@@ -415,9 +397,5 @@ if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in se
 
   self.addEventListener('pushsubscriptionchange', (event) => {
     event.waitUntil(handlePushSubscriptionChange(event));
-  });
-
-  self.addEventListener('sync', (event) => {
-    event.waitUntil(handleOutboxSync(event.tag));
   });
 }

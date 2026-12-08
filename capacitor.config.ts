@@ -26,11 +26,14 @@ const config: CapacitorConfig = {
     },
     Keyboard: {
       resize: 'body',
-      resizeOnFullScreen: true,
+    },
+    SystemBars: {
+      insetsHandling: 'native',
+      style: 'DEFAULT',
     },
     StatusBar: {
       style: 'DARK',
-      overlaysWebView: false,
+      overlaysWebView: true,
     },
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],

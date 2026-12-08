@@ -1,4 +1,4 @@
-import { Logo } from '../brand/Logo';
+import { LogoFull } from '../brand/Logo';
 import { Spinner } from './Spinner';
 
 interface LoadingScreenProps {
@@ -20,12 +20,15 @@ export function LoadingScreen({ variant = 'intro' }: LoadingScreenProps) {
 
   return (
     <div
-      className="bg-app fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 px-4"
+      className="bg-app fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 px-4"
       role="status"
       aria-label="Loading Fall Split"
     >
-      <Logo size={40} />
-      <Spinner size={24} />
+      <LogoFull />
+      <Spinner size={22} />
+      <p className="text-muted text-[11px] font-medium tracking-wide">
+        Developed by Pratham Malkan
+      </p>
     </div>
   );
 }

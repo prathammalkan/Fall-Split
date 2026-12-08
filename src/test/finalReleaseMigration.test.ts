@@ -280,8 +280,6 @@ describe('Final release readiness migration & Edge Function contracts (202612081
       'delete_group',
       'send_friend_request',
       'unfriend',
-      'update_recurring_expense',
-      'detach_expense_receipt',
       'search_discoverable_profiles',
     ]) {
       expect(databaseTypes).toContain(`${rpcName}:`);

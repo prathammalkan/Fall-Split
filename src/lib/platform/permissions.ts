@@ -1,20 +1,14 @@
 import { registerPlugin } from '@capacitor/core';
-import { isNativePlatform } from './env';
+import { getAppPlatform, isAndroidNative, isNativePlatform } from './env';
 
-export type DevicePermissionKey = 'contacts' | 'camera' | 'notifications' | 'photos';
+export type DevicePermissionKey = 'camera' | 'notifications';
 
 export type DevicePermissionState =
-  | 'granted'
-  | 'prompt'
-  | 'prompt-with-rationale'
-  | 'denied'
-  | 'unsupported';
+  'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unsupported';
 
 export interface DevicePermissionsSnapshot {
-  contacts: DevicePermissionState;
   camera: DevicePermissionState;
   notifications: DevicePermissionState;
-  photos: DevicePermissionState;
 }
 
 export interface DevicePermissionRequestResult {
@@ -27,41 +21,36 @@ export interface DevicePermissionRequestResult {
 
 export interface PermissionCheckOutcome {
   granted: boolean;
-  denied: boolean;
-  permanentlyDenied: boolean;
+  permanentlyDenied?: boolean;
 }
 
-export type NativeReceiptPickOutcome =
-  | {
-      cancelled: true;
-      denied?: boolean;
-      permanentlyDenied?: boolean;
-      error?: string;
-    }
-  | {
-      cancelled: false;
-      file: File;
-    };
+export interface PushConfigurationStatus {
+  configured: boolean;
+}
+
+export interface NativeTestNotificationResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface NativeUpiLaunchResult {
+  launched: boolean;
+  reason?: string;
+}
 
 interface DevicePermissionsPlugin {
   checkAllPermissions(): Promise<Partial<DevicePermissionsSnapshot>>;
   requestPermission(options: { permission: DevicePermissionKey }): Promise<{
-    permission?: string;
+    permission?: DevicePermissionKey;
     state?: DevicePermissionState;
     snapshot?: Partial<DevicePermissionsSnapshot>;
   }>;
-  pickImage(): Promise<{
-    cancelled?: boolean;
-    tooLarge?: boolean;
-    base64?: string;
-    mimeType?: string;
-    fileName?: string;
-  }>;
-  isPushConfigured(): Promise<{ configured?: boolean }>;
-  createNotificationChannel(): Promise<{ ok?: boolean }>;
-  sendLocalTestNotification(): Promise<{ ok?: boolean; message?: string }>;
-  openAppSettings(): Promise<{ opened?: boolean }>;
-  openNotificationSettings(): Promise<{ opened?: boolean }>;
+  isPushConfigured(): Promise<PushConfigurationStatus>;
+  createNotificationChannel(): Promise<{ ok: boolean; channelId?: string }>;
+  sendLocalTestNotification(): Promise<NativeTestNotificationResult>;
+  launchUpi(options: { url: string }): Promise<NativeUpiLaunchResult>;
+  openAppSettings(): Promise<void>;
+  openNotificationSettings(): Promise<void>;
 }
 
 const DevicePermissions = registerPlugin<DevicePermissionsPlugin>('DevicePermissions');
@@ -72,9 +61,9 @@ function normalizeState(
 ): DevicePermissionState {
   if (
     raw === 'granted' ||
+    raw === 'denied' ||
     raw === 'prompt' ||
     raw === 'prompt-with-rationale' ||
-    raw === 'denied' ||
     raw === 'unsupported'
   ) {
     return raw;
@@ -84,85 +73,77 @@ function normalizeState(
 
 function normalizeSnapshot(raw?: Partial<DevicePermissionsSnapshot>): DevicePermissionsSnapshot {
   return {
-    contacts: normalizeState(raw?.contacts, 'prompt'),
     camera: normalizeState(raw?.camera, 'prompt'),
     notifications: normalizeState(raw?.notifications, 'prompt'),
-    photos: normalizeState(raw?.photos, 'prompt'),
   };
 }
 
 function getWebNotificationState(): DevicePermissionState {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  if (Notification.permission === 'granted') return 'granted';
-  if (Notification.permission === 'denied') return 'denied';
+  const perm = Notification.permission;
+  if (perm === 'granted' || perm === 'denied') return perm;
   return 'prompt';
 }
 
 async function getWebSnapshot(): Promise<DevicePermissionsSnapshot> {
-  const notifications = getWebNotificationState();
-  const hasContactsPicker =
-    typeof navigator !== 'undefined' &&
-    'contacts' in navigator &&
-    typeof (navigator as Navigator & { contacts?: { select?: unknown } }).contacts?.select ===
-      'function';
+  const hasMedia =
+    typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
+  let camera: DevicePermissionState = hasMedia ? 'prompt' : 'unsupported';
 
-  let camera: DevicePermissionState =
-    typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
-      ? 'prompt'
-      : 'unsupported';
-
-  if (
-    camera !== 'unsupported' &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.permissions?.query === 'function'
-  ) {
-    try {
+  try {
+    if (
+      camera !== 'unsupported' &&
+      typeof navigator !== 'undefined' &&
+      'permissions' in navigator &&
+      typeof navigator.permissions.query === 'function'
+    ) {
       const status = await navigator.permissions.query({ name: 'camera' as PermissionName });
       if (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt') {
         camera = status.state;
       }
-    } catch {
-      // Safari / WebViews may reject unsupported PermissionName queries.
     }
+  } catch {
+    // Safari and Firefox do not always support `camera` in Permissions API
   }
 
   return {
-    contacts: hasContactsPicker ? 'prompt' : 'unsupported',
     camera,
-    notifications,
-    photos: 'prompt',
+    notifications: getWebNotificationState(),
   };
 }
 
-/** Reads the current OS/browser permission state for Contacts, Camera, Notifications, and Photos. */
+/** Reads the current OS/browser permission state for Camera and Notifications. */
 export async function getDevicePermissionsSnapshot(): Promise<DevicePermissionsSnapshot> {
   if (!isNativePlatform()) {
     return getWebSnapshot();
   }
+
   try {
     const raw = await DevicePermissions.checkAllPermissions();
     return normalizeSnapshot(raw);
   } catch {
     return {
-      contacts: 'prompt',
       camera: 'prompt',
       notifications: 'prompt',
-      photos: 'prompt',
     };
   }
 }
 
-/** Triggers the OS runtime permission dialog (or Web Notification prompt) for one capability. */
+/** Requests a runtime permission on native Android/iOS or Web and returns updated states. */
 export async function requestDevicePermission(
   permission: DevicePermissionKey
 ): Promise<DevicePermissionRequestResult> {
   if (!isNativePlatform()) {
-    if (permission === 'notifications' && typeof window !== 'undefined' && 'Notification' in window) {
+    if (
+      permission === 'notifications' &&
+      typeof window !== 'undefined' &&
+      'Notification' in window
+    ) {
       try {
-        const result = await Notification.requestPermission();
-        const state: DevicePermissionState =
-          result === 'granted' ? 'granted' : result === 'denied' ? 'denied' : 'prompt';
+        const perm = await Notification.requestPermission();
         const snapshot = await getWebSnapshot();
+        const state: DevicePermissionState =
+          perm === 'granted' ? 'granted' : perm === 'denied' ? 'denied' : 'prompt';
         return {
           permission,
           state,
@@ -171,26 +152,33 @@ export async function requestDevicePermission(
           snapshot,
         };
       } catch {
-        // Ignore browser notification prompt errors and fall back to snapshot.
+        const snapshot = await getWebSnapshot();
+        return {
+          permission,
+          state: snapshot.notifications,
+          granted: snapshot.notifications === 'granted',
+          permanentlyDenied: snapshot.notifications === 'denied',
+          snapshot,
+        };
       }
     }
+
     const snapshot = await getWebSnapshot();
-    const state = snapshot[permission];
     return {
       permission,
-      state,
-      granted: state === 'granted',
-      permanentlyDenied: state === 'denied',
+      state: snapshot[permission],
+      granted: snapshot[permission] === 'granted',
+      permanentlyDenied: snapshot[permission] === 'denied',
       snapshot,
     };
   }
 
   try {
     const res = await DevicePermissions.requestPermission({ permission });
-    const snapshot = res.snapshot
+    const snapshot = res?.snapshot
       ? normalizeSnapshot(res.snapshot)
       : await getDevicePermissionsSnapshot();
-    const state = normalizeState(res.state ?? snapshot[permission], 'prompt');
+    const state = normalizeState(res?.state, snapshot[permission]);
     return {
       permission,
       state,
@@ -211,123 +199,89 @@ export async function requestDevicePermission(
   }
 }
 
-async function ensureNativePermission(permission: 'camera' | 'photos'): Promise<PermissionCheckOutcome> {
+/** Ensures native Camera runtime permission is granted or prompted before barcode scanning. */
+export async function ensureCameraPermission(): Promise<PermissionCheckOutcome> {
   if (!isNativePlatform()) {
-    return { granted: true, denied: false, permanentlyDenied: false };
+    return { granted: true };
   }
+
   const current = await getDevicePermissionsSnapshot();
-  if (current[permission] === 'granted') {
-    return { granted: true, denied: false, permanentlyDenied: false };
+  if (current.camera === 'granted') {
+    return { granted: true };
   }
-  const requested = await requestDevicePermission(permission);
+
+  const requested = await requestDevicePermission('camera');
   return {
     granted: requested.granted,
-    denied: !requested.granted,
     permanentlyDenied: requested.permanentlyDenied,
   };
 }
 
-/** Ensures native Camera runtime permission is requested before launching barcode scanning. */
-export function ensureCameraPermission(): Promise<PermissionCheckOutcome> {
-  return ensureNativePermission('camera');
-}
-
-/** Ensures native Photos/Media runtime permission is requested before picking receipt photos. */
-export function ensurePhotosPermission(): Promise<PermissionCheckOutcome> {
-  return ensureNativePermission('photos');
-}
-
-/** Requests Photos runtime permission if needed and opens native Android image picker without async user-gesture loss. */
-export async function pickNativeReceiptImage(): Promise<NativeReceiptPickOutcome> {
-  const perm = await ensurePhotosPermission();
-  if (!perm.granted) {
-    return {
-      cancelled: true,
-      denied: true,
-      permanentlyDenied: perm.permanentlyDenied,
-      error: perm.permanentlyDenied
-        ? 'Photos access is blocked. Open App Settings → Permissions → Photos and videos to attach receipts.'
-        : 'Photos permission is needed to attach receipt images.',
-    };
-  }
-  if (!isNativePlatform()) {
-    return { cancelled: true };
-  }
-  try {
-    const picked = await DevicePermissions.pickImage();
-    if (picked.tooLarge) {
-      return { cancelled: true, error: 'Image is too large (max 10 MB).' };
-    }
-    if (picked.cancelled || !picked.base64) {
-      return { cancelled: true };
-    }
-    const binary = atob(picked.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const mimeType = picked.mimeType || 'image/jpeg';
-    const fileName = picked.fileName || 'receipt.jpg';
-    return { cancelled: false, file: new File([bytes], fileName, { type: mimeType }) };
-  } catch {
-    return { cancelled: true, error: 'Could not read selected receipt photo.' };
-  }
-}
-
-/** Returns true when Firebase Cloud Messaging / APNs native configuration is present in the app binary. */
+/** Checks whether Firebase Messaging (google-services.json / APNs) is configured in native app. */
 export async function isNativePushConfigured(): Promise<boolean> {
   if (!isNativePlatform()) return false;
   try {
     const res = await DevicePermissions.isPushConfigured();
-    return Boolean(res.configured);
+    return Boolean(res?.configured);
   } catch {
-    // On iOS native (where DevicePermissions may not yet exist), APNs configuration is handled by iOS entitlements.
-    return false;
+    return getAppPlatform() === 'ios';
   }
 }
 
-/** Ensures the Android notification channel exists without calling Firebase APIs. */
+/** Creates or verifies the Android OS notification channel before showing or enabling alerts. */
 export async function ensureNativeNotificationChannel(): Promise<void> {
   if (!isNativePlatform()) return;
   try {
     await DevicePermissions.createNotificationChannel();
   } catch {
-    // Ignore on platforms without the Android channel helper.
+    // Ignore on platforms without a custom notification channel method
   }
 }
 
-/** Posts an OS-level test notification on Android when notifications permission is granted. */
-export async function triggerNativeLocalTestNotification(): Promise<{
-  ok: boolean;
-  message: string;
-}> {
+/** Posts a local Android notification on demand so users can confirm alerts work right away. */
+export async function triggerNativeLocalTestNotification(): Promise<NativeTestNotificationResult> {
   if (!isNativePlatform()) {
-    return { ok: false, message: 'Native local notifications require the mobile app.' };
+    return {
+      ok: false,
+      message: 'Local OS notification testing is available inside the installed mobile app.',
+    };
   }
   try {
-    const res = await DevicePermissions.sendLocalTestNotification();
+    return await DevicePermissions.sendLocalTestNotification();
+  } catch {
     return {
-      ok: Boolean(res.ok),
-      message:
-        res.message ||
-        (res.ok ? 'Test alert posted on this device.' : 'Could not post test alert.'),
+      ok: false,
+      message: 'Could not send a local test notification on this device.',
+    };
+  }
+}
+
+/** Launches an Android UPI app chooser and detects cleanly when zero UPI apps are installed. */
+export async function launchNativeUpiPayment(upiUrl: string): Promise<NativeUpiLaunchResult> {
+  if (!isAndroidNative()) {
+    return { launched: false, reason: 'not_android_native' };
+  }
+  try {
+    const result = await DevicePermissions.launchUpi({ url: upiUrl });
+    return {
+      launched: Boolean(result?.launched),
+      ...(result?.reason ? { reason: result.reason } : {}),
     };
   } catch {
-    return { ok: false, message: 'Could not display test alert on this device.' };
+    return { launched: false, reason: 'unavailable' };
   }
 }
 
-/** Opens the OS application or notification settings screen for this app on native devices. */
-export async function openNativeAppSettings(kind: 'app' | 'notifications' = 'app'): Promise<boolean> {
-  if (!isNativePlatform()) return false;
+/** Opens the OS application settings screen (or notification settings directly on Android). */
+export async function openNativeAppSettings(target?: 'notifications' | 'app'): Promise<void> {
+  if (!isNativePlatform()) return;
   try {
-    if (kind === 'notifications') {
+    if (target === 'notifications') {
       await DevicePermissions.openNotificationSettings();
     } else {
       await DevicePermissions.openAppSettings();
     }
-    return true;
   } catch {
-    return false;
+    // Ignore on unsupported webviews
   }
 }

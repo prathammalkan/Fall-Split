@@ -67,11 +67,11 @@ Expense groups.
 | `title`           | `text`         |                                                                            |
 | `amount_paise`    | `integer`      | **Always in paise (integer). Never rupees float.**                         |
 | `currency`        | `text`         | Default `INR`                                                              |
-| `split_method`    | `enum`         | `equal` \| `unequal` \| `percentage` \| `shares` \| `itemized` \| `manual` |
+| `split_method`    | `enum`         | `equal` \| `unequal` \| `percentage` \| `shares`                           |
 | `group_id`        | `uuid?`        | `null` for friend-to-friend                                                |
 | `creator_id`      | `uuid`         |                                                                            |
 | `expense_date`    | `date`         |                                                                            |
-| `status`          | `enum`         | `active` \| `voided` \| `deleted`                                          |
+| `status`          | `enum`         | `active` \| `confirmed` \| `deleted`                                       |
 | `idempotency_key` | `text?`        | Prevents duplicate submissions                                             |
 | `voided_at`       | `timestamptz?` |                                                                            |
 | `voided_by`       | `uuid?`        |                                                                            |
@@ -161,9 +161,8 @@ These invariants must hold at all times:
 
 1. `SUM(expense_payers.amount_paise) = expenses.amount_paise` for every active expense.
 2. `SUM(expense_shares.amount_paise) = expenses.amount_paise` for every active expense.
-3. `SUM(expense_items.total_paise) = expenses.amount_paise` for itemized expenses.
-4. All `amount_paise` values are non-negative integers.
-5. Balances are derived from ledger records — never stored independently.
+3. All `amount_paise` values are non-negative integers.
+4. Balances are derived from ledger records — never stored independently.
 
 ## Server-side Functions
 
@@ -175,14 +174,9 @@ Securely accepts a friend or group invitation token. Runs with `SECURITY DEFINER
 
 Returns net paise balances between the calling user and all their connections, computed from expense shares and confirmed settlements.
 
-### Settlement RPCs
+### Settlement RPC
 
-- `propose_settlement(p_recipient_id, p_amount_paise, p_idempotency_key)` validates the payer's current debt and rejects overpayment.
-- `respond_to_settlement(p_settlement_id, p_action)` is recipient-only and rechecks remaining debt under a per-pair transaction lock before confirmation.
-- `cancel_settlement(p_settlement_id)` is payer-only.
-
-Direct client inserts and updates to settlements are denied by RLS. Balance
-changes come only from confirmed settlement records.
+- `record_instant_settlement(p_other_user_id, p_amount_paise, p_idempotency_key, p_direction, p_group_id)` atomically validates outstanding bilateral or group balance under a per-pair advisory lock and records an instant `confirmed` settlement. Direct client inserts and updates to `settlements` remain denied by RLS.
 
 ### `get_group_balances(p_group_id UUID) → TABLE`
 
@@ -221,6 +215,7 @@ requires authentication and server-side token validation.
 | `018_atomic_itemized_expense_creation.sql`                 | Atomic itemized records and retry reconciliation                          |
 | `20261021223159_preserve_anonymized_ledger_identity.sql`   | Detach Auth identity deletion from retained pseudonymized ledger profiles |
 | `20261021225434_revoke_excessive_app_table_privileges.sql` | Remove anonymous table access and RLS-bypassing table privileges          |
+| `20261214000000_minimal_core_schema_cleanup.sql`           | Prune non-core bloat tables/columns/RPCs and align minimal core triggers  |
 
 Apply migrations only through the supported Supabase CLI workflow after
 reconciling existing migration history, verifying a recoverable backup, and

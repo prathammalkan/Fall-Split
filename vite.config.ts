@@ -61,10 +61,10 @@ export default defineConfig({
             icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
-            name: 'Activity',
-            short_name: 'Activity',
-            description: 'View recent expenses and settlements',
-            url: '/activity',
+            name: 'Groups',
+            short_name: 'Groups',
+            description: 'View shared group balances',
+            url: '/groups',
             icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }],
           },
         ],
@@ -161,6 +161,6 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['decimal.js', 'idb'],
+    include: ['decimal.js'],
   },
 });

@@ -1,123 +1,134 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ensureCameraPermission,
-  ensurePhotosPermission,
+  exportCsvDocument,
+  getConfiguredInviteOrigin,
   getDevicePermissionsSnapshot,
   isNativePushConfigured,
-  pickNativeReceiptImage,
+  isValidSafeUpiDeepLink,
+  launchUpiPaymentAsync,
+  registerNativePushNotifications,
   requestDevicePermission,
+  shareLinkOrText,
   triggerNativeLocalTestNotification,
-} from '../permissions';
-import { getConfiguredInviteOrigin } from '../env';
-import { registerNativePushNotifications, unregisterNativePushToken } from '../nativeLifecycle';
+  unregisterNativePushToken,
+} from '../index';
 
 const mocks = vi.hoisted(() => ({
   isNative: false,
-  platform: 'android' as 'android' | 'ios' | 'web',
+  platform: 'web' as 'web' | 'android' | 'ios',
   checkAllPermissions: vi.fn(),
   requestPermission: vi.fn(),
-  pickImage: vi.fn(),
   isPushConfigured: vi.fn(),
   createNotificationChannel: vi.fn(),
   sendLocalTestNotification: vi.fn(),
+  launchUpi: vi.fn(),
   openAppSettings: vi.fn(),
   openNotificationSettings: vi.fn(),
   pushRegister: vi.fn(),
   pushUnregister: vi.fn(),
-}));
-
-vi.mock('../env', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../env')>();
-  return {
-    ...actual,
-    isNativePlatform: () => mocks.isNative,
-    isAndroidNative: () => mocks.isNative && mocks.platform === 'android',
-    getAppPlatform: () => (mocks.isNative ? mocks.platform : 'web'),
-  };
-});
-
-vi.mock('@capacitor/push-notifications', () => ({
-  PushNotifications: {
-    register: mocks.pushRegister,
-    unregister: mocks.pushUnregister,
-    addListener: vi.fn(),
-    checkPermissions: vi.fn(),
-    requestPermissions: vi.fn(),
-    createChannel: vi.fn(),
-  },
+  pushAddListener: vi.fn(),
+  fsWriteFile: vi.fn(),
+  shareCall: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => mocks.isNative,
+    getPlatform: () => mocks.platform,
+  },
   registerPlugin: () => ({
     checkAllPermissions: mocks.checkAllPermissions,
     requestPermission: mocks.requestPermission,
-    pickImage: mocks.pickImage,
     isPushConfigured: mocks.isPushConfigured,
     createNotificationChannel: mocks.createNotificationChannel,
     sendLocalTestNotification: mocks.sendLocalTestNotification,
+    launchUpi: mocks.launchUpi,
     openAppSettings: mocks.openAppSettings,
     openNotificationSettings: mocks.openNotificationSettings,
   }),
 }));
 
-describe('platform permissions helper', () => {
-  afterEach(() => {
+vi.mock('@capacitor/push-notifications', () => ({
+  PushNotifications: {
+    register: mocks.pushRegister,
+    unregister: mocks.pushUnregister,
+    addListener: mocks.pushAddListener,
+  },
+}));
+
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Cache: 'CACHE' },
+  Encoding: { UTF8: 'utf8' },
+  Filesystem: {
+    writeFile: mocks.fsWriteFile,
+  },
+}));
+
+vi.mock('@capacitor/share', () => ({
+  Share: {
+    share: mocks.shareCall,
+  },
+}));
+
+vi.mock('../../supabase', () => ({
+  db: {
+    from: vi.fn(() => ({
+      delete: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })),
+      upsert: vi.fn(async () => ({ error: null })),
+    })),
+  },
+  supabase: {
+    auth: {
+      getUser: vi.fn(async () => ({ data: { user: { id: 'u1' } } })),
+    },
+  },
+}));
+
+describe('platform permissions and UPI/native helpers', () => {
+  beforeEach(() => {
     vi.clearAllMocks();
     mocks.isNative = false;
+    mocks.platform = 'web';
   });
 
-  it('allows web camera and photo flows without blocking on native plugin prompts', async () => {
-    mocks.isNative = false;
-    await expect(ensureCameraPermission()).resolves.toEqual({
-      granted: true,
-      denied: false,
-      permanentlyDenied: false,
-    });
-    await expect(ensurePhotosPermission()).resolves.toEqual({
-      granted: true,
-      denied: false,
-      permanentlyDenied: false,
-    });
-    expect(mocks.checkAllPermissions).not.toHaveBeenCalled();
+  it('returns granted without invoking native bridge on web camera checks', async () => {
+    await expect(ensureCameraPermission()).resolves.toEqual({ granted: true });
+    expect(mocks.requestPermission).not.toHaveBeenCalled();
   });
 
-  it('requests camera runtime permission on native when state is prompt', async () => {
+  it('requests camera permission on native and reports permanent denial cleanly', async () => {
     mocks.isNative = true;
+    mocks.platform = 'android';
     mocks.checkAllPermissions.mockResolvedValue({
-      contacts: 'prompt',
       camera: 'prompt',
       notifications: 'prompt',
-      photos: 'prompt',
     });
     mocks.requestPermission.mockResolvedValue({
       permission: 'camera',
-      state: 'granted',
+      state: 'denied',
       snapshot: {
-        contacts: 'prompt',
-        camera: 'granted',
+        camera: 'denied',
         notifications: 'prompt',
-        photos: 'prompt',
       },
     });
 
-    await expect(ensureCameraPermission()).resolves.toEqual({
-      granted: true,
-      denied: false,
-      permanentlyDenied: false,
+    const outcome = await ensureCameraPermission();
+    expect(outcome).toEqual({
+      granted: false,
+      permanentlyDenied: true,
     });
-    expect(mocks.requestPermission).toHaveBeenCalledWith({ permission: 'camera' });
   });
 
-  it('flags permanent denial when OS returns denied on permission request', async () => {
+  it('maps permanently denied native notification permission for Settings fallback', async () => {
     mocks.isNative = true;
+    mocks.platform = 'android';
     mocks.requestPermission.mockResolvedValue({
       permission: 'notifications',
       state: 'denied',
       snapshot: {
-        contacts: 'prompt',
-        camera: 'prompt',
+        camera: 'granted',
         notifications: 'denied',
-        photos: 'prompt',
       },
     });
 
@@ -132,40 +143,69 @@ describe('platform permissions helper', () => {
     mocks.checkAllPermissions.mockRejectedValue(new Error('bridge unavailable'));
 
     await expect(getDevicePermissionsSnapshot()).resolves.toEqual({
-      contacts: 'prompt',
       camera: 'prompt',
       notifications: 'prompt',
-      photos: 'prompt',
     });
-  });
-
-  it('opens native receipt picker after photos permission is granted and converts base64 into File', async () => {
-    mocks.isNative = true;
-    mocks.checkAllPermissions.mockResolvedValue({
-      contacts: 'granted',
-      camera: 'granted',
-      notifications: 'granted',
-      photos: 'granted',
-    });
-    mocks.pickImage.mockResolvedValue({
-      cancelled: false,
-      base64: btoa('hello-image'),
-      mimeType: 'image/png',
-      fileName: 'dinner-bill.png',
-    });
-
-    const outcome = await pickNativeReceiptImage();
-    expect(outcome.cancelled).toBe(false);
-    if (!outcome.cancelled) {
-      expect(outcome.file.name).toBe('dinner-bill.png');
-      expect(outcome.file.type).toBe('image/png');
-    }
   });
 
   it('ignores localhost VITE_APP_URL values safely in non-native dev environment check', () => {
-    expect(typeof getConfiguredInviteOrigin() === 'string' || getConfiguredInviteOrigin() === undefined).toBe(
+    expect(
+      typeof getConfiguredInviteOrigin() === 'string' || getConfiguredInviteOrigin() === undefined
+    ).toBe(true);
+  });
+
+  it('validates safe UPI deep links and handles missing Android UPI app gracefully', async () => {
+    expect(isValidSafeUpiDeepLink('upi://pay?pa=priya@okaxis&pn=Priya&am=150.00&cu=INR')).toBe(
       true
     );
+    expect(isValidSafeUpiDeepLink('javascript:alert(1)')).toBe(false);
+    expect(isValidSafeUpiDeepLink('upi://pay?pa=invalid_vpa&cu=USD')).toBe(false);
+
+    mocks.isNative = true;
+    mocks.platform = 'android';
+    mocks.launchUpi.mockResolvedValueOnce({ launched: false, reason: 'no_upi_app' });
+    await expect(
+      launchUpiPaymentAsync('upi://pay?pa=priya@okaxis&pn=Priya&am=150.00&cu=INR')
+    ).resolves.toEqual({
+      launched: false,
+      reason: 'no_upi_app',
+    });
+
+    mocks.launchUpi.mockResolvedValueOnce({ launched: true });
+    await expect(
+      launchUpiPaymentAsync('upi://pay?pa=priya@okaxis&pn=Priya&am=150.00&cu=INR')
+    ).resolves.toEqual({
+      launched: true,
+    });
+  });
+
+  it('exports CSV via Cache Filesystem + native Share sheet on Android and handles share cancellation', async () => {
+    mocks.isNative = true;
+    mocks.platform = 'android';
+    mocks.fsWriteFile.mockResolvedValue({ uri: 'file:///cache/fall-split.csv' });
+    mocks.shareCall.mockResolvedValue({});
+
+    await exportCsvDocument('fall split?.csv', 'Title,Amount\nCoffee,100.00');
+    expect(mocks.fsWriteFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: 'fall-split-.csv',
+        data: 'Title,Amount\nCoffee,100.00',
+      })
+    );
+    expect(mocks.shareCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'file:///cache/fall-split.csv',
+      })
+    );
+
+    mocks.shareCall.mockRejectedValueOnce(new Error('Share canceled by user'));
+    await expect(
+      shareLinkOrText({
+        title: 'Invite',
+        text: 'Join Fall Split',
+        url: 'https://fall-split.vercel.app/invite/abc',
+      })
+    ).resolves.toBe('cancelled');
   });
 
   it('enables Android OS notification channel cleanly without calling Firebase PushNotifications.register when google-services.json is absent', async () => {
@@ -175,10 +215,8 @@ describe('platform permissions helper', () => {
       permission: 'notifications',
       state: 'granted',
       snapshot: {
-        contacts: 'granted',
         camera: 'granted',
         notifications: 'granted',
-        photos: 'granted',
       },
     });
     mocks.isPushConfigured.mockResolvedValue({ configured: false });

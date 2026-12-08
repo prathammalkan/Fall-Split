@@ -64,7 +64,6 @@ export type Database = {
           type: 'friend' | 'group';
           creator_id: string;
           target_id: string | null;
-          target_guest_id: string | null;
           max_uses: number;
           use_count: number;
           expires_at: string | null;
@@ -77,7 +76,6 @@ export type Database = {
           type: 'friend' | 'group';
           creator_id: string;
           target_id?: string | null;
-          target_guest_id?: string | null;
           max_uses?: number;
           use_count?: number;
           expires_at?: string | null;
@@ -157,7 +155,6 @@ export type Database = {
           expense_date: string;
           category: string | null;
           notes: string | null;
-          receipt_url: string | null;
           status:
             | 'active'
             | 'voided'
@@ -185,7 +182,6 @@ export type Database = {
           expense_date?: string;
           category?: string | null;
           notes?: string | null;
-          receipt_url?: string | null;
           status?: 'active' | 'voided' | 'deleted';
           idempotency_key?: string | null;
         };
@@ -198,7 +194,6 @@ export type Database = {
           expense_date?: string;
           category?: string | null;
           notes?: string | null;
-          receipt_url?: string | null;
           status?: 'active' | 'voided' | 'deleted';
           voided_at?: string | null;
           voided_by?: string | null;
@@ -248,75 +243,6 @@ export type Database = {
           percentage?: number | null;
           updated_at?: string;
         };
-      };
-      expense_items: {
-        Row: {
-          id: string;
-          expense_id: string;
-          name: string;
-          quantity: number;
-          unit_price_paise: number;
-          total_paise: number;
-          item_type: string;
-          sort_order: number;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          expense_id: string;
-          name: string;
-          quantity?: number;
-          unit_price_paise: number;
-          total_paise: number;
-          item_type?: string;
-          sort_order?: number;
-        };
-        Update: {
-          name?: string;
-          quantity?: number;
-          unit_price_paise?: number;
-          total_paise?: number;
-          item_type?: string;
-          sort_order?: number;
-        };
-      };
-      expense_item_allocations: {
-        Row: {
-          id: string;
-          item_id: string;
-          user_id: string;
-          amount_paise: number;
-        };
-        Insert: {
-          id?: string;
-          item_id: string;
-          user_id: string;
-          amount_paise: number;
-        };
-        Update: {
-          amount_paise?: number;
-        };
-      };
-      expense_history: {
-        Row: {
-          id: string;
-          expense_id: string;
-          changed_by: string;
-          change_type: string;
-          previous_data: Json | null;
-          new_data: Json | null;
-          changed_at: string;
-        };
-        Insert: {
-          id?: string;
-          expense_id: string;
-          changed_by: string;
-          change_type: string;
-          previous_data?: Json | null;
-          new_data?: Json | null;
-          changed_at?: string;
-        };
-        Update: Record<string, never>;
       };
       expense_approvals: {
         Row: {
@@ -540,135 +466,6 @@ export type Database = {
         };
         Update: Record<string, never>;
       };
-      recurring_expenses: {
-        Row: {
-          id: string;
-          creator_id: string;
-          group_id: string | null;
-          title: string;
-          amount_paise: number;
-          category: string | null;
-          notes: string | null;
-          split_method: 'equal' | 'unequal' | 'percentage' | 'shares' | 'itemized' | 'manual';
-          payers_json: Json;
-          shares_json: Json;
-          frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
-          next_run_date: string;
-          last_run_at: string | null;
-          active: boolean;
-          created_at: string;
-          updated_at: string;
-        };
-        Insert: {
-          id?: string;
-          creator_id: string;
-          group_id?: string | null;
-          title: string;
-          amount_paise: number;
-          category?: string | null;
-          notes?: string | null;
-          split_method?: 'equal' | 'unequal' | 'percentage' | 'shares' | 'itemized' | 'manual';
-          payers_json?: Json;
-          shares_json?: Json;
-          frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
-          next_run_date: string;
-          last_run_at?: string | null;
-          active?: boolean;
-        };
-        Update: {
-          title?: string;
-          amount_paise?: number;
-          category?: string | null;
-          notes?: string | null;
-          frequency?: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
-          next_run_date?: string;
-          active?: boolean;
-          updated_at?: string;
-        };
-      };
-      expense_comments: {
-        Row: {
-          id: string;
-          expense_id: string;
-          author_id: string;
-          body: string;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          expense_id: string;
-          author_id: string;
-          body: string;
-        };
-        Update: Record<string, never>;
-      };
-      guest_contacts: {
-        Row: {
-          id: string;
-          owner_id: string;
-          display_name: string;
-          contact_hint: string | null;
-          contact_hash: string | null;
-          claimed_by: string | null;
-          claimed_at: string | null;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          owner_id: string;
-          display_name: string;
-          contact_hint?: string | null;
-          contact_hash?: string | null;
-          claimed_by?: string | null;
-          claimed_at?: string | null;
-        };
-        Update: {
-          display_name?: string;
-          contact_hint?: string | null;
-          contact_hash?: string | null;
-          claimed_by?: string | null;
-          claimed_at?: string | null;
-        };
-      };
-      guest_expenses: {
-        Row: {
-          id: string;
-          owner_id: string;
-          guest_id: string;
-          title: string;
-          total_paise: number;
-          guest_share_paise: number;
-          paid_by_owner: boolean;
-          expense_date: string;
-          group_id: string | null;
-          category: string | null;
-          notes: string | null;
-          linked_expense_id: string | null;
-          promoted_expense_id: string | null;
-          settled_at: string | null;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          owner_id: string;
-          guest_id: string;
-          title: string;
-          total_paise: number;
-          guest_share_paise: number;
-          paid_by_owner?: boolean;
-          expense_date?: string;
-          group_id?: string | null;
-          category?: string | null;
-          notes?: string | null;
-          linked_expense_id?: string | null;
-          promoted_expense_id?: string | null;
-          settled_at?: string | null;
-        };
-        Update: {
-          settled_at?: string | null;
-          promoted_expense_id?: string | null;
-        };
-      };
       native_push_tokens: {
         Row: {
           id: string;
@@ -781,10 +578,6 @@ export type Database = {
         Args: { p_expense: Json; p_payers: Json; p_shares: Json };
         Returns: string;
       };
-      create_itemized_expense_with_records: {
-        Args: { p_expense: Json; p_payers: Json; p_shares: Json; p_items: Json };
-        Returns: string;
-      };
       propose_settlement: {
         Args: {
           p_recipient_id: string;
@@ -882,92 +675,6 @@ export type Database = {
           avatar_url: string | null;
         }[];
       };
-      create_recurring_expense: {
-        Args: {
-          p_title: string;
-          p_amount_paise: number;
-          p_frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
-          p_next_run_date: string;
-          p_group_id?: string | null;
-          p_category?: string | null;
-          p_notes?: string | null;
-          p_split_method?: string;
-          p_payers?: Json;
-          p_shares?: Json;
-        };
-        Returns: string;
-      };
-      update_recurring_expense: {
-        Args: {
-          p_recurring_id: string;
-          p_title: string;
-          p_amount_paise: number;
-          p_frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
-          p_next_run_date: string;
-          p_category?: string | null;
-          p_notes?: string | null;
-        };
-        Returns: boolean;
-      };
-      process_due_recurring_expenses: {
-        Args: Record<string, never>;
-        Returns: number;
-      };
-      set_recurring_expense_active: {
-        Args: { p_id: string; p_active: boolean };
-        Returns: boolean;
-      };
-      delete_recurring_expense: {
-        Args: { p_id: string };
-        Returns: boolean;
-      };
-      add_expense_comment: {
-        Args: { p_expense_id: string; p_body: string };
-        Returns: string;
-      };
-      delete_expense_comment: {
-        Args: { p_comment_id: string };
-        Returns: boolean;
-      };
-      create_guest_contact: {
-        Args: {
-          p_display_name: string;
-          p_contact_hint?: string | null;
-          p_contact_hash?: string | null;
-        };
-        Returns: string;
-      };
-      add_guest_expense: {
-        Args: {
-          p_guest_id: string;
-          p_title: string;
-          p_total_paise: number;
-          p_guest_share_paise: number;
-          p_paid_by_owner?: boolean;
-          p_expense_date?: string;
-          p_group_id?: string | null;
-          p_category?: string | null;
-          p_notes?: string | null;
-          p_linked_expense_id?: string | null;
-        };
-        Returns: string;
-      };
-      set_my_phone_contact: {
-        Args: { p_phone: string | null };
-        Returns: boolean;
-      };
-      match_contacts_by_hash: {
-        Args: { p_hashes: string[] };
-        Returns: {
-          matched_hash: string;
-          id: string;
-          username: string;
-          display_name: string;
-          avatar_url: string | null;
-          friend_status: string;
-          pending_direction: string | null;
-        }[];
-      };
       get_suggested_friends: {
         Args: Record<string, never>;
         Returns: {
@@ -983,26 +690,9 @@ export type Database = {
         Args: {
           p_type?: 'friend' | 'group';
           p_target_id?: string | null;
-          p_target_guest_id?: string | null;
           p_force_new?: boolean;
         };
         Returns: string;
-      };
-      settle_guest_expense: {
-        Args: { p_guest_expense_id: string };
-        Returns: boolean;
-      };
-      delete_guest_contact: {
-        Args: { p_guest_id: string };
-        Returns: boolean;
-      };
-      attach_expense_receipt: {
-        Args: { p_expense_id: string; p_receipt_path: string };
-        Returns: boolean;
-      };
-      detach_expense_receipt: {
-        Args: { p_expense_id: string };
-        Returns: boolean;
       };
       send_payment_reminder: {
         Args: { p_friend_id: string; p_group_id?: string | null };
@@ -1022,10 +712,6 @@ export type Database = {
           p_shares?: Json | null;
         };
         Returns: string;
-      };
-      bulk_delete_my_expenses: {
-        Args: { p_expense_ids: string[] };
-        Returns: Json;
       };
       upsert_push_subscription: {
         Args: {

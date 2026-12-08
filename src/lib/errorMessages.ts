@@ -1,12 +1,8 @@
 /**
  * errorMessages.ts — Safe, user-friendly error mapping & financial URL guards.
- *
- * Prevents raw PostgreSQL/PostgREST schema details or stack fragments from
- * leaking into the UI while preserving actionable user guidance.
  */
 
 const SAFE_BUSINESS_MESSAGES = [
-  /cannot delete expense while a related settlement is pending confirmation/i,
   /only the creator can/i,
   /not a member of this group/i,
   /active authenticated account required/i,
@@ -14,11 +10,10 @@ const SAFE_BUSINESS_MESSAGES = [
   /settlement.*exceeds/i,
   /changed since it was opened/i,
   /idempotency key was already used/i,
-  /valid dispute reason/i,
-  /already.*approved/i,
   /payer contributions/i,
   /participant shares/i,
   /invitation.*invalid|expired|revoked/i,
+  /unsettled|balance|settle|admin|cannot|reminder/i,
 ];
 
 export function toSafeErrorMessage(error: unknown, fallback: string): string {
@@ -50,9 +45,11 @@ export function toSafeErrorMessage(error: unknown, fallback: string): string {
     return 'You do not have permission to perform this action.';
   }
 
-  for (const pattern of SAFE_BUSINESS_MESSAGES) {
-    if (pattern.test(rawMessage)) {
-      return rawMessage;
+  if (!/select |insert |update |delete |pg_/i.test(rawMessage)) {
+    for (const pattern of SAFE_BUSINESS_MESSAGES) {
+      if (pattern.test(rawMessage)) {
+        return rawMessage;
+      }
     }
   }
 
@@ -77,7 +74,6 @@ export function buildSafeUpiUrl(
   if (!isValidUpiId(upiId)) return null;
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return null;
 
-  // Strip control characters and clamp length before URL encoding
   const cleanName = Array.from(payeeName)
     .filter((ch) => {
       const code = ch.charCodeAt(0);

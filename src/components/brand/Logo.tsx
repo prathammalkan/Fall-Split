@@ -31,7 +31,7 @@ export function Logo({ size = 32, className = '', showText = false }: LogoProps)
         </svg>
       </div>
       {showText && (
-        <span className="logo-text text-[19px] tracking-[-0.025em] leading-none">
+        <span className="logo-text text-[19px] leading-none tracking-[-0.025em]">
           Fall<span className="logo-accent"> Split</span>
         </span>
       )}
