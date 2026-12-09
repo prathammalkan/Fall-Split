@@ -89,17 +89,14 @@ test.describe('unauthenticated navigation', () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 
-  test('displays intro screen with branding and developer credit on fresh load', async ({
+  test('redirects unauthenticated root cleanly to sign-in with Fall Split branding', async ({
     page,
   }) => {
     await page.goto('/');
 
-    const credit = page.getByText('Developed by Pratham Malkan');
-    await expect(credit).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Fall\s*Split/i })).toBeVisible();
-
-    // Transitions into the application after intro duration
     await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText(/Fall Split/i).first()).toBeVisible();
   });
 
   test('redirects protected routes to sign-in and renders lazy auth/legal routes cleanly', async ({
