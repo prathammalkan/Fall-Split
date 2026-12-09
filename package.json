@@ -47,7 +47,7 @@
     "@capacitor/splash-screen": "^9.0.2",
     "@capacitor/status-bar": "^9.0.2",
     "@hookform/resolvers": "^5.9.2",
-    "@supabase/supabase-js": "^2.118.0",
+    "@supabase/supabase-js": "^2.120.0",
     "date-fns": "^4.4.0",
     "decimal.js": "^10.6.0",
     "idb": "^8.0.4",
