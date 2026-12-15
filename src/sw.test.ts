@@ -230,7 +230,23 @@ describe('service worker push and notificationclick listeners', () => {
     expect(swMocks.cleanupOutdatedCaches).toHaveBeenCalledTimes(1);
     expect(swMocks.precacheAndRoute).toHaveBeenCalledWith([]);
     expect(swMocks.createHandlerBoundToURL).toHaveBeenCalledWith('/index.html');
-    expect(swMocks.registerRoute).toHaveBeenCalledTimes(1);
+    expect(swMocks.registerRoute).toHaveBeenCalledTimes(3);
+    const imgMatcher = swMocks.registerRoute.mock.calls[1]?.[0] as
+      ((ctx: { request: { destination: string }; url: URL }) => boolean) | undefined;
+    if (imgMatcher) {
+      expect(
+        imgMatcher({
+          request: { destination: 'image' },
+          url: new URL('/icons/icon-192.png', self.location.origin),
+        })
+      ).toBe(true);
+      expect(
+        imgMatcher({
+          request: { destination: 'image' },
+          url: new URL('/rest/v1/profiles', self.location.origin),
+        })
+      ).toBe(false);
+    }
     expect(swMocks.clientsClaim).toHaveBeenCalledTimes(1);
     const denylist = swMocks.capturedRoutes[0]?.options.denylist ?? [];
     expect(denylist.some((re) => re.test('/robots.txt'))).toBe(true);

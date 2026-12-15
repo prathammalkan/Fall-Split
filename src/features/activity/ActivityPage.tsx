@@ -12,6 +12,11 @@ import { buildCsvDocument } from '../../lib/csv';
 import { formatDate, getLocalDateKey } from '../../lib/date';
 import { formatINR } from '../../lib/formatINR';
 import { CacheKey, STALE_TTL_MS, readCache, writeCache } from '../../lib/pageCache';
+import {
+  getCachedOfflineMutations,
+  type QueuedCreateExpensePayload,
+  type QueuedSettlementPayload,
+} from '../../lib/offlineSyncQueue';
 import { exportCsvDocument } from '../../lib/platform';
 import { supabase } from '../../lib/supabase';
 
@@ -77,7 +82,12 @@ export function ActivityPage() {
       if (cached.data !== null && targetLimit === PAGE_SIZE) {
         setItems(cached.data);
         setLoading(false);
-        if (!cached.isStale && !forceNetwork) return;
+        if (
+          (!cached.isStale && !forceNetwork) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          return;
+        }
         setRefreshing(true);
       } else if (targetLimit === PAGE_SIZE) {
         setLoading(true);
@@ -210,14 +220,73 @@ export function ActivityPage() {
     void load();
   }, [load]);
 
+  const [queueEpoch, setQueueEpoch] = useState(0);
+  useEffect(() => {
+    const bump = () => setQueueEpoch((n) => n + 1);
+    const onLedger = () => void load(true);
+    window.addEventListener('fs:offline-queue-changed', bump);
+    window.addEventListener('fs:ledger-updated', onLedger);
+    return () => {
+      window.removeEventListener('fs:offline-queue-changed', bump);
+      window.removeEventListener('fs:ledger-updated', onLedger);
+    };
+  }, [load]);
+
   const visibleItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const mutations = user?.id ? getCachedOfflineMutations(user.id) : [];
+    const deletedIds = new Set(
+      mutations
+        .filter((m) => m.kind === 'delete_expense' && m.status !== 'failed')
+        .map((m) => (m.payload as { p_expense_id: string }).p_expense_id)
+    );
+    const pendingItems: ActivityItem[] = [];
+    for (const m of mutations) {
+      if (m.status === 'failed') continue;
+      if (m.kind === 'create_expense') {
+        const p = m.payload as QueuedCreateExpensePayload;
+        const paidByMe = p.p_payers.some((payer) => payer.userId === user?.id);
+        pendingItems.push({
+          id: m.id,
+          type: 'expense',
+          title: `${p.p_expense.title} (Queued)`,
+          amountPaise: p.p_expense.amount_paise,
+          date: p.p_expense.expense_date,
+          isPositive: paidByMe,
+          category: p.p_expense.category,
+          link: ROUTES.expenseDetail(m.id),
+        });
+      } else if (m.kind === 'record_settlement') {
+        const p = m.payload as QueuedSettlementPayload;
+        const friendName = typeof m.meta?.friendName === 'string' ? m.meta.friendName : undefined;
+        const isPayer = p.p_direction === 'paid';
+        pendingItems.push({
+          id: m.id,
+          type: 'settlement',
+          title: friendName
+            ? isPayer
+              ? `You paid ${friendName} (Queued)`
+              : `${friendName} paid you (Queued)`
+            : isPayer
+              ? 'Payment sent (Queued)'
+              : 'Payment received (Queued)',
+          amountPaise: p.p_amount_paise,
+          date: new Date(m.createdAt).toISOString(),
+          isPositive: !isPayer,
+          category: null,
+          link: ROUTES.friendDetail(p.p_other_user_id),
+        });
+      }
+    }
+
+    const merged = [...pendingItems, ...items.filter((item) => !deletedIds.has(item.id))];
+    return merged.filter((item) => {
       if (filter !== 'all' && item.type !== filter) return false;
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [filter, items, searchQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter, items, queueEpoch, searchQuery, user?.id]);
 
   const handleExportCsv = () => {
     const csv = buildCsvDocument(

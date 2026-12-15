@@ -151,6 +151,10 @@ export default function App() {
       void import('../features/groups/GroupsPage');
       void import('../features/expenses/AddExpensePage');
       void import('../features/profile/ProfilePage');
+      void import('../features/activity/ActivityPage');
+      void import('../features/friends/FriendDetailPage');
+      void import('../features/groups/GroupDetailPage');
+      void import('../features/expenses/ExpenseDetailPage');
     };
     if (typeof win.requestIdleCallback === 'function') {
       const id = win.requestIdleCallback(prefetch, { timeout: 2000 });

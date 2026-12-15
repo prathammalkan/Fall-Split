@@ -23,11 +23,17 @@ vi.mock('../auth/AuthContext', () => ({
 }));
 
 vi.mock('../../lib/pageCache', () => ({
-  CacheKey: { activityFeed: 'activity_feed' },
-  STALE_TTL_MS: 30_000,
+  CacheKey: {
+    activityFeed: 'activity_feed',
+    composerDirectory: 'composer_directory',
+    expenseDetail: (id: string) => `expense_${id}`,
+  },
+  STALE_TTL_MS: 60_000,
   readCache: () => ({ data: null, isStale: false }),
   writeCache: vi.fn(),
+  invalidateCache: vi.fn(),
   invalidateLedgerCaches: vi.fn(),
+  markLedgerCachesStale: vi.fn(),
 }));
 
 vi.mock('../../lib/platform', () => ({
@@ -407,5 +413,73 @@ describe('Expenses, split allocation, Activity feed & CSV security', () => {
       );
     });
     expect(await screen.findByText('Updated Detail')).toBeTruthy();
+  });
+
+  it('queues new expense locally on IndexedDB when device is offline without blocking UI', async () => {
+    const offlineMod = await import('../../lib/offlineSyncQueue');
+    await offlineMod.clearAllOfflineMutations();
+
+    Object.defineProperty(window.navigator, 'onLine', { value: false, configurable: true });
+
+    mocks.supabaseFrom.mockImplementation((table: string) => {
+      if (table === 'friend_requests') {
+        return {
+          select: () => ({
+            eq: () => ({
+              or: () =>
+                Promise.resolve({
+                  data: [{ sender_id: 'u-me', receiver_id: 'f-1' }],
+                  error: null,
+                }),
+            }),
+          }),
+        };
+      }
+      if (table === 'group_members') {
+        return {
+          select: () => ({
+            eq: () => ({
+              is: () => Promise.resolve({ data: [], error: null }),
+            }),
+          }),
+        };
+      }
+      if (table === 'discoverable_profiles') {
+        return {
+          select: () => ({
+            in: () =>
+              Promise.resolve({
+                data: [{ id: 'f-1', display_name: 'Priya', avatar_url: null }],
+                error: null,
+              }),
+          }),
+        };
+      }
+      return { select: () => Promise.resolve({ data: [], error: null }) };
+    });
+
+    render(
+      <MemoryRouter initialEntries={[ROUTES.newExpense]}>
+        <Routes>
+          <Route path={ROUTES.newExpense} element={<AddExpensePage />} />
+          <Route path="/expenses/:expenseId" element={<div>Queued Offline Expense View</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Amount')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '200' } });
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Offline Snacks' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save expense' }));
+
+    expect(await screen.findByText('Queued Offline Expense View')).toBeTruthy();
+    expect(mocks.dbRpc).not.toHaveBeenCalled();
+    expect(offlineMod.getCachedOfflineMutations('u-me')).toHaveLength(1);
+
+    Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+    await offlineMod.clearAllOfflineMutations();
   });
 });

@@ -10,6 +10,7 @@ import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
 import { formatINR } from '../../lib/formatINR';
 import { CacheKey, STALE_TTL_MS, readCache, writeCache } from '../../lib/pageCache';
+import { computeOfflineBalanceDeltas, getCachedOfflineMutations } from '../../lib/offlineSyncQueue';
 import { db, supabase } from '../../lib/supabase';
 import type { Group, GroupWithBalance } from '../../types';
 
@@ -33,7 +34,12 @@ export function GroupsPage() {
       if (cached.data !== null) {
         setGroups(cached.data);
         setLoading(false);
-        if (!cached.isStale && !forceNetwork) return;
+        if (
+          (!cached.isStale && !forceNetwork) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          return;
+        }
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -96,8 +102,38 @@ export function GroupsPage() {
     void load();
   }, [load]);
 
-  const activeGroups = useMemo(() => groups.filter((g) => !g.archived_at), [groups]);
-  const archivedGroups = useMemo(() => groups.filter((g) => Boolean(g.archived_at)), [groups]);
+  const [queueEpoch, setQueueEpoch] = useState(0);
+  useEffect(() => {
+    const bump = () => setQueueEpoch((n) => n + 1);
+    const onLedger = () => void load(true);
+    window.addEventListener('fs:offline-queue-changed', bump);
+    window.addEventListener('fs:ledger-updated', onLedger);
+    return () => {
+      window.removeEventListener('fs:offline-queue-changed', bump);
+      window.removeEventListener('fs:ledger-updated', onLedger);
+    };
+  }, [load]);
+
+  const overlaidGroups = useMemo(() => {
+    if (!user?.id) return groups;
+    const mutations = getCachedOfflineMutations(user.id);
+    if (mutations.length === 0) return groups;
+    const { groupDeltaById } = computeOfflineBalanceDeltas(user.id, mutations);
+    return groups.map((g) => ({
+      ...g,
+      netPaise: g.netPaise + (groupDeltaById.get(g.id) ?? 0),
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, user?.id, queueEpoch]);
+
+  const activeGroups = useMemo(
+    () => overlaidGroups.filter((g) => !g.archived_at),
+    [overlaidGroups]
+  );
+  const archivedGroups = useMemo(
+    () => overlaidGroups.filter((g) => Boolean(g.archived_at)),
+    [overlaidGroups]
+  );
 
   const visibleGroups = useMemo(() => {
     const base = tab === 'archived' ? archivedGroups : activeGroups;

@@ -23,8 +23,8 @@ Splitting group trips, roommate bills, and friend IOUs commonly suffers from flo
   * **Authentication & Onboarding:** Email/password, Magic Link, Google OAuth PKCE (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/auth/callback`), client-side rate limiting, safe redirect checks, and deactivated-account enforcement.
   * **Groups & Friends:** Multi-member groups (`/groups`, `/groups/new`, `/groups/:groupId`), friends & instant 1-tap settlement (`/friends`, `/friends/:userId`), contacts matching, QR/invite token onboarding (`/invite/:token`).
   * **Expenses & Balances:** Split composer (`/expenses/new`, `/expenses/:expenseId`, `/expenses/:expenseId/edit`) supporting equal, exact, percentage, shares, and itemized splits plus activity feed (`/activity`), alerts (`/notifications`), profile (`/profile`), and legal surfaces (`/privacy`, `/terms`, `/support`).
-* **Domain & Security Modules (`src/lib/`):** `money.ts`, `splits.ts`, `balances.ts`, `rateLimiter.ts`, `safeRedirect.ts`, `inviteUrl.ts`, `pageCache.ts`, `accountDeletion.ts`, `pushNotifications.ts`, `platform/`.
-* **Native Mobile & PWA (`android/`, `ios/`, `src/sw.ts`):** Capacitor Android & iOS native projects, deep-link navigator, native splash/status-bar sync, and Workbox `injectManifest` service worker.
+* **Domain & Security Modules (`src/lib/`):** `money.ts`, `splits.ts`, `balances.ts`, `deviceDb.ts` (IndexedDB storage), `offlineSyncQueue.ts` (offline mutation outbox), `rateLimiter.ts`, `safeRedirect.ts`, `inviteUrl.ts`, `pageCache.ts`, `accountDeletion.ts`, `pushNotifications.ts`, `platform/`.
+* **Native Mobile & PWA (`android/`, `ios/`, `src/sw.ts`):** Capacitor Android & iOS native projects (adaptive monochrome launcher icons, night-theme styles, backup rules), deep-link navigator, native splash/status-bar sync, and Workbox `injectManifest` service worker.
 * **Backend (`supabase/`):** Versioned SQL migrations, RLS policies, atomic RPCs (`create_group_with_owner`, `create_expense_with_records`), private `receipts` bucket cleanup, and Deno Edge Functions (`delete-account`, `send-web-push`).
 
 ---

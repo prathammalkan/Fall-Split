@@ -126,7 +126,12 @@ export function GroupDetailPage() {
         setGroupBalances(cached.data.groupBalances);
         setMemberBalances(cached.data.memberBalances);
         setLoading(false);
-        if (!cached.isStale && !forceNetwork) return;
+        if (
+          (!cached.isStale && !forceNetwork) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          return;
+        }
         setRefreshing(true);
       } else if (targetLimit === EXPENSE_PAGE_SIZE) {
         setLoading(true);

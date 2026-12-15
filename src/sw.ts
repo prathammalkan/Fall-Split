@@ -1,4 +1,6 @@
+import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
+import { ExpirationPlugin } from 'workbox-expiration';
 import {
   cleanupOutdatedCaches,
   createHandlerBoundToURL,
@@ -6,6 +8,7 @@ import {
 } from 'workbox-precaching';
 import type { PrecacheEntry } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
 
 export interface PushNotificationPayload {
   title: string;
@@ -372,6 +375,37 @@ if (typeof self !== 'undefined' && 'addEventListener' in self && 'clients' in se
         /^\/llms\.txt$/,
         /^\/manifest\.webmanifest$/,
         /^\/\.well-known\//,
+      ],
+    })
+  );
+
+  registerRoute(
+    ({ request, url }) =>
+      request.destination === 'image' &&
+      url.origin === self.location.origin &&
+      !url.pathname.startsWith('/rest/') &&
+      !url.pathname.startsWith('/auth/') &&
+      !url.pathname.startsWith('/functions/'),
+    new CacheFirst({
+      cacheName: 'fall-split-images-v1',
+      plugins: [
+        new CacheableResponsePlugin({ statuses: [0, 200] }),
+        new ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 30 * 24 * 60 * 60 }),
+      ],
+    })
+  );
+
+  registerRoute(
+    ({ request, url }) =>
+      (request.destination === 'style' ||
+        request.destination === 'script' ||
+        request.destination === 'font') &&
+      url.origin === self.location.origin,
+    new StaleWhileRevalidate({
+      cacheName: 'fall-split-assets-v1',
+      plugins: [
+        new CacheableResponsePlugin({ statuses: [0, 200] }),
+        new ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 14 * 24 * 60 * 60 }),
       ],
     })
   );

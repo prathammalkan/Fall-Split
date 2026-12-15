@@ -10,7 +10,13 @@ import { CATEGORIES } from '../../lib/categories';
 import { getLocalDateKey } from '../../lib/date';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { parseINR } from '../../lib/formatINR';
-import { invalidateLedgerCaches } from '../../lib/pageCache';
+import {
+  CacheKey,
+  invalidateLedgerCaches,
+  markLedgerCachesStale,
+  writeCache,
+} from '../../lib/pageCache';
+import { enqueueOfflineMutation, isOfflineNetworkError } from '../../lib/offlineSyncQueue';
 import { triggerSuccessHaptic } from '../../lib/platform';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { validateMultiplePayers } from '../../lib/splits';
@@ -166,25 +172,91 @@ export function ExpenseForm({
 
     setSubmitting(true);
     try {
+      const markStaleOfflineSafe = markLedgerCachesStale ?? invalidateLedgerCaches;
+
       if (mode === 'create') {
-        const { data: expenseId, error: rpcErr } = await db.rpc('create_expense_with_records', {
-          p_expense: {
-            title: title.trim(),
-            amount_paise: parsedPaise,
-            currency: 'INR',
-            split_method: splitState.method,
-            group_id: groupId,
+        const expenseInput = {
+          title: title.trim(),
+          amount_paise: parsedPaise,
+          currency: 'INR' as const,
+          split_method: splitState.method,
+          group_id: groupId,
+          creator_id: user.id,
+          expense_date: expenseDate,
+          category: category || null,
+          notes: notes.trim() || null,
+          idempotency_key: idempotencyKeyRef.current,
+        };
+
+        const saveCreateOffline = async () => {
+          const queued = await enqueueOfflineMutation(
+            user.id,
+            'create_expense',
+            {
+              p_expense: expenseInput,
+              p_payers: payers,
+              p_shares: shares,
+            },
+            { groupName: groups.find((g) => g.id === groupId)?.name ?? null }
+          );
+          const participantById = new Map(participants.map((p) => [p.userId, p]));
+          const detailKey = CacheKey.expenseDetail?.(queued.id) ?? `expense:${queued.id}`;
+          writeCache(user.id, detailKey, {
+            id: queued.id,
+            title: expenseInput.title,
+            amount_paise: expenseInput.amount_paise,
+            split_method: expenseInput.split_method,
+            expense_date: expenseInput.expense_date,
+            category: expenseInput.category,
+            notes: expenseInput.notes,
             creator_id: user.id,
-            expense_date: expenseDate,
-            category: category || null,
-            notes: notes.trim() || null,
-            idempotency_key: idempotencyKeyRef.current,
-          },
+            group_id: expenseInput.group_id,
+            group: groupId
+              ? { id: groupId, name: groups.find((g) => g.id === groupId)?.name ?? 'Group' }
+              : null,
+            expense_payers: payers.map((p) => ({
+              user_id: p.userId,
+              amount_paise: p.amountPaise,
+              profile: {
+                id: p.userId,
+                display_name: participantById.get(p.userId)?.displayName ?? 'Member',
+                avatar_url: participantById.get(p.userId)?.avatarUrl ?? null,
+              },
+            })),
+            expense_shares: shares.map((s) => ({
+              user_id: s.userId,
+              amount_paise: s.amountPaise,
+              percentage: s.percentage ?? null,
+              share_weight: s.shareWeight ?? null,
+              profile: {
+                id: s.userId,
+                display_name: participantById.get(s.userId)?.displayName ?? 'Member',
+                avatar_url: participantById.get(s.userId)?.avatarUrl ?? null,
+              },
+            })),
+          });
+          markStaleOfflineSafe(user.id);
+          void triggerSuccessHaptic();
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          navigate(ROUTES.expenseDetail(queued.id), { replace: true });
+        };
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await saveCreateOffline();
+          return;
+        }
+
+        const { data: expenseId, error: rpcErr } = await db.rpc('create_expense_with_records', {
+          p_expense: expenseInput,
           p_payers: payers,
           p_shares: shares,
         });
 
         if (rpcErr || !expenseId) {
+          if (isOfflineNetworkError(rpcErr)) {
+            await saveCreateOffline();
+            return;
+          }
           setError(toSafeErrorMessage(rpcErr, 'Could not save expense. Please try again.'));
           return;
         }
@@ -197,7 +269,7 @@ export function ExpenseForm({
         const expenseId = initialValues.expenseId;
         if (!expenseId || !initialValues.expectedUpdatedAt) return;
 
-        const { data: updatedId, error: rpcErr } = await db.rpc('update_expense_with_records', {
+        const updatePayload = {
           p_expense_id: expenseId,
           p_expected_updated_at: initialValues.expectedUpdatedAt,
           p_title: title.trim(),
@@ -208,9 +280,31 @@ export function ExpenseForm({
           p_split_method: splitState.method,
           p_payers: payers,
           p_shares: shares,
-        });
+        };
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await enqueueOfflineMutation(user.id, 'update_expense', updatePayload);
+          markStaleOfflineSafe(user.id);
+          void triggerSuccessHaptic();
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          navigate(ROUTES.expenseDetail(expenseId), { replace: true });
+          return;
+        }
+
+        const { data: updatedId, error: rpcErr } = await db.rpc(
+          'update_expense_with_records',
+          updatePayload
+        );
 
         if (rpcErr || updatedId !== expenseId) {
+          if (isOfflineNetworkError(rpcErr)) {
+            await enqueueOfflineMutation(user.id, 'update_expense', updatePayload);
+            markStaleOfflineSafe(user.id);
+            void triggerSuccessHaptic();
+            window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+            navigate(ROUTES.expenseDetail(expenseId), { replace: true });
+            return;
+          }
           setError(
             rpcErr?.code === '40001'
               ? 'This expense was updated elsewhere. Reload and try again.'
@@ -225,6 +319,50 @@ export function ExpenseForm({
         navigate(ROUTES.expenseDetail(expenseId), { replace: true });
       }
     } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        const markStaleOfflineSafe = markLedgerCachesStale ?? invalidateLedgerCaches;
+        if (mode === 'create') {
+          const queued = await enqueueOfflineMutation(user.id, 'create_expense', {
+            p_expense: {
+              title: title.trim(),
+              amount_paise: parsedPaise,
+              currency: 'INR' as const,
+              split_method: splitState.method,
+              group_id: groupId,
+              creator_id: user.id,
+              expense_date: expenseDate,
+              category: category || null,
+              notes: notes.trim() || null,
+              idempotency_key: idempotencyKeyRef.current,
+            },
+            p_payers: payers,
+            p_shares: shares,
+          });
+          markStaleOfflineSafe(user.id);
+          void triggerSuccessHaptic();
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          navigate(ROUTES.expenseDetail(queued.id), { replace: true });
+          return;
+        } else if (initialValues.expenseId && initialValues.expectedUpdatedAt) {
+          await enqueueOfflineMutation(user.id, 'update_expense', {
+            p_expense_id: initialValues.expenseId,
+            p_expected_updated_at: initialValues.expectedUpdatedAt,
+            p_title: title.trim(),
+            p_amount_paise: parsedPaise,
+            p_expense_date: expenseDate,
+            p_notes: notes.trim() || null,
+            p_category: category || null,
+            p_split_method: splitState.method,
+            p_payers: payers,
+            p_shares: shares,
+          });
+          markStaleOfflineSafe(user.id);
+          void triggerSuccessHaptic();
+          window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+          navigate(ROUTES.expenseDetail(initialValues.expenseId), { replace: true });
+          return;
+        }
+      }
       setError(toSafeErrorMessage(err, 'Could not save expense. Check your connection.'));
     } finally {
       setSubmitting(false);

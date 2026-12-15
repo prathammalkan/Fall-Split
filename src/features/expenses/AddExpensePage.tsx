@@ -6,6 +6,7 @@ import { ROUTES } from '../../app/routes';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Spinner } from '../../components/ui/Spinner';
 import { getLocalDateKey } from '../../lib/date';
+import { CacheKey, STALE_TTL_MS, readCache, writeCache } from '../../lib/pageCache';
 import { supabase } from '../../lib/supabase';
 import type { CoreSplitMethod, Group, Profile } from '../../types';
 import { ExpenseForm, type ExpenseFormInitialValues } from './ExpenseForm';
@@ -21,8 +22,14 @@ interface DuplicateFromState {
   participantIds?: string[];
 }
 
+interface ComposerDirectorySnapshot {
+  groups: Group[];
+  friends: SplitParticipant[];
+  groupMembersMap: Record<string, SplitParticipant[]>;
+}
+
 /**
- * Loads active friends & groups, resolves prefill hints, and renders ExpenseForm in create mode.
+ * Loads active friends & groups (instant local cache first, SWR refresh online), resolves prefill hints, and renders ExpenseForm.
  */
 export function AddExpensePage() {
   const { user } = useAuth();
@@ -44,8 +51,20 @@ export function AddExpensePage() {
     if (!user) return;
     let active = true;
 
+    const dirKey = CacheKey.composerDirectory ?? 'composer:directory';
+    const cached = readCache<ComposerDirectorySnapshot>(user.id, dirKey, STALE_TTL_MS);
+    if (cached.data) {
+      setGroups(cached.data.groups);
+      setFriends(cached.data.friends);
+      setGroupMembersMap(cached.data.groupMembersMap);
+      setLoading(false);
+      if (!cached.isStale || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        return;
+      }
+    }
+
     const loadParticipants = async () => {
-      setLoading(true);
+      if (!cached.data) setLoading(true);
       setError(null);
       try {
         const [reqRes, groupMembershipsRes] = await Promise.all([
@@ -134,11 +153,18 @@ export function AddExpensePage() {
           nextGroupMembersMap[row.group_id] = bucket;
         }
 
-        setGroups(activeGroups.sort((a, b) => a.name.localeCompare(b.name)));
+        const sortedGroups = activeGroups.sort((a, b) => a.name.localeCompare(b.name));
+        setGroups(sortedGroups);
         setFriends(loadedFriends);
         setGroupMembersMap(nextGroupMembersMap);
+        writeCache<ComposerDirectorySnapshot>(user.id, dirKey, {
+          groups: sortedGroups,
+          friends: loadedFriends,
+          groupMembersMap: nextGroupMembersMap,
+        });
       } catch {
-        if (active) setError('Could not load friends and groups. Please try again.');
+        if (active && !cached.data)
+          setError('Could not load friends and groups. Please try again.');
       } finally {
         if (active) setLoading(false);
       }

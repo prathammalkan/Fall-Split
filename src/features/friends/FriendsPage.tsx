@@ -18,6 +18,7 @@ import {
   readCache,
   writeCache,
 } from '../../lib/pageCache';
+import { computeOfflineBalanceDeltas, getCachedOfflineMutations } from '../../lib/offlineSyncQueue';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { db, supabase } from '../../lib/supabase';
 import type { FriendBalanceItem, Profile, SuggestedFriendProfile } from '../../types';
@@ -84,7 +85,12 @@ export function FriendsPage() {
         setFriends(cached.data.friends);
         setPending(cached.data.pending);
         setLoading(false);
-        if (!cached.isStale && !forceNetwork) return;
+        if (
+          (!cached.isStale && !forceNetwork) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          return;
+        }
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -179,6 +185,30 @@ export function FriendsPage() {
   useEffect(() => {
     void loadFriends();
   }, [loadFriends]);
+
+  const [queueEpoch, setQueueEpoch] = useState(0);
+  useEffect(() => {
+    const bump = () => setQueueEpoch((n) => n + 1);
+    const onLedger = () => void loadFriends(true);
+    window.addEventListener('fs:offline-queue-changed', bump);
+    window.addEventListener('fs:ledger-updated', onLedger);
+    return () => {
+      window.removeEventListener('fs:offline-queue-changed', bump);
+      window.removeEventListener('fs:ledger-updated', onLedger);
+    };
+  }, [loadFriends]);
+
+  const displayedFriends = useMemo(() => {
+    if (!user?.id) return friends;
+    const mutations = getCachedOfflineMutations(user.id);
+    if (mutations.length === 0) return friends;
+    const { friendDeltaById } = computeOfflineBalanceDeltas(user.id, mutations);
+    return friends.map((f) => ({
+      ...f,
+      netPaise: f.netPaise + (friendDeltaById.get(f.profile.id) ?? 0),
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [friends, user?.id, queueEpoch]);
 
   const runSearch = useCallback(
     async (query: string) => {
@@ -538,7 +568,7 @@ export function FriendsPage() {
         {/* Friends list */}
         <section aria-labelledby="friends-list-heading">
           <h2 id="friends-list-heading" className="section-label">
-            Your Friends{friends.length > 0 ? ` (${friends.length})` : ''}
+            Your Friends{displayedFriends.length > 0 ? ` (${displayedFriends.length})` : ''}
           </h2>
           {loading ? (
             <div className="flex justify-center py-12">
@@ -546,7 +576,7 @@ export function FriendsPage() {
             </div>
           ) : loadError ? (
             <ErrorMessage message={loadError} retry={() => void loadFriends(true)} />
-          ) : friends.length === 0 ? (
+          ) : displayedFriends.length === 0 ? (
             <EmptyState
               icon={Users}
               title="No friends connected yet"
@@ -560,7 +590,7 @@ export function FriendsPage() {
             />
           ) : (
             <div className="card-grouped divide-y divide-[rgb(var(--color-border)/0.7)]">
-              {friends.map((item) => (
+              {displayedFriends.map((item) => (
                 <Link
                   key={item.profile.id}
                   to={ROUTES.friendDetail(item.profile.id)}

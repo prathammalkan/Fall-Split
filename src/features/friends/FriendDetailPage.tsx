@@ -30,9 +30,17 @@ import {
   STALE_TTL_MS,
   invalidateCache,
   invalidateLedgerCaches,
+  markLedgerCachesStale,
   readCache,
   writeCache,
 } from '../../lib/pageCache';
+import {
+  computeOfflineBalanceDeltas,
+  enqueueOfflineMutation,
+  getCachedOfflineMutations,
+  isOfflineNetworkError,
+  type QueuedCreateExpensePayload,
+} from '../../lib/offlineSyncQueue';
 import { exportCsvDocument, triggerSuccessHaptic } from '../../lib/platform';
 import { consumeRateLimit, formatRateLimitMessage, RATE_LIMITS } from '../../lib/rateLimiter';
 import { db, supabase } from '../../lib/supabase';
@@ -110,9 +118,15 @@ export function FriendDetailPage() {
       if (cached.data !== null && targetLimit === EXPENSE_PAGE_SIZE) {
         setFriendProfile(cached.data.friendProfile);
         setNetPaise(cached.data.netPaise);
+        setBalanceLoaded(true);
         setSharedExpenses(cached.data.sharedExpenses);
         setLoading(false);
-        if (!cached.isStale && !forceNetwork) return;
+        if (
+          (!cached.isStale && !forceNetwork) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          return;
+        }
         setRefreshing(true);
       } else if (targetLimit === EXPENSE_PAGE_SIZE) {
         setLoading(true);
@@ -271,7 +285,57 @@ export function FriendDetailPage() {
     void load(false, EXPENSE_PAGE_SIZE);
   }, [friendId, load]);
 
-  const effectiveNetPaise = settleGroupId && groupNetPaise !== null ? groupNetPaise : netPaise;
+  const currentUserId = user?.id ?? '';
+  const offlineMutations = useMemo(
+    () => (currentUserId ? getCachedOfflineMutations(currentUserId) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentUserId, balanceLoaded, showSettle, settledNotice]
+  );
+
+  const effectiveNetPaise = useMemo(() => {
+    const base = settleGroupId && groupNetPaise !== null ? groupNetPaise : netPaise;
+    if (!currentUserId || !friendId || offlineMutations.length === 0) return base;
+    const { friendDeltaById, groupDeltaById } = computeOfflineBalanceDeltas(
+      currentUserId,
+      offlineMutations
+    );
+    if (settleGroupId) {
+      return base + (groupDeltaById.get(settleGroupId) ?? 0);
+    }
+    return base + (friendDeltaById.get(friendId) ?? 0);
+  }, [currentUserId, friendId, groupNetPaise, netPaise, offlineMutations, settleGroupId]);
+
+  const displayedSharedExpenses = useMemo(() => {
+    if (!currentUserId || !friendId || offlineMutations.length === 0) return sharedExpenses;
+    const deletedIds = new Set(
+      offlineMutations
+        .filter((m) => m.kind === 'delete_expense' && m.status !== 'failed')
+        .map((m) => (m.payload as { p_expense_id: string }).p_expense_id)
+    );
+    const pendingWithFriend: SharedExpenseItem[] = offlineMutations
+      .filter((m) => m.kind === 'create_expense' && m.status !== 'failed')
+      .map((m) => ({ m, payload: m.payload as QueuedCreateExpensePayload }))
+      .filter(({ payload }) => {
+        const ids = new Set([
+          ...payload.p_payers.map((p) => p.userId),
+          ...payload.p_shares.map((s) => s.userId),
+        ]);
+        return ids.has(currentUserId) && ids.has(friendId);
+      })
+      .map(({ m, payload }) => ({
+        id: m.id,
+        title: `${payload.p_expense.title} (Queued)`,
+        amountPaise: payload.p_expense.amount_paise,
+        userPaidPaise: payload.p_payers
+          .filter((p) => p.userId === currentUserId)
+          .reduce((acc, p) => acc + p.amountPaise, 0),
+        userSharePaise: payload.p_shares
+          .filter((s) => s.userId === currentUserId)
+          .reduce((acc, s) => acc + s.amountPaise, 0),
+        expenseDate: payload.p_expense.expense_date,
+      }));
+    return [...pendingWithFriend, ...sharedExpenses.filter((e) => !deletedIds.has(e.id))];
+  }, [currentUserId, friendId, offlineMutations, sharedExpenses]);
 
   const resolveInitialSettleAmount = useCallback(() => {
     const raw = searchParams.get('amount');
@@ -344,6 +408,32 @@ export function FriendDetailPage() {
       const key = idempotencyKey || crypto.randomUUID();
       setIdempotencyKey(key);
       const direction = effectiveNetPaise > 0 ? 'received' : 'paid';
+      const settlementPayload = {
+        p_other_user_id: friendId,
+        p_amount_paise: paise,
+        p_idempotency_key: key,
+        p_direction: direction as 'paid' | 'received',
+        p_group_id: settleGroupId ?? null,
+      };
+      const markStaleOfflineSafe = markLedgerCachesStale ?? invalidateLedgerCaches;
+
+      const saveSettlementOffline = async () => {
+        await enqueueOfflineMutation(user.id, 'record_settlement', settlementPayload, {
+          friendName: friendProfile?.display_name ?? 'friend',
+        });
+        closeSettle();
+        void triggerSuccessHaptic();
+        setSettledNotice(
+          `Saved ${formatINR(paise)} settlement offline with ${friendProfile?.display_name ?? 'friend'} — will sync when online.`
+        );
+        markStaleOfflineSafe(user.id);
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      };
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await saveSettlementOffline();
+        return;
+      }
 
       const { error: rpcError } = await db.rpc('record_instant_settlement', {
         p_other_user_id: friendId,
@@ -354,6 +444,10 @@ export function FriendDetailPage() {
       });
 
       if (rpcError) {
+        if (isOfflineNetworkError(rpcError)) {
+          await saveSettlementOffline();
+          return;
+        }
         setSettleError(
           toSafeErrorMessage(rpcError, 'Could not record settlement. Please try again.')
         );
@@ -370,6 +464,30 @@ export function FriendDetailPage() {
       window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
       await load(true, scanLimit);
     } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        const key = idempotencyKey || crypto.randomUUID();
+        const direction = effectiveNetPaise > 0 ? 'received' : 'paid';
+        await enqueueOfflineMutation(
+          user.id,
+          'record_settlement',
+          {
+            p_other_user_id: friendId,
+            p_amount_paise: paise,
+            p_idempotency_key: key,
+            p_direction: direction,
+            p_group_id: settleGroupId ?? null,
+          },
+          { friendName: friendProfile?.display_name ?? 'friend' }
+        );
+        closeSettle();
+        void triggerSuccessHaptic();
+        setSettledNotice(
+          `Saved ${formatINR(paise)} settlement offline with ${friendProfile?.display_name ?? 'friend'} — will sync when online.`
+        );
+        (markLedgerCachesStale ?? invalidateLedgerCaches)(user.id);
+        window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+        return;
+      }
       setSettleError(toSafeErrorMessage(err, 'Could not record settlement. Please try again.'));
     } finally {
       setSettling(false);
@@ -435,9 +553,9 @@ export function FriendDetailPage() {
 
   const filteredExpenses = useMemo(() => {
     const q = expenseQuery.trim().toLowerCase();
-    if (!q) return sharedExpenses;
-    return sharedExpenses.filter((exp) => exp.title.toLowerCase().includes(q));
-  }, [expenseQuery, sharedExpenses]);
+    if (!q) return displayedSharedExpenses;
+    return displayedSharedExpenses.filter((exp) => exp.title.toLowerCase().includes(q));
+  }, [displayedSharedExpenses, expenseQuery]);
 
   const handleExportCsv = () => {
     const csv = buildCsvDocument(
@@ -632,7 +750,7 @@ export function FriendDetailPage() {
         <section aria-labelledby="shared-expenses-heading" className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
             <h2 id="shared-expenses-heading" className="section-label !mb-0 !px-0">
-              Shared Expenses ({sharedExpenses.length})
+              Shared Expenses ({displayedSharedExpenses.length})
             </h2>
             {filteredExpenses.length > 0 && (
               <button
@@ -646,7 +764,7 @@ export function FriendDetailPage() {
             )}
           </div>
 
-          {sharedExpenses.length >= 4 && (
+          {displayedSharedExpenses.length >= 4 && (
             <div className="relative">
               <Search
                 size={15}

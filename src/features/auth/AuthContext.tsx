@@ -11,7 +11,21 @@ import type { Session, User } from '@supabase/supabase-js';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { db, supabase } from '../../lib/supabase';
 import { completeAccountDeletion } from '../../lib/accountDeletion';
-import { clearAllCaches, clearCacheForUser } from '../../lib/pageCache';
+import {
+  CacheKey,
+  MAX_PERSISTED_AGE_MS,
+  clearAllCaches,
+  clearCacheForUser,
+  hydrateUserCacheFromIdb,
+  readCache,
+  writeCache,
+} from '../../lib/pageCache';
+import {
+  clearAllOfflineMutations,
+  clearOfflineMutationsForUser,
+  flushOfflineMutations,
+  hydrateOfflineMutations,
+} from '../../lib/offlineSyncQueue';
 import { syncAppBadge, unsubscribeBrowserPush } from '../../lib/pushNotifications';
 import { resetRateLimits } from '../../lib/rateLimiter';
 import { isSafeRedirect, sanitizeRedirect } from '../../lib/safeRedirect';
@@ -149,6 +163,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const resolved = data?.[0] ?? null;
+      if (resolved) {
+        writeCache(userId, CacheKey.userProfile, resolved);
+      }
       return resolved
         ? { status: 'active', profile: resolved }
         : { status: 'error', profile: null };
@@ -157,8 +174,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const enforceDeactivatedSignOut = useCallback(async () => {
+    const prevId = currentUserIdRef.current;
     currentUserIdRef.current = null;
     clearAllCaches();
+    if (prevId) void clearOfflineMutationsForUser(prevId);
+    else void clearAllOfflineMutations();
     clearTransientUserStorage();
     resetRateLimits();
     void syncAppBadge(0);
@@ -213,6 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUserIdRef.current = null;
         clearAllCaches();
         if (previousUserId) {
+          void clearOfflineMutationsForUser(previousUserId);
           resetRateLimits();
           void syncAppBadge(0);
         }
@@ -231,18 +252,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const previousUserId = currentUserIdRef.current;
       if (previousUserId && previousUserId !== user.id) {
         clearCacheForUser(previousUserId);
+        void clearOfflineMutationsForUser(previousUserId);
         resetRateLimits();
       }
       currentUserIdRef.current = user.id;
 
+      const cachedProfile = readCache<Profile>(
+        user.id,
+        CacheKey.userProfile,
+        MAX_PERSISTED_AGE_MS
+      ).data;
+
       setState((previous) => {
         const sameUser = previous.user?.id === user.id;
+        const immediateProfile = sameUser ? (previous.profile ?? cachedProfile) : cachedProfile;
         return {
           session,
           user,
-          profile: sameUser ? previous.profile : null,
+          profile: immediateProfile ?? null,
           loading: false,
-          profileLoading: !(sameUser && previous.profile !== null),
+          profileLoading: immediateProfile == null,
           emailVerified,
           accountDeactivated: false,
         };
@@ -250,6 +279,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       window.setTimeout(() => {
         if (!active || version !== eventVersion) return;
+        void hydrateUserCacheFromIdb(user.id);
+        void hydrateOfflineMutations(user.id).then(() => {
+          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            void flushOfflineMutations(user.id);
+          }
+        });
         void fetchProfileStatus(user.id).then((result) => {
           if (!active || version !== eventVersion) return;
           if (result.status === 'deactivated') {
@@ -376,8 +411,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     ]).catch(() => {});
 
+    const prevId = currentUserIdRef.current;
     currentUserIdRef.current = null;
     clearAllCaches();
+    if (prevId) void clearOfflineMutationsForUser(prevId);
+    else void clearAllOfflineMutations();
     clearTransientUserStorage();
     resetRateLimits();
     void syncAppBadge(0);
@@ -439,8 +477,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setTimeout(resolve, 1500);
           }),
         ]).catch(() => {});
+        const prevId = currentUserIdRef.current;
         currentUserIdRef.current = null;
         clearAllCaches();
+        if (prevId) void clearOfflineMutationsForUser(prevId);
+        else void clearAllOfflineMutations();
         clearTransientUserStorage();
         resetRateLimits();
         void syncAppBadge(0);

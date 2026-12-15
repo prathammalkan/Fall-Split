@@ -13,6 +13,7 @@ vi.mock('../hooks/useOnlineStatus', () => ({
 
 vi.mock('../features/auth/AuthContext', () => ({
   useAuth: () => ({
+    user: { id: 'u-shell' },
     profile: { display_name: 'Pratham Malkan', avatar_url: null },
   }),
 }));
@@ -87,5 +88,23 @@ describe('AppShell, BottomNav, and PageHeader', () => {
     expect(screen.getByText('Refreshing…')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
     expect(screen.getByText('Friends Directory')).toBeTruthy();
+  });
+
+  it('shows count of queued offline changes on device when offline', async () => {
+    const offlineMod = await import('../lib/offlineSyncQueue');
+    await offlineMod.clearAllOfflineMutations();
+    await offlineMod.enqueueOfflineMutation('u-shell', 'delete_expense', { p_expense_id: 'exp-q' });
+    mockOnline.value = false;
+
+    render(
+      <MemoryRouter initialEntries={[ROUTES.home]}>
+        <AppShell>
+          <div>Home body</div>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('status').textContent).toContain('1 change queued on device');
+    await offlineMod.clearAllOfflineMutations();
   });
 });

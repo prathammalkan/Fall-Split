@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { readCache, writeCache, CacheKey } from '../../lib/pageCache';
+import {
+  computeOfflineBalanceDeltas,
+  getCachedOfflineMutations,
+  type QueuedCreateExpensePayload,
+} from '../../lib/offlineSyncQueue';
 import { supabase } from '../../lib/supabase';
 import { syncAppBadge } from '../../lib/pushNotifications';
 import type { Group, Profile } from '../../types';
@@ -54,6 +59,81 @@ function normalizeHomeData(raw: Partial<HomeData> | null | undefined): HomeData 
   };
 }
 
+function applyOfflineOverlay(base: HomeData, userId: string): HomeData {
+  const mutations = getCachedOfflineMutations(userId);
+  if (!mutations.length) return base;
+
+  const { friendDeltaById, groupDeltaById } = computeOfflineBalanceDeltas(userId, mutations);
+  const friendMap = new Map(base.friends.map((f) => [f.userId, { ...f }]));
+  for (const [fId, delta] of friendDeltaById.entries()) {
+    const existing = friendMap.get(fId);
+    if (existing) {
+      existing.netPaise += delta;
+    }
+  }
+  const friends = Array.from(friendMap.values())
+    .filter((f) => Math.abs(f.netPaise) >= 1)
+    .sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise));
+
+  let owedToPaise = 0;
+  let owingPaise = 0;
+  for (const f of friends) {
+    if (f.netPaise > 0) owedToPaise += f.netPaise;
+    else owingPaise += Math.abs(f.netPaise);
+  }
+  for (const [fId, delta] of friendDeltaById.entries()) {
+    if (!base.friends.some((f) => f.userId === fId) && Math.abs(delta) >= 1) {
+      if (delta > 0) owedToPaise += delta;
+      else owingPaise += Math.abs(delta);
+    }
+  }
+
+  const groups = base.groups
+    .map((g) => ({ ...g, netPaise: g.netPaise + (groupDeltaById.get(g.id) ?? 0) }))
+    .sort((a, b) => Math.abs(b.netPaise) - Math.abs(a.netPaise));
+
+  const deletedIds = new Set(
+    mutations
+      .filter((m) => m.kind === 'delete_expense' && m.status !== 'failed')
+      .map((m) => (m.payload as { p_expense_id: string }).p_expense_id)
+  );
+  const pendingExpenses: HomeExpenseItem[] = mutations
+    .filter((m) => m.kind === 'create_expense' && m.status !== 'failed')
+    .map((m) => {
+      const payload = m.payload as QueuedCreateExpensePayload;
+      const paid = payload.p_payers
+        .filter((p) => p.userId === userId)
+        .reduce((s, p) => s + p.amountPaise, 0);
+      const share = payload.p_shares
+        .filter((s) => s.userId === userId)
+        .reduce((acc, s) => acc + s.amountPaise, 0);
+      return {
+        id: m.id,
+        title: `${payload.p_expense.title} (Queued)`,
+        expenseDate: payload.p_expense.expense_date,
+        category: payload.p_expense.category,
+        totalPaise: payload.p_expense.amount_paise,
+        userNetPaise: paid - share,
+      };
+    });
+
+  const recentExpenses = [
+    ...pendingExpenses,
+    ...base.recentExpenses.filter((e) => !deletedIds.has(e.id)),
+  ]
+    .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate))
+    .slice(0, 4);
+
+  return {
+    netPaise: owedToPaise - owingPaise,
+    owedToPaise,
+    owingPaise,
+    friends,
+    groups,
+    recentExpenses,
+  };
+}
+
 export function useHomeData(userId: string | undefined) {
   const [data, setData] = useState<HomeData | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -71,10 +151,13 @@ export function useHomeData(userId: string | undefined) {
         Array.isArray(cached.data?.recentExpenses);
 
       if (cached !== null) {
-        setData(normalizeHomeData(cached.data));
+        setData(applyOfflineOverlay(normalizeHomeData(cached.data), userId));
         setUnreadCount(typeof cached.unreadCount === 'number' ? cached.unreadCount : 0);
         setLoadState('loaded');
-        if (!isStale && hasValidShape && !forceRefresh) {
+        if (
+          (!isStale && hasValidShape && !forceRefresh) ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
           return;
         }
         setRefreshing(true);
@@ -286,7 +369,7 @@ export function useHomeData(userId: string | undefined) {
           refreshedAt: Date.now(),
         });
 
-        setData(nextData);
+        setData(applyOfflineOverlay(nextData, userId));
         setUnreadCount(nextUnreadCount);
         setLoadState('loaded');
         void syncAppBadge(nextUnreadCount);
@@ -309,13 +392,24 @@ export function useHomeData(userId: string | undefined) {
     const handleRefresh = () => {
       void load(true);
     };
+    const handleLocalOverlay = () => {
+      if (!userId) return;
+      const { data: cached } = readCache<HomeSnapshot>(userId, CacheKey.homeBalances);
+      if (cached !== null) {
+        setData(applyOfflineOverlay(normalizeHomeData(cached.data), userId));
+      }
+    };
     window.addEventListener('fs:push-received', handleRefresh);
     window.addEventListener('fs:ledger-updated', handleRefresh);
+    window.addEventListener('fs:offline-queue-changed', handleLocalOverlay);
+    window.addEventListener('fs:cache-hydrated', handleLocalOverlay);
     return () => {
       window.removeEventListener('fs:push-received', handleRefresh);
       window.removeEventListener('fs:ledger-updated', handleRefresh);
+      window.removeEventListener('fs:offline-queue-changed', handleLocalOverlay);
+      window.removeEventListener('fs:cache-hydrated', handleLocalOverlay);
     };
-  }, [load]);
+  }, [load, userId]);
 
   return { data, unreadCount, loadState, refreshing, reload: load };
 }

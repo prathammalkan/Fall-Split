@@ -5,6 +5,8 @@ import {
   invalidateCache,
   invalidateCachePrefix,
   invalidateLedgerCaches,
+  markLedgerCachesStale,
+  hydrateUserCacheFromIdb,
   clearCacheForUser,
   CacheKey,
   STALE_TTL_MS,
@@ -248,5 +250,18 @@ describe('pageCache — account-scoped in-memory read cache', () => {
     expect(persistedAfter).toContain(CacheKey.homeBalances);
     expect(persistedAfter).toContain('group:new-huge');
     expect(persistedAfter).not.toContain('group:old-huge');
+  });
+
+  it('markLedgerCachesStale keeps offline snapshots readable while marking them stale and hydrates L3 IDB', async () => {
+    writeCache(USER_A, CacheKey.homeBalances, { netPaise: 500 });
+    writeCache(USER_A, CacheKey.expenseDetail('exp-1'), { id: 'exp-1', title: 'Taxi' });
+
+    markLedgerCachesStale(USER_A);
+
+    const home = readCache<{ netPaise: number }>(USER_A, CacheKey.homeBalances);
+    expect(home.data).toEqual({ netPaise: 500 });
+    expect(home.isStale).toBe(true);
+
+    await expect(hydrateUserCacheFromIdb(USER_A)).resolves.toBeUndefined();
   });
 });

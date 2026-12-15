@@ -1,11 +1,16 @@
+import { getDeviceDb } from './deviceDb';
+
 /**
- * pageCache.ts — account-scoped two-tier (memory L1 + bounded localStorage L2) read cache.
+ * pageCache.ts — account-scoped 3-tier client device cache:
+ *   L1: Synchronous RAM Map (0ms reads)
+ *   L2: Bounded synchronous localStorage (256 KB primary boot views)
+ *   L3: Persistent IndexedDB store (7-day offline snapshots for detail views)
  */
 
-export const STALE_TTL_MS = 30_000;
+export const STALE_TTL_MS = 60_000;
 export const SEARCH_CACHE_TTL_MS = 60_000;
-export const MAX_PERSISTED_AGE_MS = 24 * 60 * 60 * 1000;
-const MAX_ENTRIES_PER_USER = 60;
+export const MAX_PERSISTED_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_ENTRIES_PER_USER = 100;
 const STORAGE_PREFIX = 'fs_pc_';
 const MAX_STORAGE_BYTES = 256 * 1024;
 
@@ -25,6 +30,8 @@ export const CacheKey = {
   groupsList: 'groups:list',
   activityFeed: 'activity:feed',
   notifications: 'notifications:list',
+  composerDirectory: 'composer:directory',
+  userProfile: 'profile:self',
   friendDetail: (friendId: string) => `friend:${friendId}`,
   groupDetail: (groupId: string) => `group:${groupId}`,
   expenseDetail: (expenseId: string) => `expense:${expenseId}`,
@@ -37,9 +44,11 @@ const PERSISTENT_KEYS = new Set<string>([
   CacheKey.groupsList,
   CacheKey.activityFeed,
   CacheKey.notifications,
+  CacheKey.composerDirectory,
+  CacheKey.userProfile,
 ]);
 
-const PERSISTENT_PREFIXES = ['group:'] as const;
+const PERSISTENT_PREFIXES = ['group:', 'friend:', 'expense:'] as const;
 
 function isPersistentKey(key: string): boolean {
   return PERSISTENT_KEYS.has(key) || PERSISTENT_PREFIXES.some((prefix) => key.startsWith(prefix));
@@ -135,6 +144,94 @@ function syncPersistentSubset(userId: string, userStore: Map<string, CacheEntry<
   writePersistedMap(userId, subset);
 }
 
+async function mirrorEntryToIdb<T>(
+  userId: string,
+  key: string,
+  entry: CacheEntry<T>
+): Promise<void> {
+  const db = await getDeviceDb();
+  if (!db) return;
+  try {
+    await db.put('page_cache', {
+      compositeKey: `${userId}::${key}`,
+      userId,
+      cacheKey: key,
+      value: entry.value,
+      cachedAt: entry.cachedAt,
+    });
+  } catch {
+    // Best-effort offline L3 mirror
+  }
+}
+
+async function deleteEntryFromIdb(userId: string, key: string): Promise<void> {
+  const db = await getDeviceDb();
+  if (!db) return;
+  try {
+    await db.delete('page_cache', `${userId}::${key}`);
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+async function clearUserFromIdb(userId: string): Promise<void> {
+  const db = await getDeviceDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction('page_cache', 'readwrite');
+    const keys = await tx.store.index('by_user').getAllKeys(userId);
+    await Promise.all(keys.map((k) => tx.store.delete(k)));
+    await tx.done;
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+async function clearAllFromIdb(): Promise<void> {
+  const db = await getDeviceDb();
+  if (!db) return;
+  try {
+    await db.clear('page_cache');
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+/**
+ * Warms L1 memory asynchronously with deeper L3 IndexedDB entries (friends, groups, expenses)
+ * that overflowed or were deferred out of synchronous 256 KB localStorage.
+ */
+export async function hydrateUserCacheFromIdb(userId: string): Promise<void> {
+  if (!userId) return;
+  const db = await getDeviceDb();
+  if (!db) return;
+  try {
+    const rows = await db.getAllFromIndex('page_cache', 'by_user', userId);
+    if (!rows.length) return;
+    const userStore = getUserStore(userId);
+    const now = Date.now();
+    let loadedAny = false;
+
+    for (const row of rows) {
+      if (now - row.cachedAt >= MAX_PERSISTED_AGE_MS) {
+        void deleteEntryFromIdb(userId, row.cacheKey);
+        continue;
+      }
+      const existing = userStore.get(row.cacheKey);
+      if (!existing || row.cachedAt > existing.cachedAt) {
+        userStore.set(row.cacheKey, { value: row.value, cachedAt: row.cachedAt });
+        loadedAny = true;
+      }
+    }
+
+    if (loadedAny && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fs:cache-hydrated'));
+    }
+  } catch {
+    // Ignore IDB hydration errors
+  }
+}
+
 export function readCache<T>(
   userId: string,
   key: string,
@@ -161,9 +258,11 @@ export function writeCache<T>(userId: string, key: string, value: T): void {
       userStore.delete(oldestKey);
     }
   }
-  userStore.set(key, { value, cachedAt: Date.now() });
+  const entry = { value, cachedAt: Date.now() };
+  userStore.set(key, entry);
   if (isPersistentKey(key)) {
     syncPersistentSubset(userId, userStore);
+    void mirrorEntryToIdb(userId, key, entry);
   }
 }
 
@@ -173,6 +272,7 @@ export function invalidateCache(userId: string, key: string): void {
   userStore.delete(key);
   if (isPersistentKey(key)) {
     syncPersistentSubset(userId, userStore);
+    void deleteEntryFromIdb(userId, key);
   }
 }
 
@@ -183,7 +283,43 @@ export function invalidateCachePrefix(userId: string, prefix: string): void {
   for (const k of userStore.keys()) {
     if (k.startsWith(prefix)) {
       userStore.delete(k);
-      if (isPersistentKey(k)) touchedPersistent = true;
+      if (isPersistentKey(k)) {
+        touchedPersistent = true;
+        void deleteEntryFromIdb(userId, k);
+      }
+    }
+  }
+  if (touchedPersistent) {
+    syncPersistentSubset(userId, userStore);
+  }
+}
+
+/**
+ * Marks ledger snapshots stale (`cachedAt = 0`) without erasing cached device snapshots,
+ * so screens render immediately offline while revalidating automatically once online.
+ */
+export function markLedgerCachesStale(userId: string): void {
+  if (!userId) return;
+  const userStore = getUserStore(userId);
+  let touchedPersistent = false;
+  for (const [k, entry] of userStore.entries()) {
+    if (
+      k === CacheKey.homeBalances ||
+      k === CacheKey.friendsList ||
+      k === CacheKey.groupsList ||
+      k === CacheKey.activityFeed ||
+      k === CacheKey.notifications ||
+      k === CacheKey.composerDirectory ||
+      k.startsWith('friend:') ||
+      k.startsWith('group:') ||
+      k.startsWith('expense:')
+    ) {
+      const staleEntry = { value: entry.value, cachedAt: 0 };
+      userStore.set(k, staleEntry);
+      if (isPersistentKey(k)) {
+        touchedPersistent = true;
+        void mirrorEntryToIdb(userId, k, staleEntry);
+      }
     }
   }
   if (touchedPersistent) {
@@ -194,17 +330,28 @@ export function invalidateCachePrefix(userId: string, prefix: string): void {
 export function invalidateLedgerCaches(userId: string): void {
   if (!userId) return;
   const userStore = getUserStore(userId);
-  userStore.delete(CacheKey.homeBalances);
-  userStore.delete(CacheKey.friendsList);
-  userStore.delete(CacheKey.groupsList);
-  userStore.delete(CacheKey.activityFeed);
-  userStore.delete(CacheKey.notifications);
+  const removedKeys: string[] = [];
+  for (const k of [
+    CacheKey.homeBalances,
+    CacheKey.friendsList,
+    CacheKey.groupsList,
+    CacheKey.activityFeed,
+    CacheKey.notifications,
+  ]) {
+    if (userStore.delete(k)) removedKeys.push(k);
+  }
   for (const k of userStore.keys()) {
     if (k.startsWith('friend:') || k.startsWith('group:') || k.startsWith('expense:')) {
       userStore.delete(k);
+      removedKeys.push(k);
     }
   }
   syncPersistentSubset(userId, userStore);
+  for (const k of removedKeys) {
+    if (isPersistentKey(k)) {
+      void deleteEntryFromIdb(userId, k);
+    }
+  }
 }
 
 export function clearCacheForUser(userId: string): void {
@@ -215,6 +362,9 @@ export function clearCacheForUser(userId: string): void {
     } catch {
       // Ignore storage unavailability
     }
+  }
+  if (userId) {
+    void clearUserFromIdb(userId);
   }
 }
 
@@ -232,4 +382,5 @@ export function clearAllCaches(): void {
       // Ignore storage unavailability
     }
   }
+  void clearAllFromIdb();
 }

@@ -27,10 +27,11 @@ vi.mock('../../lib/pageCache', () => ({
     groupsList: 'groups_list',
     groupDetail: (id: string) => `group_${id}`,
   },
-  STALE_TTL_MS: 30_000,
+  STALE_TTL_MS: 60_000,
   readCache: () => ({ data: null, isStale: false }),
   writeCache: vi.fn(),
   invalidateLedgerCaches: vi.fn(),
+  markLedgerCachesStale: vi.fn(),
 }));
 
 vi.mock('../../lib/platform', () => ({

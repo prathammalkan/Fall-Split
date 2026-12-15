@@ -161,6 +161,6 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['decimal.js'],
+    include: ['decimal.js', 'idb'],
   },
 });

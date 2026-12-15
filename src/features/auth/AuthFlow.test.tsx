@@ -99,7 +99,7 @@ describe('Auth flows', () => {
     expect(screen.getByTestId('profile-name').textContent).toBe('Pratham');
   });
 
-  it('renders RegisterPage with clean legal links', () => {
+  it('renders RegisterPage with clean legal links', async () => {
     mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
 
     render(
@@ -115,6 +115,9 @@ describe('Auth flows', () => {
     const privacyLinks = screen.getAllByRole('link', { name: /privacy/i });
     expect(termsLinks.some((a) => a.getAttribute('href') === ROUTES.terms)).toBe(true);
     expect(privacyLinks.some((a) => a.getAttribute('href') === ROUTES.privacy)).toBe(true);
+    await waitFor(() => {
+      expect(mocks.getSession).toHaveBeenCalled();
+    });
   });
 
   it('renders expired OTP recovery form on otp_expired callback errors only', async () => {

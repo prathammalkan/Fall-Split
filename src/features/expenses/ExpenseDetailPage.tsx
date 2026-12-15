@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Edit2, Trash2, Users } from 'lucide-react';
+import { Check, Copy, Edit2, Share2, Trash2, Users } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../../app/PageHeader';
 import { ROUTES } from '../../app/routes';
@@ -9,10 +9,25 @@ import { CategoryBadge } from '../../components/ui/CategoryIcon';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { SheetDialog } from '../../components/ui/SheetDialog';
 import { Spinner } from '../../components/ui/Spinner';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { formatDate } from '../../lib/date';
 import { toSafeErrorMessage } from '../../lib/errorMessages';
 import { formatINR } from '../../lib/formatINR';
-import { invalidateLedgerCaches } from '../../lib/pageCache';
+import {
+  CacheKey,
+  STALE_TTL_MS,
+  invalidateCache,
+  invalidateLedgerCaches,
+  markLedgerCachesStale,
+  readCache,
+  writeCache,
+} from '../../lib/pageCache';
+import {
+  enqueueOfflineMutation,
+  isOfflineNetworkError,
+  removeOfflineMutation,
+} from '../../lib/offlineSyncQueue';
+import { shareLinkOrText } from '../../lib/platform';
 import { db, supabase } from '../../lib/supabase';
 import type { CoreSplitMethod, Profile } from '../../types';
 
@@ -55,10 +70,36 @@ export function ExpenseDetailPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [summaryCopied, setSummaryCopied] = useState(false);
 
   const load = useCallback(async () => {
     if (!expenseId) return;
-    setLoading(true);
+    const detailKey = CacheKey?.expenseDetail?.(expenseId) ?? `expense:${expenseId}`;
+    const cached = user
+      ? readCache<ExpenseDetailRow>(user.id, detailKey, STALE_TTL_MS)
+      : { data: null, isStale: true };
+    if (cached.data) {
+      setExpense(cached.data);
+      setLoading(false);
+      if (
+        expenseId.startsWith('offline_') ||
+        !cached.isStale ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ) {
+        return;
+      }
+    } else {
+      setLoading(true);
+    }
+
+    if (expenseId.startsWith('offline_')) {
+      if (!cached.data) {
+        setError('Queued offline expense could not be found on this device.');
+      }
+      setLoading(false);
+      return;
+    }
+
     setError(null);
     try {
       const { data, error: loadErr } = await supabase
@@ -72,16 +113,22 @@ export function ExpenseDetailPage() {
         .single();
 
       if (loadErr || !data) {
-        setError('Expense not found or has been deleted.');
+        if (!cached.data) setError('Expense not found or has been deleted.');
         return;
       }
-      setExpense(data as unknown as ExpenseDetailRow);
+      const resolved = data as unknown as ExpenseDetailRow;
+      setExpense(resolved);
+      if (user) {
+        writeCache(user.id, detailKey, resolved);
+      }
     } catch {
-      setError('Could not load expense details. Please try again.');
+      if (!cached.data) {
+        setError('Could not load expense details. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [expenseId]);
+  }, [expenseId, user]);
 
   useEffect(() => {
     void load();
@@ -91,9 +138,47 @@ export function ExpenseDetailPage() {
     if (!expense || !user || deleting) return;
     setDeleting(true);
     setDeleteError(null);
+    const detailKey = CacheKey?.expenseDetail?.(expense.id) ?? `expense:${expense.id}`;
+    const markStaleOfflineSafe = markLedgerCachesStale ?? invalidateLedgerCaches;
+
+    const finishDelete = () => {
+      invalidateCache?.(user.id, detailKey);
+      markStaleOfflineSafe(user.id);
+      window.dispatchEvent(new CustomEvent('fs:ledger-updated'));
+      navigate(expense.group_id ? ROUTES.groupDetail(expense.group_id) : ROUTES.activity, {
+        replace: true,
+      });
+    };
+
     try {
+      if (expense.id.startsWith('offline_')) {
+        await removeOfflineMutation(user.id, expense.id);
+        finishDelete();
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueOfflineMutation(
+          user.id,
+          'delete_expense',
+          { p_expense_id: expense.id },
+          { title: expense.title }
+        );
+        finishDelete();
+        return;
+      }
+
       const { error: rpcErr } = await db.rpc('delete_expense', { p_expense_id: expense.id });
       if (rpcErr) {
+        if (isOfflineNetworkError(rpcErr)) {
+          await enqueueOfflineMutation(
+            user.id,
+            'delete_expense',
+            { p_expense_id: expense.id },
+            { title: expense.title }
+          );
+          finishDelete();
+          return;
+        }
         setDeleteError(toSafeErrorMessage(rpcErr, 'Could not delete expense.'));
         return;
       }
@@ -103,9 +188,48 @@ export function ExpenseDetailPage() {
         replace: true,
       });
     } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        await enqueueOfflineMutation(
+          user.id,
+          'delete_expense',
+          { p_expense_id: expense.id },
+          { title: expense.title }
+        );
+        finishDelete();
+        return;
+      }
       setDeleteError(toSafeErrorMessage(err, 'Could not delete expense. Please try again.'));
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleShareSummary = async () => {
+    if (!expense) return;
+    const paidLine = (expense.expense_payers ?? [])
+      .map(
+        (p) =>
+          `${p.user_id === user?.id ? 'You' : (p.profile?.display_name ?? 'Member')} paid ${formatINR(p.amount_paise)}`
+      )
+      .join(', ');
+    const shareLines = (expense.expense_shares ?? [])
+      .map(
+        (s) =>
+          `- ${s.user_id === user?.id ? 'You' : (s.profile?.display_name ?? 'Member')}: ${formatINR(s.amount_paise)}`
+      )
+      .join('\n');
+    const summaryText = `${expense.title} · ${formatINR(expense.amount_paise)} (${formatDate(expense.expense_date, true)})\n${paidLine}\nShares:\n${shareLines}`;
+
+    const outcome = await shareLinkOrText({
+      title: `${expense.title} · Fall Split`,
+      text: summaryText,
+    });
+    if (outcome === 'unavailable') {
+      const copied = await copyTextToClipboard(summaryText);
+      if (copied) {
+        setSummaryCopied(true);
+        setTimeout(() => setSummaryCopied(false), 2000);
+      }
     }
   };
 
@@ -144,8 +268,21 @@ export function ExpenseDetailPage() {
         title="Expense"
         back={groupObj ? ROUTES.groupDetail(groupObj.id) : ROUTES.activity}
         actions={
-          isOwner ? (
-            <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleShareSummary()}
+              className="btn-ghost min-h-9 rounded-full p-2"
+              aria-label="Share expense summary"
+              title={summaryCopied ? 'Copied summary' : 'Share summary'}
+            >
+              {summaryCopied ? (
+                <Check size={17} className="text-[rgb(var(--color-positive))]" />
+              ) : (
+                <Share2 size={17} />
+              )}
+            </button>
+            {isOwner && !expense.id.startsWith('offline_') && (
               <Link
                 to={ROUTES.editExpense(expense.id)}
                 className="btn-ghost min-h-9 rounded-full p-2"
@@ -153,6 +290,8 @@ export function ExpenseDetailPage() {
               >
                 <Edit2 size={17} />
               </Link>
+            )}
+            {isOwner && (
               <button
                 type="button"
                 onClick={() => {
@@ -164,8 +303,8 @@ export function ExpenseDetailPage() {
               >
                 <Trash2 size={17} />
               </button>
-            </div>
-          ) : undefined
+            )}
+          </div>
         }
       />
 

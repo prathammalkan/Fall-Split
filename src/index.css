@@ -545,18 +545,22 @@
     animation: fs-shimmer 1.5s infinite;
   }
 
-  .fs-list-item {
+  .fs-list-item,
+  .list-row {
     @apply flex cursor-pointer items-center gap-3 px-4 py-3.5 transition-colors duration-150;
     min-height: 56px;
     border-bottom: 1px solid var(--surface-glass-border);
   }
-  .fs-list-item:hover {
+  .fs-list-item:hover,
+  .list-row:hover {
     background: rgb(var(--color-bg-tertiary) / 0.45);
   }
-  .fs-list-item:active {
+  .fs-list-item:active,
+  .list-row:active {
     background: rgb(var(--color-bg-tertiary) / 0.65);
   }
-  .fs-list-item:last-child {
+  .fs-list-item:last-child,
+  .list-row:last-child {
     border-bottom: none;
   }
 

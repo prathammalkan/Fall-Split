@@ -7,6 +7,7 @@ import { ROUTES } from '../../app/routes';
 import { PageHeader } from '../../app/PageHeader';
 import { supabase, db } from '../../lib/supabase';
 import { readCache, writeCache, invalidateCache, CacheKey } from '../../lib/pageCache';
+import { enqueueOfflineMutation, isOfflineNetworkError } from '../../lib/offlineSyncQueue';
 import { syncAppBadge } from '../../lib/pushNotifications';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -109,21 +110,48 @@ export function NotificationsPage() {
 
   const markAllRead = async () => {
     if (!user) return;
+    const readIso = new Date().toISOString();
+    setNotifications((prev) => {
+      const updated = prev.map((n) => (n.read_at ? n : { ...n, read_at: readIso }));
+      writeCache(user.id, CacheKey.notifications, updated);
+      return updated;
+    });
+    void syncAppBadge(0);
+
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+          markAll: true,
+          readAt: readIso,
+        });
+        invalidateCache(user.id, CacheKey.homeBalances);
+        return;
+      }
       const { error: updateError } = await db
         .from('notifications')
-        .update({ read_at: new Date().toISOString() })
+        .update({ read_at: readIso })
         .eq('user_id', user.id)
         .is('read_at', null);
       if (updateError) {
+        if (isOfflineNetworkError(updateError)) {
+          await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+            markAll: true,
+            readAt: readIso,
+          });
+          return;
+        }
         setError('Notifications could not be updated. Please try again.');
         return;
       }
-      invalidateCache(user.id, CacheKey.notifications);
       invalidateCache(user.id, CacheKey.homeBalances);
-      void syncAppBadge(0);
-      void load(true);
-    } catch {
+    } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+          markAll: true,
+          readAt: readIso,
+        });
+        return;
+      }
       setError('Notifications could not be updated. Please try again.');
     }
   };
@@ -131,24 +159,47 @@ export function NotificationsPage() {
   const markRead = async (id: string) => {
     if (!user) return;
     const readIso = new Date().toISOString();
+    setNotifications((prev) => {
+      const updated = prev.map((n) => (n.id === id ? { ...n, read_at: readIso } : n));
+      writeCache(user.id, CacheKey.notifications, updated);
+      void syncAppBadge(updated.filter((n) => !n.read_at).length);
+      return updated;
+    });
+
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+          notificationId: id,
+          readAt: readIso,
+        });
+        invalidateCache(user.id, CacheKey.homeBalances);
+        return;
+      }
       const { error: updateError } = await db
         .from('notifications')
         .update({ read_at: readIso })
         .eq('id', id)
         .is('read_at', null);
       if (updateError) {
+        if (isOfflineNetworkError(updateError)) {
+          await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+            notificationId: id,
+            readAt: readIso,
+          });
+          return;
+        }
         setError('Notification could not be updated. Please try again.');
         return;
       }
-      setNotifications((prev) => {
-        const updated = prev.map((n) => (n.id === id ? { ...n, read_at: readIso } : n));
-        writeCache(user.id, CacheKey.notifications, updated);
-        void syncAppBadge(updated.filter((n) => !n.read_at).length);
-        return updated;
-      });
       invalidateCache(user.id, CacheKey.homeBalances);
-    } catch {
+    } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        await enqueueOfflineMutation(user.id, 'mark_notification_read', {
+          notificationId: id,
+          readAt: readIso,
+        });
+        return;
+      }
       setError('Notification could not be updated. Please try again.');
     }
   };
