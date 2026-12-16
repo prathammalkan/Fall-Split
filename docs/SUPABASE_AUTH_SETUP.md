@@ -51,7 +51,7 @@ Use `{{ .ConfirmationURL }}` or `{{ .SiteURL }}/reset-password?token_hash={{ .To
 
 1. Go to: https://console.cloud.google.com/apis/credentials
 2. Create OAuth 2.0 Client ID (Web Application)
-3. Add Authorized redirect URI: https://qkmswepfvgguomfhmkvg.supabase.co/auth/v1/callback
+3. Add Authorized redirect URI: https://<your-project-ref>.supabase.co/auth/v1/callback
 4. Copy Client ID and Secret
 5. In Supabase dashboard > Authentication > Providers > Google: paste credentials
 
@@ -59,5 +59,5 @@ Use `{{ .ConfirmationURL }}` or `{{ .SiteURL }}/reset-password?token_hash={{ .To
 
 1. Requires Apple Developer account ($99/year)
 2. Create App ID with Sign In with Apple capability
-3. Configure Service ID with redirect URL: https://qkmswepfvgguomfhmkvg.supabase.co/auth/v1/callback
+3. Configure Service ID with redirect URL: https://<your-project-ref>.supabase.co/auth/v1/callback
 4. In Supabase dashboard > Authentication > Providers > Apple: paste credentials
