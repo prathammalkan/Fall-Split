@@ -51,7 +51,7 @@
     "date-fns": "^4.4.0",
     "decimal.js": "^10.6.0",
     "idb": "^8.0.4",
-    "lucide-react": "^1.59.0",
+    "lucide-react": "^1.91.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hook-form": "^7.90.0",
