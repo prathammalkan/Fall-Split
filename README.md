@@ -11,6 +11,21 @@
 
 ---
 
+## Try the split engine locally
+
+A ₹1,000.01 bill split equally among Asha, Dev, and Ira comes out to **₹333.34 + ₹333.34 + ₹333.33**. Fall Split allocates the two remaining paise to the first two participants rather than rounding each share independently.
+
+Run this example and a 50/50 rounding-tie check against the real split engine:
+
+```bash
+npm ci
+npm test -- src/lib/split-demo.test.ts
+```
+
+Run from the repository root with Node.js 22.22.2 or newer. The tests use synthetic participants and do not need Supabase, credentials, or a running app.
+
+---
+
 ## Motive
 
 Splitting group trips, roommate bills, and friend IOUs commonly suffers from floating-point rounding drift (`0.1 + 0.2 !== 0.3`), spotty mobile connectivity during travel, and fragile client-only permission checks. **Fall Split** solves this with exact integer minor-unit / INR splitting logic, atomic PostgreSQL RPCs, multi-device PWA + Capacitor Android/iOS delivery, and offline-resilient queueing.
