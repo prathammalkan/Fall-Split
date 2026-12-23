@@ -35,7 +35,7 @@
   "dependencies": {
     "@capacitor/android": "^9.1.0",
     "@capacitor/app": "^9.0.2",
-    "@capacitor/barcode-scanner": "^4.0.0",
+    "@capacitor/barcode-scanner": "^4.0.1",
     "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.1.0",
     "@capacitor/filesystem": "^9.0.0",
